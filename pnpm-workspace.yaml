@@ -4,7 +4,7 @@
 # exceed it). Drop when the ajv chains floor it at >=3.1.9.
 #
 # cross-spawn: transitive via eslint (^7.0.6). GHSA-ghv9-86vm-4v8m (critical) patched at
-# 7.1.0. Pin inside eslint's ^7 range. Drop when eslint's lock resolves >=7.1.0 on its own.
+# 7.1.0. Pin inside eslint's ^7 range. Drop when eslint's cross-spawn range floors at >=7.1.0.
 #
 # cmdk (peer of @crawfordyoung/ui, in the client bundle): held at the Radix
 # versions main already ships. Any real bump makes pnpm re-resolve cmdk's
