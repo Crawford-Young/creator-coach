@@ -11,26 +11,24 @@ import {
   type ContentQuery,
 } from '@/lib/content-query'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
-import { CONTENT_TYPES } from '@/lib/vocab'
+import { INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS } from '@/lib/vocab'
 import type { ContentRow } from '@/lib/metrics/content-list'
-import type { Platform } from '@/db'
-
-/** The platforms with a content connector — filtering on any other is always empty. */
-const FILTER_PLATFORMS = ['twitch', 'youtube'] as const satisfies readonly Platform[]
 
 interface FilterOption {
   readonly value: string | undefined
   readonly label: string
 }
 
+// Only what a connector writes (see INGESTED_* in vocab.ts); parseContentQuery
+// drops any other value, so one option is always current.
 const PLATFORM_OPTIONS: readonly FilterOption[] = [
   { value: undefined, label: 'All platforms' },
-  ...FILTER_PLATFORMS.map((platform) => ({ value: platform, label: PLATFORM_LABEL[platform] })),
+  ...INGESTED_PLATFORMS.map((platform) => ({ value: platform, label: PLATFORM_LABEL[platform] })),
 ]
 
 const TYPE_OPTIONS: readonly FilterOption[] = [
   { value: undefined, label: 'All types' },
-  ...CONTENT_TYPES.map((type) => ({ value: type, label: CONTENT_TYPE_LABEL[type] })),
+  ...INGESTED_CONTENT_TYPES.map((type) => ({ value: type, label: CONTENT_TYPE_LABEL[type] })),
 ]
 
 interface FilterNavProps {

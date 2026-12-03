@@ -4,6 +4,8 @@ import Link from 'next/link'
 import type { ButtonProps } from '@/lib/ui'
 import { Badge, Button, Card, CardContent } from '@/lib/ui'
 import { ClientWidget } from './client-widget'
+import * as actions from './actions'
+import { saveDraft, saveDraftFor, selectItem } from './actions'
 
 function format(value: number): string {
   return value.toFixed(0)
@@ -34,6 +36,13 @@ export function Good({ variant, onSelect }: GoodProps): React.JSX.Element {
         <ClientWidget label={format(1)} onSelect={onSelect}>
           <span>child element</span>
         </ClientWidget>
+        <ClientWidget
+          label="nested data"
+          items={[{ label: 'one' }]}
+          options={{ title: 'Menu' }}
+          lookup={{ first: { label: 'one' } }}
+          since={new Date(0)}
+        />
         <ServerOnly render={() => <span>ok</span>} />
       </CardContent>
     </Card>
@@ -41,3 +50,54 @@ export function Good({ variant, onSelect }: GoodProps): React.JSX.Element {
 }
 
 export type GoodButtonProps = React.ComponentProps<typeof Button>
+
+// Server Actions cross the boundary as server references, not functions.
+
+export function FormServerAction(): React.JSX.Element {
+  return (
+    <form action={saveDraft}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function ServerActionProp(): React.JSX.Element {
+  return <ClientWidget label="d" onSelect={selectItem} />
+}
+
+export function NamespacedServerActionProp(): React.JSX.Element {
+  return <ClientWidget label="e" onSelect={actions.selectItem} />
+}
+
+export function BoundServerAction(): React.JSX.Element {
+  return (
+    <form action={saveDraftFor.bind(null, 'draft-1')}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function InlineServerAction(): React.JSX.Element {
+  return (
+    <form
+      action={async (formData: FormData) => {
+        'use server'
+        await saveDraft(formData)
+      }}
+    >
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function InlineServerActionExpression(): React.JSX.Element {
+  return (
+    <ClientWidget
+      label="f"
+      onSelect={async function pick(value: string) {
+        'use server'
+        await selectItem(value)
+      }}
+    />
+  )
+}

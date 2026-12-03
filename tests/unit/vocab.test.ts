@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CONTENT_TYPES, PLATFORMS } from '@/lib/vocab'
+import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } from '@/lib/vocab'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
 
@@ -13,6 +13,18 @@ describe('runtime vocabulary', () => {
 
   it('lists every content type the label map names, and nothing else', () => {
     expect([...CONTENT_TYPES].sort()).toEqual(Object.keys(CONTENT_TYPE_LABEL).sort())
+  })
+})
+
+describe('ingested vocabulary', () => {
+  // What the connectors write today: twitch.ts stores vods and clips,
+  // youtube-type.ts classifies uploads as videos or shorts.
+  it('names the platforms with a content connector', () => {
+    expect(INGESTED_PLATFORMS).toEqual(['twitch', 'youtube'])
+  })
+
+  it('names the content types a connector writes, leaving out stream', () => {
+    expect(INGESTED_CONTENT_TYPES).toEqual(['video', 'short', 'vod', 'clip'])
   })
 })
 

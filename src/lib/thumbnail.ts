@@ -1,3 +1,5 @@
+// Keep this module import-free (no `@/` aliases): next.config.ts loads it outside the bundler.
+
 /**
  * The CDNs the connectors ingest thumbnails from: YouTube (`i.ytimg.com`) and
  * Twitch VODs and clips (`static-cdn.jtvnw.net`). `next.config.ts` builds its

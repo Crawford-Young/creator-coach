@@ -6,6 +6,21 @@ import ts from 'typescript'
 // than regex: "an identifier bound to a function" is a question about types
 // (a const arrow, a declared function, an imported helper, a spread object's
 // members), and the checker answers it for every shape at once.
+//
+// Allowed: Server Actions. A binding declared in a module whose top-level
+// banner is 'use server', an inline function whose body opens with the
+// directive, and `.bind(...)` on either cross as server references.
+//
+// Known blind spots — each one passes the guard and fails at request time:
+// - Non-plain objects are not opened: a class instance, or a library type such
+//   as URLSearchParams, is not flagged though Flight rejects it. Functions
+//   nested in plain objects, arrays and records ARE found.
+// - A client component re-exported through a module with no banner of its own
+//   is not seen as client: only the imported module's banner is read.
+// - An external client package is client only if CLIENT_PACKAGES names it —
+//   .d.ts files carry no banner to read.
+// And one false positive: a Server Action reached through a local alias
+// (`const save = saveDraft`) or inside an object prop is flagged.
 
 export type RscRule = 'function-prop' | 'client-value'
 
@@ -30,6 +45,10 @@ const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set(['.ts', '.tsx'])
 // (`MOTION`, `EASE`) cannot be a component, whatever it is used for.
 const NON_COMPONENT_NAME = /^(?:[a-z]|[A-Z][A-Z0-9_]+$)/
 
+// How deep the guard opens nested props. Data props are shallow; the cap only
+// bounds a pathological type the `seen` set does not already stop.
+const MAX_PROP_DEPTH = 8
+
 export function listSourceFiles(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && SOURCE_EXTENSIONS.has(path.extname(entry.name)))
@@ -48,12 +67,17 @@ export function createBoundaryProgram(root: string, files: readonly string[]): t
   })
 }
 
-function hasUseClientBanner(sourceFile: ts.SourceFile): boolean {
-  for (const statement of sourceFile.statements) {
+/** Whether `directive` appears in the prologue: the leading run of string-literal statements. */
+function hasDirective(statements: ts.NodeArray<ts.Statement>, directive: string): boolean {
+  for (const statement of statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break
-    if (statement.expression.text === 'use client') return true
+    if (statement.expression.text === directive) return true
   }
   return false
+}
+
+function hasUseClientBanner(sourceFile: ts.SourceFile): boolean {
+  return hasDirective(sourceFile.statements, 'use client')
 }
 
 /** The files under `files` that run on the server: no 'use client' banner. */
@@ -116,10 +140,101 @@ class FileScan {
     return declaration !== undefined && this.isClientSpecifier(moduleSpecifierOf(declaration))
   }
 
-  private isCallable(type: ts.Type): boolean {
-    const nonNullable = this.checker.getNonNullableType(type)
-    const parts = nonNullable.isUnion() ? nonNullable.types : [nonNullable]
-    return parts.some((part) => part.getCallSignatures().length > 0)
+  /**
+   * A Server Action reference, which Flight serializes as an id rather than
+   * rejecting: a binding declared in a module with a top-level 'use server'
+   * banner, an inline function whose body opens with the directive, or
+   * `.bind(...)` on either.
+   */
+  private isServerAction(expression: ts.Expression): boolean {
+    if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) {
+      return ts.isBlock(expression.body) && hasDirective(expression.body.statements, 'use server')
+    }
+    if (
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === 'bind'
+    ) {
+      return this.isServerAction(expression.expression.expression)
+    }
+    if (!ts.isIdentifier(expression) && !ts.isPropertyAccessExpression(expression)) return false
+    const symbol = this.checker.getSymbolAtLocation(expression)
+    if (symbol === undefined) return false
+    const target =
+      (symbol.flags & ts.SymbolFlags.Alias) === 0 ? symbol : this.checker.getAliasedSymbol(symbol)
+    const declaration = target.valueDeclaration
+    return (
+      declaration !== undefined &&
+      hasDirective(declaration.getSourceFile().statements, 'use server')
+    )
+  }
+
+  private isLibraryFile(sourceFile: ts.SourceFile): boolean {
+    return (
+      this.program.isSourceFileFromExternalLibrary(sourceFile) ||
+      this.program.isSourceFileDefaultLibrary(sourceFile)
+    )
+  }
+
+  /**
+   * An object Flight walks member by member: an object literal or type literal,
+   * a mapped type (`Readonly<...>`, `Record<...>`), or an interface declared in
+   * this repo. Classes and library interfaces (`Date`, `URLSearchParams`, a
+   * React element) are not opened — their methods are not props.
+   */
+  private isPlainObjectType(type: ts.Type): boolean {
+    if ((type.flags & ts.TypeFlags.Object) === 0) return false
+    const { objectFlags } = type as ts.ObjectType
+    if ((objectFlags & (ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped)) !== 0) return true
+    const symbol = type.getSymbol()
+    if (symbol === undefined || (symbol.flags & ts.SymbolFlags.Interface) === 0) return false
+    if ((symbol.flags & ts.SymbolFlags.Class) !== 0) return false
+    return (symbol.declarations ?? []).every(
+      (declaration) => !this.isLibraryFile(declaration.getSourceFile()),
+    )
+  }
+
+  /**
+   * Where a function hides in a value of `type`: '' for the value itself,
+   * `.options.onOpen` or `[].onPick` for one nested in plain objects, arrays or
+   * records, undefined for none. `seen` stops recursive types.
+   */
+  private functionPath(
+    type: ts.Type,
+    depth = 0,
+    seen: Set<ts.Type> = new Set(),
+  ): string | undefined {
+    const value = this.checker.getNonNullableType(type)
+    if (seen.has(value)) return undefined
+    seen.add(value)
+    const parts = value.isUnion() ? value.types : [value]
+    if (parts.some((part) => part.getCallSignatures().length > 0)) return ''
+    if (depth >= MAX_PROP_DEPTH) return undefined
+    for (const part of parts) {
+      const path = this.nestedFunctionPath(part, depth + 1, seen)
+      if (path !== undefined) return path
+    }
+    return undefined
+  }
+
+  private nestedFunctionPath(type: ts.Type, depth: number, seen: Set<ts.Type>): string | undefined {
+    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) {
+      for (const element of this.checker.getTypeArguments(type as ts.TypeReference)) {
+        const path = this.functionPath(element, depth, seen)
+        if (path !== undefined) return `[]${path}`
+      }
+      return undefined
+    }
+    if (!this.isPlainObjectType(type)) return undefined
+    for (const member of this.checker.getPropertiesOfType(type)) {
+      const path = this.functionPath(this.checker.getTypeOfSymbol(member), depth, seen)
+      if (path !== undefined) return `.${member.name}${path}`
+    }
+    for (const index of this.checker.getIndexInfosOfType(type)) {
+      const path = this.functionPath(index.type, depth, seen)
+      if (path !== undefined) return `[${this.checker.typeToString(index.keyType)}]${path}`
+    }
+    return undefined
   }
 
   private checkAttributes(tag: string, attributes: ts.JsxAttributes): void {
@@ -128,8 +243,9 @@ class FileScan {
         const spread = this.checker.getTypeAtLocation(attribute.expression)
         for (const member of this.checker.getPropertiesOfType(spread)) {
           const memberType = this.checker.getTypeOfSymbolAtLocation(member, attribute)
-          if (this.isCallable(memberType)) {
-            this.report(attribute, 'function-prop', `<${tag} {...} ${member.name}>`)
+          const path = this.functionPath(memberType)
+          if (path !== undefined) {
+            this.report(attribute, 'function-prop', `<${tag} {...} ${member.name}${path}>`)
           }
         }
         continue
@@ -137,12 +253,11 @@ class FileScan {
       const initializer = attribute.initializer
       if (initializer === undefined || !ts.isJsxExpression(initializer)) continue
       if (initializer.expression === undefined) continue
-      if (this.isCallable(this.checker.getTypeAtLocation(initializer.expression))) {
-        this.report(
-          attribute,
-          'function-prop',
-          `<${tag} ${attribute.name.getText(this.sourceFile)}>`,
-        )
+      if (this.isServerAction(initializer.expression)) continue
+      const path = this.functionPath(this.checker.getTypeAtLocation(initializer.expression))
+      if (path !== undefined) {
+        const name = attribute.name.getText(this.sourceFile)
+        this.report(attribute, 'function-prop', `<${tag} ${name}${path}>`)
       }
     }
   }
@@ -150,8 +265,9 @@ class FileScan {
   private checkChildren(tag: string, children: ts.NodeArray<ts.JsxChild>): void {
     for (const child of children) {
       if (!ts.isJsxExpression(child) || child.expression === undefined) continue
-      if (this.isCallable(this.checker.getTypeAtLocation(child.expression))) {
-        this.report(child, 'function-prop', `<${tag} children>`)
+      const path = this.functionPath(this.checker.getTypeAtLocation(child.expression))
+      if (path !== undefined) {
+        this.report(child, 'function-prop', `<${tag} children${path}>`)
       }
     }
   }

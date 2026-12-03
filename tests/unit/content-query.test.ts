@@ -47,6 +47,18 @@ describe('parseContentQuery', () => {
       dir: 'desc',
     })
   })
+
+  it('drops a known platform or type that no connector ingests, as it drops an unknown one', () => {
+    expect(parseContentQuery(params('platform=tiktok&type=stream'))).toEqual({
+      sort: 'publishedAt',
+      dir: 'desc',
+    })
+    expect(parseContentQuery(params('platform=instagram&type=clip'))).toEqual({
+      sort: 'publishedAt',
+      dir: 'desc',
+      type: 'clip',
+    })
+  })
 })
 
 describe('sortHref', () => {

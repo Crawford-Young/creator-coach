@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ContentType, Platform } from '@/db'
-import { CONTENT_TYPES, PLATFORMS } from '@/lib/vocab'
+import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } from '@/lib/vocab'
 
 // The /content URL vocabulary: which columns sort, how the query string reads
 // and how every link on the surface rewrites it. Pure — no value import that
@@ -35,6 +35,12 @@ export const sortDirectionSchema = z.enum(SORT_DIRECTIONS)
 export const platformSchema = z.enum(PLATFORMS)
 export const contentTypeSchema = z.enum(CONTENT_TYPES)
 
+// The URL filters accept only what the filter links offer, so a stored-but-
+// never-ingested value (`?platform=tiktok`, `?type=stream`) reads as no filter
+// and an "All" link stays current.
+const filterPlatformSchema = z.enum(INGESTED_PLATFORMS)
+const filterContentTypeSchema = z.enum(INGESTED_CONTENT_TYPES)
+
 export interface ContentQuery {
   readonly platform?: Platform
   readonly type?: ContentType
@@ -65,14 +71,14 @@ const NATURAL_DIRECTION: Readonly<Record<ContentSortColumn, SortDirection>> = {
 
 /**
  * Narrows the untrusted query string field by field. Anything a schema rejects
- * reads as "no opinion": a bad sort gets the default sort, a bad filter is no
- * filter — never an error page.
+ * reads as "no opinion": a bad sort gets the default sort, a bad or un-offered
+ * filter is no filter — never an error page.
  */
 export function parseContentQuery(params: URLSearchParams): ContentQuery {
   const sort = contentSortSchema.safeParse(params.get(CONTENT_PARAM.sort))
   const dir = sortDirectionSchema.safeParse(params.get(CONTENT_PARAM.dir))
-  const platform = platformSchema.safeParse(params.get(CONTENT_PARAM.platform))
-  const type = contentTypeSchema.safeParse(params.get(CONTENT_PARAM.type))
+  const platform = filterPlatformSchema.safeParse(params.get(CONTENT_PARAM.platform))
+  const type = filterContentTypeSchema.safeParse(params.get(CONTENT_PARAM.type))
   return {
     sort: sort.success ? sort.data : DEFAULT_CONTENT_QUERY.sort,
     dir: dir.success ? dir.data : DEFAULT_CONTENT_QUERY.dir,

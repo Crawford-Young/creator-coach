@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { ContentLibrary } from '@/components/dashboard/content-library'
-import { DEFAULT_CONTENT_QUERY } from '@/lib/content-query'
+import { DEFAULT_CONTENT_QUERY, parseContentQuery } from '@/lib/content-query'
 import { CONTENT_ROWS } from '../../../fixtures/content'
 
 describe('ContentLibrary', () => {
@@ -33,7 +33,7 @@ describe('ContentLibrary', () => {
       )
     })
 
-    it('offers every content type by its label, plus an all option', () => {
+    it('offers only the content types a connector writes, by label, plus an all option', () => {
       render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} />)
 
       const nav = screen.getByRole('navigation', { name: 'Filter by type' })
@@ -41,11 +41,28 @@ describe('ContentLibrary', () => {
         within(nav)
           .getAllByRole('link')
           .map((link) => link.textContent),
-      ).toEqual(['All types', 'Video', 'Short', 'VOD', 'Clip', 'Stream'])
+      ).toEqual(['All types', 'Video', 'Short', 'VOD', 'Clip'])
       expect(within(nav).getByRole('link', { name: 'All types' })).toHaveAttribute(
         'aria-current',
         'page',
       )
+    })
+
+    it('marks the all options current when the URL names a platform or type not offered', () => {
+      const params = new URLSearchParams('platform=tiktok&type=stream')
+      render(<ContentLibrary rows={[]} query={parseContentQuery(params)} params={params} />)
+
+      const platforms = screen.getByRole('navigation', { name: 'Filter by platform' })
+      expect(within(platforms).getByRole('link', { name: 'All platforms' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      )
+      const types = screen.getByRole('navigation', { name: 'Filter by type' })
+      expect(within(types).getByRole('link', { name: 'All types' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      )
+      expect(screen.getByText(/no content synced yet/i)).toBeInTheDocument()
     })
 
     it('builds filter links that keep the sort and the other filter', () => {

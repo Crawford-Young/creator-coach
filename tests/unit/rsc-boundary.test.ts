@@ -61,7 +61,27 @@ describe('RSC boundary guard — fixtures', () => {
     ])
   })
 
-  it('leaves legal server shapes alone: data props, element props, type-only use, server render props', () => {
+  it('flags async functions that are not Server Actions: no banner, no prologue directive', () => {
+    expect(findings('server-action-bad.tsx')).toEqual([
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+    ])
+  })
+
+  it('flags functions nested in plain object, array and record props', () => {
+    expect(findings('server-nested-bad.tsx')).toEqual([
+      'function-prop: <ClientWidget items[].onPick>',
+      'function-prop: <ClientWidget items[].onPick>',
+      'function-prop: <ClientWidget options.onOpen>',
+      'function-prop: <ClientWidget lookup[string].onPick>',
+      'function-prop: <ClientWidget {...} options.onOpen>',
+    ])
+  })
+
+  it('leaves legal server shapes alone: data props, element props, type-only use, server render props, Server Actions', () => {
     expect(findings('server-good.tsx')).toEqual([])
   })
 
