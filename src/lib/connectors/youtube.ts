@@ -9,7 +9,7 @@ import {
 import { logger } from '@/lib/logger'
 import { addDays, settledAnalyticsBoundary, writeChannelAnalyticsRange } from './youtube-analytics'
 import { getFreshGoogleToken, ReauthRequiredError } from './token-refresh'
-import { classifyYoutubeType } from '@/lib/connectors/youtube-type'
+import { classifyYoutubeType } from './youtube-type'
 import { parseIsoDuration } from './iso-duration'
 import type { PlatformConnector } from './types'
 
