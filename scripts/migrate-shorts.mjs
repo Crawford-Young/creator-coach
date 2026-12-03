@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One-off idempotent migration: reclassify existing YouTube uploads with
-// durationSec <= 180 as type 'short'. Mirrors classifyYoutubeType — duplicated
-// deliberately so this script runs without the Next.js toolchain.
+// 0 < durationSec <= 180 as type 'short' (0 = live/upcoming broadcast).
+// Mirrors classifyYoutubeType — duplicated deliberately so this script runs without the Next.js toolchain.
 // Invoke via `just migrate-shorts` (node --env-file=.env scripts/migrate-shorts.mjs).
 import { MongoClient } from 'mongodb'
 
@@ -27,7 +27,11 @@ try {
     .db(dbName)
     .collection('contentItems')
     .updateMany(
-      { platform: 'youtube', type: 'video', durationSec: { $lte: SHORTS_MAX_DURATION_SEC } },
+      {
+        platform: 'youtube',
+        type: 'video',
+        durationSec: { $gt: 0, $lte: SHORTS_MAX_DURATION_SEC },
+      },
       { $set: { type: 'short' } },
     )
   console.log(`migrate-shorts: matched ${result.matchedCount}, modified ${result.modifiedCount}`)
