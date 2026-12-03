@@ -105,7 +105,59 @@ export async function findPersonaProfile(creatorId: string): Promise<{ creatorId
   return database.collection<{ creatorId: string }>('personaProfiles').findOne({ creatorId })
 }
 
-const SEEDED_COLLECTIONS = ['users', 'sessions', 'accounts', 'creators', 'personaProfiles']
+const DAY_MS = 24 * 60 * 60 * 1000
+const MIDDAY_OFFSET_MS = 12 * 60 * 60 * 1000
+
+// Placeholder only: the dashboard read path never decrypts tokens, and
+// un-prefixed values pass through token-crypto as legacy plaintext.
+const PLACEHOLDER_TOKEN = 'e2e-placeholder-token'
+
+export async function seedPlatformAccount(
+  creatorId: string,
+  platform: 'twitch' | 'youtube',
+  handle: string,
+): Promise<void> {
+  const database = await db()
+  await database.collection('platformAccounts').insertOne({
+    _id: new ObjectId(),
+    creatorId,
+    platform,
+    externalId: `${platform}-${randomUUID()}`,
+    handle,
+    accessToken: PLACEHOLDER_TOKEN,
+    scopes: [],
+    status: 'active',
+    linkedAt: new Date(),
+  })
+}
+
+// One channel-scope snapshot per UTC day, ending today, with metrics produced
+// by `metricsForDay(dayIndex)` (0 = oldest day).
+export async function seedChannelDays(
+  creatorId: string,
+  platform: 'twitch' | 'youtube',
+  days: number,
+  metricsForDay: (dayIndex: number) => Record<string, number>,
+): Promise<void> {
+  const database = await db()
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const docs = Array.from({ length: days }, (_, dayIndex) => ({
+    capturedAt: new Date(todayUtc - (days - 1 - dayIndex) * DAY_MS + MIDDAY_OFFSET_MS),
+    meta: { creatorId, platform, scope: 'channel' },
+    metrics: metricsForDay(dayIndex),
+  }))
+  await database.collection('metricSnapshots').insertMany(docs)
+}
+
+const SEEDED_COLLECTIONS = [
+  'users',
+  'sessions',
+  'accounts',
+  'creators',
+  'personaProfiles',
+  'platformAccounts',
+]
 
 export async function wipe(): Promise<void> {
   const database = await db()
@@ -118,4 +170,7 @@ export async function wipe(): Promise<void> {
       }
     }),
   )
+  // Time-series collection: empty it rather than drop it, so it keeps its
+  // time-series shape for the next insert.
+  await database.collection('metricSnapshots').deleteMany({})
 }

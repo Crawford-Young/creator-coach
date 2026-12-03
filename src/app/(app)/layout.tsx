@@ -10,7 +10,10 @@ interface AppLayoutProps {
 export default function AppLayout({ children }: AppLayoutProps): React.JSX.Element {
   return (
     <AppShell sidebar={<AppSidebar />} topbar={null}>
-      {children}
+      {/* AppShell's scrolling <main> is unpositioned, so absolutely positioned
+          descendants (the charts' sr-only tables) would lay out against <body>
+          and grow a page-level scrollbar. This wrapper is their containing block. */}
+      <div className="relative">{children}</div>
     </AppShell>
   )
 }
