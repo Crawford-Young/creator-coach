@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Standalone ops script — creates the production MongoDB indexes.
 // Invoke via `just db-indexes` (node --env-file=.env scripts/db-indexes.mjs).
-// Mirrors src/db/index.ts's ensureIndexes(); duplicated here deliberately —
+// Mirrors UNIQUE_INDEXES in src/db/indexes.ts; duplicated here deliberately —
 // this script must run without pulling in @t3-oss/env-nextjs or Next.js.
 
 import { MongoClient } from 'mongodb'

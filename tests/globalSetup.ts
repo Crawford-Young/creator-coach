@@ -1,6 +1,7 @@
 import { resolve } from 'path'
 import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
+import { createUniqueIndexes } from '@/db/indexes'
 
 let mongod: MongoMemoryServer | undefined
 
@@ -49,15 +50,24 @@ export async function setup(): Promise<void> {
   // it as a PLAIN collection, which silently breaks db-model.test.ts's
   // time-series assertions depending on scheduling. Creating it here — once,
   // before all workers — removes the race for every suite.
+  //
+  // The unique indexes are built here for the same reason (issue #70). Without
+  // creators.userId unique, two concurrent findOneAndUpdate upserts for one
+  // userId (provision.test's concurrency case) can BOTH insert; a later
+  // ensureIndexes() in any parallel suite then fails with E11000 over the
+  // duplicate. With the index built once up front, the server retries the
+  // losing upsert as a match, as it does in production (`just db-indexes`).
   const client = new MongoClient(process.env.MONGODB_URI)
   try {
-    await client.db(process.env.MONGODB_DB).createCollection('metricSnapshots', {
+    const db = client.db(process.env.MONGODB_DB)
+    await db.createCollection('metricSnapshots', {
       timeseries: {
         timeField: 'capturedAt',
         metaField: 'meta',
         granularity: 'hours',
       },
     })
+    await createUniqueIndexes(db)
   } finally {
     await client.close()
   }

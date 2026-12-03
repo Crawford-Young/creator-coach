@@ -1,5 +1,6 @@
 import { MongoClient, MongoServerError, type Db, type Collection, type ObjectId } from 'mongodb'
 import { env } from '@/env'
+import { createUniqueIndexes } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -137,11 +138,7 @@ export function toCreator(doc: CreatorDoc): Creator {
 }
 
 export async function ensureIndexes(): Promise<void> {
-  const { creators, personaProfiles, platformAccounts, contentItems } = collections()
-  await creators.createIndex({ userId: 1 }, { unique: true })
-  await personaProfiles.createIndex({ creatorId: 1 }, { unique: true })
-  await platformAccounts.createIndex({ creatorId: 1, platform: 1 }, { unique: true })
-  await contentItems.createIndex({ platform: 1, externalId: 1 }, { unique: true })
+  await createUniqueIndexes(getDb())
 }
 
 const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'
