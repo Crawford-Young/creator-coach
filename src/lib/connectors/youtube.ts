@@ -9,6 +9,7 @@ import {
 import { logger } from '@/lib/logger'
 import { addDays, settledAnalyticsBoundary, writeChannelAnalyticsRange } from './youtube-analytics'
 import { getFreshGoogleToken, ReauthRequiredError } from './token-refresh'
+import { classifyYoutubeType } from './youtube-type'
 import { parseIsoDuration } from './iso-duration'
 import type { PlatformConnector } from './types'
 
@@ -341,11 +342,9 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
         },
         $setOnInsert: {
           creatorId: account.creatorId,
-          // Shorts are indistinguishable from regular uploads in this
-          // payload shape — no explicit type signal or duration threshold
-          // is available from playlistItems/videos.list. All uploads are
-          // classified 'video' for W1.
-          type: 'video' as ContentItemDoc['type'],
+          // Duration heuristic (classifyYoutubeType); a parse-failed item never
+          // reaches this upsert — the loop `continue`s above.
+          type: classifyYoutubeType(durationSec),
           publishedAt: new Date(video.snippet.publishedAt),
           firstSeenAt: now,
         },

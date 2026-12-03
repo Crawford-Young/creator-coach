@@ -51,15 +51,16 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 
 ## Commands
 
-| Command           | Description                                  |
-| ----------------- | -------------------------------------------- |
-| `just dev`        | Start dev server                             |
-| `just test`       | Run Vitest with coverage                     |
-| `just e2e`        | Run Playwright E2E tests                     |
-| `just lint`       | ESLint + Prettier check                      |
-| `just typecheck`  | TypeScript type check                        |
-| `just check`      | Run all checks (lint, typecheck, test, e2e)  |
-| `just db-indexes` | Create MongoDB unique indexes (reads `.env`) |
+| Command               | Description                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `just dev`            | Start dev server                                                                                      |
+| `just test`           | Run Vitest with coverage                                                                              |
+| `just e2e`            | Run Playwright E2E tests                                                                              |
+| `just lint`           | ESLint + Prettier check                                                                               |
+| `just typecheck`      | TypeScript type check                                                                                 |
+| `just check`          | Run all checks (lint, typecheck, test, e2e)                                                           |
+| `just db-indexes`     | Create MongoDB unique indexes (reads `.env`)                                                          |
+| `just migrate-shorts` | One-off: reclassify existing YouTube uploads of 1-180s as `short`; run after deploying (reads `.env`) |
 
 ## Connector architecture (W1)
 
