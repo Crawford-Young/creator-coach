@@ -657,6 +657,46 @@ describe('non-401 error responses', () => {
   })
 })
 
+describe('syncContent — shorts classification', () => {
+  it('inserts a short-duration upload as type short and a long one as video', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUshorts') })
+    const shortId = uniqueId('short')
+    const longId = uniqueId('long')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const urlStr = String(url)
+        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/playlistItems`)) {
+          return jsonResponse({
+            items: [
+              { snippet: { resourceId: { videoId: shortId } } },
+              { snippet: { resourceId: { videoId: longId } } },
+            ],
+          })
+        }
+        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/videos`)) {
+          return jsonResponse({
+            items: [
+              { ...videoItemFixture, id: shortId, contentDetails: { duration: 'PT45S' } },
+              { ...videoItemFixture, id: longId, contentDetails: { duration: 'PT10M' } },
+            ],
+          })
+        }
+        throw new Error(`unexpected fetch url: ${urlStr}`)
+      }),
+    )
+
+    await youtubeConnector.syncContent(account)
+
+    const { contentItems } = collections()
+    const short = await contentItems.findOne({ platform: 'youtube', externalId: shortId })
+    const long = await contentItems.findOne({ platform: 'youtube', externalId: longId })
+    expect(short?.type).toBe('short')
+    expect(short?.durationSec).toBe(45)
+    expect(long?.type).toBe('video')
+  })
+})
+
 describe('unparseable duration', () => {
   it('reports an unparseable ISO-8601 duration via reportError and skips that item while siblings land', async () => {
     const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUbadDuration') })
