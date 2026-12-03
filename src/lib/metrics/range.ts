@@ -15,6 +15,13 @@ export const RANGE_PRESETS = ['7d', '30d', '90d', 'all'] as const satisfies read
 export const DEFAULT_RANGE: RangePreset = '90d'
 
 /**
+ * A single item's drill-down default. An item's numbers move fastest in its
+ * first weeks, and a 90-day window would flatten a fresh upload's chart into
+ * the days before it existed.
+ */
+export const DEFAULT_ITEM_RANGE: RangePreset = '30d'
+
+/**
  * The searchParam the range travels in. Read by the page that parses it and by
  * `rangeHref` that writes it — one literal, so a rename cannot leave a picker
  * that still renders and highlights while setting a param nobody reads.
@@ -36,15 +43,18 @@ const rangeSchema = z.enum(RANGE_PRESETS)
  * Narrows an untrusted `?range=` searchParam, in the shape `URLSearchParams`
  * hands it over: the param's first value, or `null` when it is absent.
  * Anything the enum rejects — absent or misspelled — reads as "no opinion" and
- * gets the default rather than an error page.
+ * gets `fallback` — the surface's own default — rather than an error page.
  *
  * A repeated `?range=7d&range=30d` is FIRST-WINS ('7d'), not a fallback to the
  * default: `URLSearchParams.get` has already chosen before this sees anything,
  * so the array form a raw searchParams object can produce never reaches here.
  */
-export function parseRange(value: string | null | undefined): RangePreset {
+export function parseRange(
+  value: string | null | undefined,
+  fallback: RangePreset = DEFAULT_RANGE,
+): RangePreset {
   const parsed = rangeSchema.safeParse(value)
-  return parsed.success ? parsed.data : DEFAULT_RANGE
+  return parsed.success ? parsed.data : fallback
 }
 
 /**

@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/lib/ui'
-import { SERIES_COLOR } from '@/components/ui/chart/series-color'
+import { platformColor } from '@/components/ui/chart/series-color'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import {
   CONTENT_METRIC_COLUMNS,
@@ -25,16 +25,12 @@ import { DATE_FORMAT, NUMBER_FORMAT } from '@/lib/format'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
 import { resolveThumbnail } from '@/lib/thumbnail'
 import type { ContentRow } from '@/lib/metrics/content-list'
-import type { Platform } from '@/db'
 
 // Rendered at 96x54 (16:9). Twitch's size template is filled at 320x180 — its
 // own common thumbnail size — and next/image scales that down per density.
 const THUMBNAIL_DISPLAY = { width: 96, height: 54 } as const
 const THUMBNAIL_SOURCE = { width: 320, height: 180 } as const
 const SORT_ICON_SIZE = 14
-// No series token exists for these yet (P-18); an undefined custom property
-// would paint nothing, so they get the neutral text color instead.
-const NEUTRAL_DOT_COLOR = 'var(--muted-foreground)'
 
 const METRIC_LABEL: Readonly<Record<ContentMetricColumn, string>> = {
   views: 'Views',
@@ -49,14 +45,6 @@ const SORT_LABEL: Readonly<Record<ContentSortColumn, string>> = {
 }
 
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const
-
-function hasSeriesColor(platform: Platform): platform is keyof typeof SERIES_COLOR {
-  return platform in SERIES_COLOR
-}
-
-function platformColor(platform: Platform): string {
-  return hasSeriesColor(platform) ? SERIES_COLOR[platform] : NEUTRAL_DOT_COLOR
-}
 
 interface SortableHeadProps {
   readonly column: ContentSortColumn
