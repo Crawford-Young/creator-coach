@@ -1,7 +1,21 @@
 import { spawn } from 'node:child_process'
+import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 
 const mongod = await MongoMemoryServer.create({ instance: { port: 27097 } })
+
+// metricSnapshots is a native time-series collection in production
+// (scripts/db-indexes.mjs). Create it the same way here, as tests/globalSetup.ts
+// does for unit tests: a seed insert into a missing collection would otherwise
+// auto-create it plain, and the dashboard e2e would read the wrong shape.
+const setupClient = new MongoClient(mongod.getUri())
+try {
+  await setupClient.db('creator-coach-e2e').createCollection('metricSnapshots', {
+    timeseries: { timeField: 'capturedAt', metaField: 'meta', granularity: 'hours' },
+  })
+} finally {
+  await setupClient.close()
+}
 
 // `src/env.ts` requires AUTH_TWITCH_ID/SECRET as non-empty — a checkout whose
 // `.env` leaves them blank cannot boot the dev server. Explicit env set here

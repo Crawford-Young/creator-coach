@@ -23,14 +23,17 @@ test.beforeEach(async () => {
   await wipe()
 })
 
-test('anon landing page renders without crashing', async ({ page }) => {
+test('anon visiting / is redirected to the sign-in page', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Creator Coach' })).toBeVisible()
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Sign in to Creator Coach', exact: true }),
+  ).toBeVisible()
 })
 
-test('anon visiting /onboarding is redirected to /', async ({ page }) => {
+test('anon visiting /onboarding is redirected to the sign-in page', async ({ page }) => {
   await page.goto('/onboarding')
-  await expect(page).toHaveURL(`${BASE_URL}/`)
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
 })
 
 test('seeded session with creator but no persona redirects / to /onboarding', async ({
@@ -56,6 +59,9 @@ test('seeded session with an existing persona redirects /onboarding to /', async
 
   await page.goto('/onboarding')
   await expect(page).toHaveURL(`${BASE_URL}/`)
+  // Lands on a rendered dashboard, not an RSC error page: the overview's
+  // server components import the client-bannered @/lib/ui barrel.
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
 })
 
 test('full wizard walk persists a persona profile and re-gates onboarding', async ({
@@ -126,7 +132,7 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
-test('axe: anon landing page has zero violations', async ({ page }) => {
+test('axe: anon sign-in page has zero violations', async ({ page }) => {
   await page.goto('/')
   const results = await new AxeBuilder({ page }).analyze()
   expect(results.violations).toEqual([])
