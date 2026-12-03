@@ -27,5 +27,8 @@ check: lint typecheck test e2e
 db-indexes:
     node --env-file=.env scripts/db-indexes.mjs
 
-migrate-shorts:
-    node --env-file=.env scripts/migrate-shorts.mjs
+migrate-youtube-types:
+    node --env-file=.env scripts/migrate-youtube-types.mjs
+
+# Alias kept for the owner's existing to-do; runs the same script.
+migrate-shorts: migrate-youtube-types

@@ -93,7 +93,7 @@ const videoItemSchema = z.object({
     duration: z.string(),
   }),
   // Present on any live broadcast, upcoming, live or finished; absent on an
-  // ordinary upload. Kept in `raw` for the migrate-shorts broadcast guard.
+  // ordinary upload. Kept in `raw` for migrate-youtube-types.
   liveStreamingDetails: z
     .object({
       scheduledStartTime: z.string().optional(),
