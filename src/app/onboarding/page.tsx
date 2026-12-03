@@ -5,7 +5,7 @@ import { PersonaWizard } from '@/components/onboarding/persona-wizard'
 
 export default async function OnboardingPage(): Promise<React.JSX.Element> {
   const session = await auth()
-  if (!session?.user) redirect('/')
+  if (!session?.user) redirect('/signin')
   const profile = await getPersonaProfile()
   if (profile) redirect('/')
 

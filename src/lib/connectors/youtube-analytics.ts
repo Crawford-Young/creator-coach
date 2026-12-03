@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import * as Sentry from '@sentry/nextjs'
+import { reportError } from '@/lib/report-error'
 import { collections, type MetricSnapshotDoc, type PlatformAccountDoc } from '@/db'
 import { getFreshGoogleToken } from './token-refresh'
 
@@ -275,9 +275,7 @@ export async function writeChannelAnalyticsRange(
   for (const row of report.rows) {
     const dayKey = String(row[columnIndex.day])
     if (!isValidDayKey(dayKey)) {
-      Sentry.captureException(
-        new YoutubeBackfillError(`reports.query row has an invalid day cell: ${dayKey}`),
-      )
+      reportError(new YoutubeBackfillError(`reports.query row has an invalid day cell: ${dayKey}`))
       daysSkipped += 1
       continue
     }

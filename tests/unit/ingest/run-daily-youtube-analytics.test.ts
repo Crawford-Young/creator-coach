@@ -10,11 +10,11 @@ import { ObjectId } from 'mongodb'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { encryptToken } from '@/lib/token-crypto'
 
-vi.mock('@sentry/nextjs', () => ({
-  captureException: vi.fn(),
+vi.mock('@/lib/report-error', () => ({
+  reportError: vi.fn(),
 }))
 
-import * as Sentry from '@sentry/nextjs'
+import { reportError } from '@/lib/report-error'
 import { runDailyIngest } from '@/lib/ingest/run-daily'
 import channelFixture from '../../fixtures/youtube/channel.json'
 import videoItemFixture from '../../fixtures/youtube/video-item.json'
@@ -80,7 +80,7 @@ let createdAccount: PlatformAccountDoc | undefined
 
 afterEach(async () => {
   vi.unstubAllGlobals()
-  vi.mocked(Sentry.captureException).mockClear()
+  vi.mocked(reportError).mockClear()
   if (createdAccount) {
     const { platformAccounts, contentItems, metricSnapshots } = collections()
     await Promise.all([
@@ -158,7 +158,7 @@ describe('runDailyIngest — YouTube analytics isolation (design decision 3)', (
 
     // The 403 genuinely happened and was reported, not silently discarded.
     const capturedStatuses = vi
-      .mocked(Sentry.captureException)
+      .mocked(reportError)
       .mock.calls.map(([error]) => (error as { status?: number }).status)
     expect(capturedStatuses).toContain(ANALYTICS_FORBIDDEN_STATUS)
   })

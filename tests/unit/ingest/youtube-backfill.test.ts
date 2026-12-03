@@ -4,11 +4,11 @@ import { ObjectId } from 'mongodb'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { encryptToken } from '@/lib/token-crypto'
 
-vi.mock('@sentry/nextjs', () => ({
-  captureException: vi.fn(),
+vi.mock('@/lib/report-error', () => ({
+  reportError: vi.fn(),
 }))
 
-import * as Sentry from '@sentry/nextjs'
+import { reportError } from '@/lib/report-error'
 import { backfillYouTubeChannel, BACKFILL_CHUNK_DAYS } from '@/lib/ingest/youtube-backfill'
 import {
   ANALYTICS_LAG_DAYS,
@@ -93,7 +93,7 @@ const DEFAULT_COLUMN_HEADERS = [
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  vi.mocked(Sentry.captureException).mockClear()
+  vi.mocked(reportError).mockClear()
 })
 
 describe('chunk math', () => {
@@ -440,7 +440,7 @@ describe('malformed day cell', () => {
 
     expect(result.daysWritten).toBe(1)
     expect(result.daysSkipped).toBe(1)
-    expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+    expect(reportError).toHaveBeenCalledTimes(1)
 
     const { metricSnapshots } = collections()
     const count = await metricSnapshots.countDocuments({ 'meta.creatorId': account.creatorId })
