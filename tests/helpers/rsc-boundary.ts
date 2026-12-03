@@ -31,6 +31,23 @@ import ts from 'typescript'
 // And false positives — a Server Action is flagged when it arrives through a
 // spread attribute (`<form {...{ action }} />`), a local alias
 // (`const save = saveDraft`), or an object prop.
+// - A legal Next shape is also flagged: a conditional bind,
+//   `cond ? act.bind(null, id) : undefined`, and an action forwarded through
+//   a server component's own props (`<Row save={save} />`, where Row is a
+//   server component that passes it on). Both are valid per the Next docs
+//   (02-guides/interactive-apps.md). The guard has no allowlist: restructure
+//   so the action reaches the client prop directly (bind unconditionally and
+//   gate on the client side, or import the action in the component that
+//   renders the client element).
+//
+// Further known limits (not flagged either way, by design):
+// - A bind held in a const (`const b = act.bind(null, id)`) is read as an
+//   alias, so it is flagged like one.
+// - A default-exported arrow function ('use server' in its body) is not
+//   resolved as an action.
+// - Overloaded declarations: only the first signature is inspected.
+// - Exotic false negatives (computed keys, getters, Proxy, values built at
+//   runtime) are out of reach of a static type check.
 
 export type RscRule = 'function-prop' | 'client-value'
 
