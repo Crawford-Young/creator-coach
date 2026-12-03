@@ -6,7 +6,8 @@ import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 import { env } from '@/env'
 
-vi.mock('@/lib/connectors/twitch', () => ({
+vi.mock('@/lib/connectors/twitch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/connectors/twitch')>()),
   twitchConnector: {
     syncChannel: vi.fn(),
     syncContent: vi.fn(),
@@ -14,7 +15,8 @@ vi.mock('@/lib/connectors/twitch', () => ({
   },
   checkLive: vi.fn(),
 }))
-vi.mock('@/lib/connectors/youtube', () => ({
+vi.mock('@/lib/connectors/youtube', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/connectors/youtube')>()),
   youtubeConnector: {
     syncChannel: vi.fn(),
     syncContent: vi.fn(),
@@ -102,7 +104,7 @@ describe('runLivePoll', () => {
     // ok:false rows are exact regardless of shared-DB noise: only THIS
     // test's own mockImplementationOnce produces a failure.
     const errorRows = summary.filter((row) => !row.ok)
-    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'stream check failed' }])
+    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'internal_error' }])
     void failing
   })
 
@@ -139,7 +141,7 @@ describe('runLivePoll', () => {
     expect(reportSpy).toHaveBeenCalledWith(boom)
     expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
     const errorRows = summary.filter((row) => !row.ok)
-    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'boom' }])
+    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'internal_error' }])
     void account
   })
 

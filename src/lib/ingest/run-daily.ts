@@ -6,6 +6,7 @@ import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import type { PlatformConnector } from '@/lib/connectors/types'
 import { logger } from '@/lib/logger'
+import { classifyIngestError, type IngestErrorCode } from '@/lib/ingest/error-code'
 import { env } from '@/env'
 
 export const RECENT_ITEMS_SYNC_LIMIT = 50
@@ -17,7 +18,7 @@ const AUTHORIZATION_HEADER = 'authorization'
 export interface AccountIngestResult {
   platform: Platform
   ok: boolean
-  error?: string
+  error?: IngestErrorCode
 }
 
 export type IngestSummary = AccountIngestResult[]
@@ -74,7 +75,7 @@ export async function runIsolated(
       summary.push({
         platform: account.platform,
         ok: false,
-        error: error instanceof Error ? error.message : 'unknown error',
+        error: classifyIngestError(error),
       })
     }
   }
