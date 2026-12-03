@@ -958,6 +958,30 @@ describe('syncContent — broadcast classification', () => {
   })
 })
 
+describe('syncContent — verbatim raw', () => {
+  it('stores the pre-parse provider item, unknown fields included, with typed fields from the parsed value', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUverb') })
+    const id = uniqueId('verbatim')
+    const base = broadcastVideo(id, 'none', 'PT2M')
+    const sent: Record<string, unknown> = {
+      ...base,
+      etag: 'abc123',
+      status: { privacyStatus: 'public' },
+      snippet: { ...(base.snippet as object), futureField: { nested: 1 } },
+    }
+    const expected = structuredClone(sent)
+    stubSingleVideo(() => structuredClone(sent))
+
+    await youtubeConnector.syncContent(account)
+
+    const row = await collections().contentItems.findOne({ platform: 'youtube', externalId: id })
+    expect(row?.raw).toEqual(expected)
+    expect(row?.title).toBe((expected.snippet as { title: string }).title)
+    expect(row?.durationSec).toBe(120)
+    expect(row?.url).toBe(`https://www.youtube.com/watch?v=${id}`)
+  })
+})
+
 describe('unparseable duration', () => {
   it('reports an unparseable ISO-8601 duration via reportError and skips that item while siblings land', async () => {
     const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUbadDuration') })

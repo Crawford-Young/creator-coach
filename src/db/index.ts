@@ -62,7 +62,7 @@ export interface ContentItemDoc {
   url: string
   thumbnailUrl?: string
   durationSec?: number
-  raw: unknown // verbatim API payload
+  raw: unknown // verbatim provider item, pre-validation (unknown fields kept)
   firstSeenAt: Date
   lastSyncAt: Date
 }
