@@ -8,6 +8,7 @@ import {
   TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import { YoutubeApiError } from '@/lib/connectors/youtube'
+import { YoutubeBackfillError } from '@/lib/connectors/youtube-analytics'
 
 const HTTP_SERVER_ERROR = 500
 
@@ -40,6 +41,16 @@ describe('classifyIngestError', () => {
 
   it('maps YoutubeApiError without a status to envelope_invalid', () => {
     expect(classifyIngestError(new YoutubeApiError('bad envelope'))).toBe('envelope_invalid')
+  })
+
+  it('maps YoutubeBackfillError carrying a status to api_error', () => {
+    expect(classifyIngestError(new YoutubeBackfillError('quota', HTTP_SERVER_ERROR))).toBe(
+      'api_error',
+    )
+  })
+
+  it('maps YoutubeBackfillError without a status to envelope_invalid', () => {
+    expect(classifyIngestError(new YoutubeBackfillError('bad envelope'))).toBe('envelope_invalid')
   })
 
   it('maps ZodError to envelope_invalid', () => {

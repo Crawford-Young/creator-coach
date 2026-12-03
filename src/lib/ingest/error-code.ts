@@ -6,6 +6,7 @@ import {
   TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import { YoutubeApiError } from '@/lib/connectors/youtube'
+import { YoutubeBackfillError } from '@/lib/connectors/youtube-analytics'
 
 /**
  * Closed set of failure reasons the cron routes may expose. Raw error
@@ -24,7 +25,7 @@ export function classifyIngestError(error: unknown): IngestErrorCode {
   if (error instanceof ReauthRequiredError) return 'reauth_required'
   if (error instanceof TwitchValidationError) return 'refresh_failed'
   if (error instanceof TwitchRateLimitError) return 'rate_limited'
-  if (error instanceof YoutubeApiError) {
+  if (error instanceof YoutubeApiError || error instanceof YoutubeBackfillError) {
     return error.status === undefined ? 'envelope_invalid' : 'api_error'
   }
   if (error instanceof TwitchApiError) return 'api_error'
