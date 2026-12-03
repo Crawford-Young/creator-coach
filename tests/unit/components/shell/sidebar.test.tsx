@@ -32,4 +32,21 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('link', { name: /content/i })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current')
   })
+
+  // P-11: an item drill-down lives under /content, so the section stays lit.
+  it('keeps Content active on a nested /content/[id] page', () => {
+    pathname.current = '/content/64b000000000000000000001'
+    render(<AppSidebar />)
+
+    expect(screen.getByRole('link', { name: /content/i })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current')
+  })
+
+  // A bare prefix test would light Content for an unrelated /contents route.
+  it('matches whole path segments only', () => {
+    pathname.current = '/contentious'
+    render(<AppSidebar />)
+
+    expect(screen.getByRole('link', { name: /content/i })).not.toHaveAttribute('aria-current')
+  })
 })

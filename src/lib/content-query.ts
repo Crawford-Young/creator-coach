@@ -1,0 +1,137 @@
+import { z } from 'zod'
+import type { ContentType, Platform } from '@/db'
+import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } from '@/lib/vocab'
+
+// The /content URL vocabulary: which columns sort, how the query string reads
+// and how every link on the surface rewrites it. Pure — no value import that
+// reaches server env (tests/unit/content-query.test.ts pins the allowlist).
+
+export const CONTENT_PATH = '/content'
+
+/**
+ * The sortable columns — a whitelist, because the value arrives from the URL
+ * and picks a field to order by. `listContent` re-validates against the same
+ * list rather than trusting its caller.
+ */
+export const CONTENT_SORT_COLUMNS = ['publishedAt', 'title', 'views', 'likes', 'comments'] as const
+
+export type ContentSortColumn = (typeof CONTENT_SORT_COLUMNS)[number]
+
+export const SORT_DIRECTIONS = ['asc', 'desc'] as const
+
+export type SortDirection = (typeof SORT_DIRECTIONS)[number]
+
+/** The item-scope metric keys the table shows and can sort by. */
+export const CONTENT_METRIC_COLUMNS = [
+  'views',
+  'likes',
+  'comments',
+] as const satisfies readonly ContentSortColumn[]
+
+export type ContentMetricColumn = (typeof CONTENT_METRIC_COLUMNS)[number]
+
+export const contentSortSchema = z.enum(CONTENT_SORT_COLUMNS)
+export const sortDirectionSchema = z.enum(SORT_DIRECTIONS)
+export const platformSchema = z.enum(PLATFORMS)
+export const contentTypeSchema = z.enum(CONTENT_TYPES)
+
+// The URL filters accept only what the filter links offer, so a stored-but-
+// never-ingested value (`?platform=tiktok`, `?type=stream`) reads as no filter
+// and an "All" link stays current.
+const filterPlatformSchema = z.enum(INGESTED_PLATFORMS)
+const filterContentTypeSchema = z.enum(INGESTED_CONTENT_TYPES)
+
+export interface ContentQuery {
+  readonly platform?: Platform
+  readonly type?: ContentType
+  readonly sort: ContentSortColumn
+  readonly dir: SortDirection
+}
+
+export const DEFAULT_CONTENT_QUERY: ContentQuery = { sort: 'publishedAt', dir: 'desc' }
+
+/** The searchParam names, one literal each so readers and writers agree. */
+export const CONTENT_PARAM = {
+  platform: 'platform',
+  type: 'type',
+  sort: 'sort',
+  dir: 'dir',
+} as const
+
+export type ContentFilterKey = 'platform' | 'type'
+
+// Biggest-first is what a creator scanning numbers wants; A-to-Z for titles.
+const NATURAL_DIRECTION: Readonly<Record<ContentSortColumn, SortDirection>> = {
+  publishedAt: 'desc',
+  title: 'asc',
+  views: 'desc',
+  likes: 'desc',
+  comments: 'desc',
+}
+
+/**
+ * Narrows the untrusted query string field by field. Anything a schema rejects
+ * reads as "no opinion": a bad sort gets the default sort, a bad or un-offered
+ * filter is no filter — never an error page.
+ */
+export function parseContentQuery(params: URLSearchParams): ContentQuery {
+  const sort = contentSortSchema.safeParse(params.get(CONTENT_PARAM.sort))
+  const dir = sortDirectionSchema.safeParse(params.get(CONTENT_PARAM.dir))
+  const platform = filterPlatformSchema.safeParse(params.get(CONTENT_PARAM.platform))
+  const type = filterContentTypeSchema.safeParse(params.get(CONTENT_PARAM.type))
+  return {
+    sort: sort.success ? sort.data : DEFAULT_CONTENT_QUERY.sort,
+    dir: dir.success ? dir.data : DEFAULT_CONTENT_QUERY.dir,
+    ...(platform.success && { platform: platform.data }),
+    ...(type.success && { type: type.data }),
+  }
+}
+
+export function hasFilters(query: ContentQuery): boolean {
+  return query.platform !== undefined || query.type !== undefined
+}
+
+function toHref(next: URLSearchParams): string {
+  const search = next.toString()
+  return search === '' ? CONTENT_PATH : `${CONTENT_PATH}?${search}`
+}
+
+/**
+ * The header link for `column`: flips the direction when it is already the
+ * active sort, otherwise starts it in its natural direction. Every other param
+ * survives; the caller's params are copied, never mutated.
+ */
+export function sortHref(
+  column: ContentSortColumn,
+  query: ContentQuery,
+  current?: URLSearchParams,
+): string {
+  const next = new URLSearchParams(current)
+  const flipped: SortDirection = query.dir === 'asc' ? 'desc' : 'asc'
+  next.set(CONTENT_PARAM.sort, column)
+  next.set(CONTENT_PARAM.dir, column === query.sort ? flipped : NATURAL_DIRECTION[column])
+  return toHref(next)
+}
+
+/** Sets one filter, or removes it when `value` is undefined, keeping the rest. */
+export function filterHref(
+  key: ContentFilterKey,
+  value: string | undefined,
+  current?: URLSearchParams,
+): string {
+  const next = new URLSearchParams(current)
+  if (value === undefined) {
+    next.delete(CONTENT_PARAM[key])
+  } else {
+    next.set(CONTENT_PARAM[key], value)
+  }
+  return toHref(next)
+}
+
+/** Both filters gone, the sort kept — the empty state's way back to everything. */
+export function clearFiltersHref(current: URLSearchParams): string {
+  const next = new URLSearchParams(current)
+  next.delete(CONTENT_PARAM.platform)
+  next.delete(CONTENT_PARAM.type)
+  return toHref(next)
+}
