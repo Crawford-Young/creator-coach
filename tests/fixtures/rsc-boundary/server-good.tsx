@@ -6,6 +6,7 @@ import { Badge, Button, Card, CardContent } from '@/lib/ui'
 import { ClientWidget } from './client-widget'
 import * as actions from './actions'
 import { saveDraft, saveDraftFor, selectItem } from './actions'
+import { createPost, pickPost } from './inline-actions'
 
 function format(value: number): string {
   return value.toFixed(0)
@@ -100,4 +101,58 @@ export function InlineServerActionExpression(): React.JSX.Element {
       }}
     />
   )
+}
+
+// Parentheses around an inline action are not part of the value.
+export function ParenthesizedInlineServerAction(): React.JSX.Element {
+  return (
+    <form
+      // prettier-ignore
+      action={(async (formData: FormData) => {
+        'use server'
+        await saveDraft(formData)
+      })}
+    >
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+// Next's documented in-component shape: a function declared in the Server
+// Component whose own body opens with the directive.
+export function LocalFunctionServerAction(): React.JSX.Element {
+  async function create(formData: FormData): Promise<void> {
+    'use server'
+    await saveDraft(formData)
+  }
+  return (
+    <form action={create}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function LocalArrowServerAction(): React.JSX.Element {
+  const create = async (formData: FormData): Promise<void> => {
+    'use server'
+    await saveDraft(formData)
+  }
+  return (
+    <form action={create}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+// Function-level directives in a banner-less module: inline-actions.ts.
+export function FunctionLevelServerAction(): React.JSX.Element {
+  return (
+    <form action={createPost}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function FunctionLevelServerActionProp(): React.JSX.Element {
+  return <ClientWidget label="g" onSelect={pickPost} />
 }

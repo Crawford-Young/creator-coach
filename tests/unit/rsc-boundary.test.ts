@@ -68,6 +68,8 @@ describe('RSC boundary guard — fixtures', () => {
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
     ])
   })
 

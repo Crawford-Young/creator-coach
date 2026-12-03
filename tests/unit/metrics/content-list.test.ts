@@ -221,6 +221,37 @@ describe('listContent', () => {
       expect(desc.map((row) => row.title)).toEqual(['Charlie', 'Bravo', 'alpha'])
     })
 
+    // The table shows "Untitled Clip" for a blank title and trims whitespace,
+    // so the sort orders what the reader sees, not the stored string.
+    it('sorts titles by the displayed title', async () => {
+      const creatorId = newCreatorId()
+      await insertItem(creatorId, { type: 'clip', title: '' })
+      await insertItem(creatorId, { title: 'Zulu' })
+      await insertItem(creatorId, { title: '   bravo' })
+
+      const asc = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+
+      expect(asc.map((row) => row.title)).toEqual(['   bravo', '', 'Zulu'])
+    })
+
+    it('breaks title ties newest first in either direction', async () => {
+      const creatorId = newCreatorId()
+      await insertItem(creatorId, {
+        title: 'same',
+        publishedAt: new Date('2026-08-01T00:00:00Z'),
+      })
+      await insertItem(creatorId, {
+        title: 'Same',
+        publishedAt: new Date('2026-08-02T00:00:00Z'),
+      })
+
+      const asc = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+      const desc = await listContent(creatorId, { sort: 'title', dir: 'desc' })
+
+      expect(asc.map((row) => row.title)).toEqual(['Same', 'same'])
+      expect(desc.map((row) => row.title)).toEqual(['Same', 'same'])
+    })
+
     // An item with no reading is unknown, not zero: it sinks to the bottom in
     // both directions rather than posing as the smallest figure.
     it('sorts by a metric with unmeasured items last in either direction', async () => {

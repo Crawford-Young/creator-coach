@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { collections, type ContentItemDoc, type ContentType, type Platform } from '@/db'
+import { contentTitle } from '@/lib/content-labels'
 import { queryLatestItemMetrics } from '@/lib/metrics/query'
 import {
   contentSortSchema,
@@ -64,26 +65,33 @@ function toRow(doc: ContentItemDoc, metrics: Readonly<Record<string, number>>): 
   }
 }
 
-function compareBy(sort: ContentSortColumn, dir: SortDirection): Comparator {
+/** The column's own order; 0 for a tie, which `compareBy` breaks newest first. */
+function compareColumn(sort: ContentSortColumn, dir: SortDirection): Comparator {
   const sign = dir === 'asc' ? 1 : -1
   switch (sort) {
     case 'publishedAt':
       return (a, b) => -sign * newestFirst(a, b)
     case 'title':
-      return (a, b) => sign * COLLATOR.compare(a.title, b.title)
+      // The title the table shows: a blank one reads "Untitled Clip".
+      return (a, b) =>
+        sign * COLLATOR.compare(contentTitle(a.title, a.type), contentTitle(b.title, b.type))
     default:
       // A metric column. An unmeasured item is unknown, not zero, so it sinks
-      // below every measured one whichever way the column points; ties and
-      // the unmeasured tail fall back to newest first.
+      // below every measured one whichever way the column points.
       return (a, b) => {
         const left = a.metrics[sort]
         const right = b.metrics[sort]
-        if (left === right) return newestFirst(a, b)
+        if (left === right) return 0
         if (left === undefined) return 1
         if (right === undefined) return -1
         return sign * (left - right)
       }
   }
+}
+
+function compareBy(sort: ContentSortColumn, dir: SortDirection): Comparator {
+  const byColumn = compareColumn(sort, dir)
+  return (a, b) => byColumn(a, b) || newestFirst(a, b)
 }
 
 /**

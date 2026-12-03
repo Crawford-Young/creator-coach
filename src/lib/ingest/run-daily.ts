@@ -24,8 +24,9 @@ export interface AccountIngestResult {
 export type IngestSummary = AccountIngestResult[]
 
 // Future platforms (tiktok/instagram) have no connector yet — an account on
-// one of them is skipped silently below, not treated as an error.
-const CONNECTORS: Partial<Record<Platform, PlatformConnector>> = {
+// one of them is skipped silently below, not treated as an error. Exported for
+// tests/unit/vocab.test.ts, which holds INGESTED_PLATFORMS to these keys.
+export const CONNECTORS: Readonly<Partial<Record<Platform, PlatformConnector>>> = {
   twitch: twitchConnector,
   youtube: youtubeConnector,
 }

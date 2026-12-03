@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } from '@/lib/vocab'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
+import { CONNECTORS } from '@/lib/ingest/run-daily'
 
 describe('runtime vocabulary', () => {
   // The label maps are typed Record<Union, string>, so the compiler already
@@ -17,11 +18,14 @@ describe('runtime vocabulary', () => {
 })
 
 describe('ingested vocabulary', () => {
+  // Read off the daily ingest's own routing map, so registering a connector
+  // without listing its platform (or the reverse) fails here.
+  it('names the platforms with a content connector', () => {
+    expect([...INGESTED_PLATFORMS].sort()).toEqual(Object.keys(CONNECTORS).sort())
+  })
+
   // What the connectors write today: twitch.ts stores vods and clips,
   // youtube-type.ts classifies uploads as videos or shorts.
-  it('names the platforms with a content connector', () => {
-    expect(INGESTED_PLATFORMS).toEqual(['twitch', 'youtube'])
-  })
 
   it('names the content types a connector writes, leaving out stream', () => {
     expect(INGESTED_CONTENT_TYPES).toEqual(['video', 'short', 'vod', 'clip'])

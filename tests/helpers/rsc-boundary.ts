@@ -7,11 +7,20 @@ import ts from 'typescript'
 // (a const arrow, a declared function, an imported helper, a spread object's
 // members), and the checker answers it for every shape at once.
 //
-// Allowed: Server Actions. A binding declared in a module whose top-level
-// banner is 'use server', an inline function whose body opens with the
-// directive, and `.bind(...)` on either cross as server references.
+// Allowed: Server Actions, passed directly as a prop. Each crosses as a server
+// reference:
+// - a function whose own body opens with the 'use server' directive: an
+//   inline function or arrow (parentheses aside), or an identifier bound to
+//   one by a function declaration or a variable initialized with one, local
+//   or imported from any module;
+// - any binding declared in a module whose top-level banner is 'use server';
+// - `.bind(...)` on either.
 //
 // Known blind spots — each one passes the guard and fails at request time:
+// - Every binding in a 'use server' module counts as an action, its local
+//   helpers included: a sync helper handed to a client component from inside
+//   such a module is missed.
+// - A type-erased value (`as never`, `any`) has no call signatures to find.
 // - Non-plain objects are not opened: a class instance, or a library type such
 //   as URLSearchParams, is not flagged though Flight rejects it. Functions
 //   nested in plain objects, arrays and records ARE found.
@@ -19,8 +28,9 @@ import ts from 'typescript'
 //   is not seen as client: only the imported module's banner is read.
 // - An external client package is client only if CLIENT_PACKAGES names it —
 //   .d.ts files carry no banner to read.
-// And one false positive: a Server Action reached through a local alias
-// (`const save = saveDraft`) or inside an object prop is flagged.
+// And false positives — a Server Action is flagged when it arrives through a
+// spread attribute (`<form {...{ action }} />`), a local alias
+// (`const save = saveDraft`), or an object prop.
 
 export type RscRule = 'function-prop' | 'client-value'
 
@@ -74,6 +84,25 @@ function hasDirective(statements: ts.NodeArray<ts.Statement>, directive: string)
     if (statement.expression.text === directive) return true
   }
   return false
+}
+
+/** A function whose own block body opens with 'use server': an expression body has no prologue. */
+function hasUseServerBody(fn: ts.FunctionLikeDeclarationBase): boolean {
+  return (
+    fn.body !== undefined && ts.isBlock(fn.body) && hasDirective(fn.body.statements, 'use server')
+  )
+}
+
+function skipParentheses(expression: ts.Expression): ts.Expression {
+  let inner = expression
+  while (ts.isParenthesizedExpression(inner)) inner = inner.expression
+  return inner
+}
+
+/** An inline function or arrow, parentheses aside, whose body opens with 'use server'. */
+function isUseServerFunction(expression: ts.Expression): boolean {
+  const inner = skipParentheses(expression)
+  return (ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)) && hasUseServerBody(inner)
 }
 
 function hasUseClientBanner(sourceFile: ts.SourceFile): boolean {
@@ -142,14 +171,14 @@ class FileScan {
 
   /**
    * A Server Action reference, which Flight serializes as an id rather than
-   * rejecting: a binding declared in a module with a top-level 'use server'
-   * banner, an inline function whose body opens with the directive, or
-   * `.bind(...)` on either.
+   * rejecting: a function whose own body opens with the 'use server'
+   * directive (inline, or bound to an identifier through a function
+   * declaration or a variable initialized with one), any binding declared in a
+   * module with a top-level 'use server' banner, or `.bind(...)` on either.
    */
-  private isServerAction(expression: ts.Expression): boolean {
-    if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) {
-      return ts.isBlock(expression.body) && hasDirective(expression.body.statements, 'use server')
-    }
+  private isServerAction(node: ts.Expression): boolean {
+    if (isUseServerFunction(node)) return true
+    const expression = skipParentheses(node)
     if (
       ts.isCallExpression(expression) &&
       ts.isPropertyAccessExpression(expression.expression) &&
@@ -163,9 +192,14 @@ class FileScan {
     const target =
       (symbol.flags & ts.SymbolFlags.Alias) === 0 ? symbol : this.checker.getAliasedSymbol(symbol)
     const declaration = target.valueDeclaration
+    if (declaration === undefined) return false
+    if (hasDirective(declaration.getSourceFile().statements, 'use server')) return true
+    if (ts.isFunctionDeclaration(declaration)) return hasUseServerBody(declaration)
+    // Only a function initializer: `const save = saveDraft` is not followed.
     return (
-      declaration !== undefined &&
-      hasDirective(declaration.getSourceFile().statements, 'use server')
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer !== undefined &&
+      isUseServerFunction(declaration.initializer)
     )
   }
 

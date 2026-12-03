@@ -3,6 +3,7 @@
 // them. tests/unit/rsc-boundary.test.ts lists the expected findings in source
 // order — keep the two in step.
 import { ClientWidget } from './client-widget'
+import { draftPreview } from './inline-actions'
 import { refresh } from './plain-helpers'
 
 async function notAnAction(value: string): Promise<void> {
@@ -37,4 +38,19 @@ export function OtherDirective(): React.JSX.Element {
 // An expression body has no prologue to carry a directive.
 export function ExpressionBodyAsync(): React.JSX.Element {
   return <ClientWidget label="e" onSelect={async (value: string) => notAnAction(value)} />
+}
+
+// A banner-less module's directive marks single functions: its sibling without
+// one is not an action.
+export function DirectiveSibling(): React.JSX.Element {
+  return <ClientWidget label="f" onSelect={draftPreview} />
+}
+
+// A local function declaration is held to the same prologue rule.
+export function LocalOtherDirective(): React.JSX.Element {
+  async function cached(value: string): Promise<void> {
+    'use cache'
+    await notAnAction(value)
+  }
+  return <ClientWidget label="g" onSelect={cached} />
 }
