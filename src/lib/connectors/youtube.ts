@@ -115,6 +115,16 @@ const videosEnvelopeSchema = z.object({
 type ChannelItem = z.infer<typeof channelItemSchema>
 type VideoItem = z.infer<typeof videoItemSchema>
 
+/**
+ * A validated video plus the item exactly as the provider returned it.
+ * `data` feeds every typed field; `raw` is what `contentItems.raw` stores
+ * (the schema strips unknown keys, so `data` alone would not be verbatim).
+ */
+interface FetchedVideo {
+  readonly raw: unknown
+  readonly data: VideoItem
+}
+
 function bearerHeaders(accessToken: string): Record<string, string> {
   return { Authorization: `Bearer ${accessToken}` }
 }
@@ -224,7 +234,10 @@ function chunk<T>(items: T[], size: number): T[][] {
   return chunks
 }
 
-async function fetchVideosBatch(account: PlatformAccountDoc, ids: string[]): Promise<VideoItem[]> {
+async function fetchVideosBatch(
+  account: PlatformAccountDoc,
+  ids: string[],
+): Promise<FetchedVideo[]> {
   const url = `${YOUTUBE_API_BASE}/videos?part=snippet,statistics,contentDetails,liveStreamingDetails&id=${ids.join(',')}`
   const json = await authorizedGet(account, url)
   const parsed = videosEnvelopeSchema.safeParse(json)
@@ -232,20 +245,20 @@ async function fetchVideosBatch(account: PlatformAccountDoc, ids: string[]): Pro
     throw new YoutubeApiError('Malformed videos.list response envelope')
   }
 
-  const videos: VideoItem[] = []
+  const videos: FetchedVideo[] = []
   for (const rawItem of parsed.data.items) {
     const itemParsed = videoItemSchema.safeParse(rawItem)
     if (!itemParsed.success) {
       reportError(itemParsed.error)
       continue
     }
-    videos.push(itemParsed.data)
+    videos.push({ raw: rawItem, data: itemParsed.data })
   }
   return videos
 }
 
-async function fetchAllVideos(account: PlatformAccountDoc, ids: string[]): Promise<VideoItem[]> {
-  const videos: VideoItem[] = []
+async function fetchAllVideos(account: PlatformAccountDoc, ids: string[]): Promise<FetchedVideo[]> {
+  const videos: FetchedVideo[] = []
   for (const batch of chunk(ids, YT_VIDEOS_BATCH_SIZE)) {
     videos.push(...(await fetchVideosBatch(account, batch)))
   }
@@ -333,7 +346,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
   const { contentItems } = collections()
   const now = new Date()
 
-  for (const video of videos) {
+  for (const { raw, data: video } of videos) {
     let durationSec: number
     try {
       durationSec = parseIsoDuration(video.contentDetails.duration)
@@ -378,7 +391,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
           url: `https://www.youtube.com/watch?v=${video.id}`,
           ...(thumbnailUrl ? { thumbnailUrl } : {}),
           durationSec,
-          raw: video,
+          raw,
           lastSyncAt: now,
         },
         $setOnInsert: {
@@ -399,7 +412,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
 async function syncMetrics(account: PlatformAccountDoc, items: ContentItemDoc[]): Promise<void> {
   const ids = items.map((item) => item.externalId)
   const videos = await fetchAllVideos(account, ids)
-  const videoById = new Map(videos.map((video) => [video.id, video]))
+  const videoById = new Map(videos.map(({ data }) => [data.id, data]))
 
   const { metricSnapshots } = collections()
   const capturedAt = new Date()

@@ -254,6 +254,38 @@ describe('syncContent', () => {
     expect(clip!.raw).toMatchObject({ id: 'clip-1', duration: 22.5 })
   })
 
+  it('stores the verbatim provider item in raw, unknown fields included', async () => {
+    const account = await seedAccount()
+    const router = createFetchRouter()
+    queueValidateOk(router)
+    const vodId = `raw-vod-${Date.now()}-${Math.random()}`
+    const clipId = `raw-clip-${Date.now()}-${Math.random()}`
+    const vodBody = fixtureWithId('videos-page2', vodId) as { data: Array<Record<string, unknown>> }
+    vodBody.data[0]!.future_field = { nested: 'vod-extra' }
+    const clipBody = fixtureWithId('clips-page1', clipId) as {
+      data: Array<Record<string, unknown>>
+    }
+    clipBody.data[0]!.future_field = 'clip-extra'
+    const vodSent = structuredClone(vodBody.data[0])
+    const clipSent = structuredClone(clipBody.data[0])
+    router.queue(`${HELIX_BASE}/videos?user_id=${BROADCASTER_ID}&type=archive&first=100`, {
+      body: { data: vodBody.data, pagination: {} },
+    })
+    router.queue(`${HELIX_BASE}/clips?broadcaster_id=${BROADCASTER_ID}&first=100`, {
+      body: { data: clipBody.data, pagination: {} },
+    })
+
+    await twitchConnector.syncContent(account)
+
+    const { contentItems } = collections()
+    const vod = await contentItems.findOne({ platform: 'twitch', externalId: vodId })
+    const clip = await contentItems.findOne({ platform: 'twitch', externalId: clipId })
+    expect(vod?.raw).toEqual(vodSent)
+    expect(clip?.raw).toEqual(clipSent)
+    expect(vod?.title).toBe((vodSent as { title: string }).title)
+    expect(clip?.title).toBe((clipSent as { title: string }).title)
+  })
+
   it('pagination: 2-page VOD fixture passes the cursor via after= and upserts both pages', async () => {
     const account = await seedAccount()
     const router = createFetchRouter()
