@@ -6,7 +6,8 @@ import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 import { env } from '@/env'
 
-vi.mock('@/lib/connectors/twitch', () => ({
+vi.mock('@/lib/connectors/twitch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/connectors/twitch')>()),
   twitchConnector: {
     syncChannel: vi.fn(),
     syncContent: vi.fn(),
@@ -14,7 +15,8 @@ vi.mock('@/lib/connectors/twitch', () => ({
   },
   checkLive: vi.fn(),
 }))
-vi.mock('@/lib/connectors/youtube', () => ({
+vi.mock('@/lib/connectors/youtube', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/connectors/youtube')>()),
   youtubeConnector: {
     syncChannel: vi.fn(),
     syncContent: vi.fn(),
@@ -27,7 +29,7 @@ vi.mock('@/lib/report-error', () => ({
 
 import { reportError } from '@/lib/report-error'
 import { twitchConnector } from '@/lib/connectors/twitch'
-import { youtubeConnector } from '@/lib/connectors/youtube'
+import { youtubeConnector, YoutubeApiError } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import {
   runDailyIngest,
@@ -180,7 +182,7 @@ describe('runDailyIngest', () => {
     // test's own mockImplementationOnce produces a failure — every noise
     // account resolves ok:true by default.
     const errorRows = summary.filter((row) => !row.ok)
-    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'twitch is down' }])
+    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'internal_error' }])
     void failing
   })
 
@@ -219,14 +221,14 @@ describe('runDailyIngest', () => {
     expect(reportSpy).toHaveBeenCalledWith(boom)
     expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
     const errorRows = summary.filter((row) => !row.ok)
-    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'boom' }])
+    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'internal_error' }])
     expect(youtubeConnector.syncChannel).toHaveBeenCalledWith(
       expect.objectContaining({ _id: ok._id }),
     )
     void failing
   })
 
-  it('a non-Error throw is stringified as "unknown error" in the summary', async () => {
+  it('a non-Error throw is redacted to internal_error in the summary', async () => {
     const account = await seedAccount({ platform: 'twitch' })
     vi.spyOn(logger, 'error').mockImplementation(() => undefined as never)
     vi.mocked(twitchConnector.syncChannel).mockImplementationOnce(async () => {
@@ -236,8 +238,22 @@ describe('runDailyIngest', () => {
     const summary = await runDailyIngest()
 
     const errorRows = summary.filter((row) => !row.ok)
-    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'unknown error' }])
+    expect(errorRows).toEqual([{ platform: 'twitch', ok: false, error: 'internal_error' }])
     void account
+  })
+
+  it('a classified connector error surfaces only its enum code, never the raw message', async () => {
+    await seedAccount({ platform: 'youtube' })
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined as never)
+    vi.mocked(youtubeConnector.syncChannel).mockImplementationOnce(async () => {
+      throw new YoutubeApiError('quota blew up for key AIza-SECRET', 403)
+    })
+
+    const summary = await runDailyIngest()
+
+    const errorRows = summary.filter((row) => !row.ok)
+    expect(errorRows).toEqual([{ platform: 'youtube', ok: false, error: 'api_error' }])
+    expect(JSON.stringify(summary)).not.toContain('AIza-SECRET')
   })
 
   it('full summary shape: platforms + ok flags + error strings exact across ok/reauth/other-error accounts', async () => {
@@ -262,7 +278,7 @@ describe('runDailyIngest', () => {
     expect(errorRows).toEqual(
       expect.arrayContaining([
         { platform: 'youtube', ok: false, error: 'reauth_required' },
-        { platform: 'twitch', ok: false, error: 'other failure' },
+        { platform: 'twitch', ok: false, error: 'internal_error' },
       ]),
     )
     expect(errorRows).toHaveLength(2)
