@@ -26,3 +26,6 @@ check: lint typecheck test e2e
 
 db-indexes:
     node --env-file=.env scripts/db-indexes.mjs
+
+migrate-shorts:
+    node --env-file=.env scripts/migrate-shorts.mjs
