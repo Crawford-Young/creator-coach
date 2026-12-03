@@ -27,8 +27,11 @@ check: lint typecheck test e2e
 db-indexes:
     node --env-file=.env scripts/db-indexes.mjs
 
-migrate-shorts:
-    node --env-file=.env scripts/migrate-shorts.mjs
+migrate-youtube-types:
+    node --env-file=.env scripts/migrate-youtube-types.mjs
+
+# Alias kept for the owner's existing to-do; runs the same script.
+migrate-shorts: migrate-youtube-types
 
 # next build with the same placeholder env tests/e2e/start-server.mjs injects, so env validation
 # passes without a .env. Placeholders only; no real secrets. TOKEN_ENC_KEY is 32 bytes of 0x01, base64.
