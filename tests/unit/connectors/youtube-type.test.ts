@@ -18,6 +18,10 @@ describe('classifyYoutubeType', () => {
     expect(classifyYoutubeType(181)).toBe('video')
   })
 
+  it('classifies a zero duration (live or upcoming broadcast, P0D) as a video', () => {
+    expect(classifyYoutubeType(0)).toBe('video')
+  })
+
   it('classifies an unknown duration as a video', () => {
     expect(classifyYoutubeType(undefined)).toBe('video')
   })
