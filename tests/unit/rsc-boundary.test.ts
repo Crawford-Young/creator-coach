@@ -99,6 +99,8 @@ describe('RSC boundary guard — src/', () => {
 
     expect(scanned).toContain('src/components/dashboard/content-library.tsx')
     expect(scanned).toContain('src/components/dashboard/content-table.tsx')
+    expect(scanned).toContain('src/components/dashboard/item-detail.tsx')
+    expect(scanned).toContain('src/app/(app)/content/[id]/page.tsx')
     expect(scanned).toContain('src/app/(app)/layout.tsx')
     expect(scanned).not.toContain('src/components/shell/sidebar.tsx')
     expect(scanned).not.toContain('src/lib/ui.ts')

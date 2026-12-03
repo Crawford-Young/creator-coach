@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
+  DEFAULT_ITEM_RANGE,
   DEFAULT_RANGE,
   parseRange,
   RANGE_PARAM,
@@ -55,6 +56,23 @@ describe('parseRange', () => {
 
   it('defaults to 90d per the approved mock', () => {
     expect(DEFAULT_RANGE).toBe('90d')
+  })
+
+  it.each([
+    ['an unknown string', 'yesterday'],
+    ['a param the URL never carried', null],
+  ])('falls back to a caller-supplied default for %s', (_label, value) => {
+    expect(parseRange(value, DEFAULT_ITEM_RANGE)).toBe('30d')
+  })
+
+  it('still honours a valid value when the caller supplies a default', () => {
+    expect(parseRange('7d', DEFAULT_ITEM_RANGE)).toBe('7d')
+  })
+
+  // An item's numbers move fastest in its first weeks; a 90-day window would
+  // flatten most of a fresh upload's chart into the days before it existed.
+  it('defaults a single item’s range to 30 days', () => {
+    expect(DEFAULT_ITEM_RANGE).toBe('30d')
   })
 })
 
