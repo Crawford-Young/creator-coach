@@ -1,0 +1,33 @@
+import { ZodError } from 'zod'
+import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
+import {
+  TwitchApiError,
+  TwitchRateLimitError,
+  TwitchValidationError,
+} from '@/lib/connectors/twitch'
+import { YoutubeApiError } from '@/lib/connectors/youtube'
+
+/**
+ * Closed set of failure reasons the cron routes may expose. Raw error
+ * messages can carry ids, URLs or provider detail and never reach the cron
+ * JSON — only one of these codes does.
+ */
+export type IngestErrorCode =
+  | 'reauth_required'
+  | 'refresh_failed'
+  | 'rate_limited'
+  | 'api_error'
+  | 'envelope_invalid'
+  | 'internal_error'
+
+export function classifyIngestError(error: unknown): IngestErrorCode {
+  if (error instanceof ReauthRequiredError) return 'reauth_required'
+  if (error instanceof TwitchValidationError) return 'refresh_failed'
+  if (error instanceof TwitchRateLimitError) return 'rate_limited'
+  if (error instanceof YoutubeApiError) {
+    return error.status === undefined ? 'envelope_invalid' : 'api_error'
+  }
+  if (error instanceof TwitchApiError) return 'api_error'
+  if (error instanceof ZodError) return 'envelope_invalid'
+  return 'internal_error'
+}
