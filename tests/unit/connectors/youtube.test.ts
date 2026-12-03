@@ -696,32 +696,23 @@ describe('syncContent — shorts classification', () => {
     expect(long?.type).toBe('video')
   })
 
-  it('inserts a live or upcoming broadcast (duration P0D) as video, not short', async () => {
-    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUlive') })
-    const liveId = uniqueId('live')
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        const urlStr = String(url)
-        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/playlistItems`)) {
-          return jsonResponse({ items: [{ snippet: { resourceId: { videoId: liveId } } }] })
-        }
-        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/videos`)) {
-          return jsonResponse({
-            items: [{ ...videoItemFixture, id: liveId, contentDetails: { duration: 'P0D' } }],
-          })
-        }
-        throw new Error(`unexpected fetch url: ${urlStr}`)
-      }),
-    )
+  it('inserts an upload reporting P0D with no broadcast signal as video, not short', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUprocessing') })
+    const processingId = uniqueId('processing')
+    stubSingleVideo(() => ({
+      ...videoItemFixture,
+      id: processingId,
+      snippet: { ...videoItemFixture.snippet, liveBroadcastContent: 'none' },
+      contentDetails: { duration: 'P0D' },
+    }))
 
     await youtubeConnector.syncContent(account)
 
-    const live = await collections().contentItems.findOne({
+    const row = await collections().contentItems.findOne({
       platform: 'youtube',
-      externalId: liveId,
+      externalId: processingId,
     })
-    expect(live?.type).toBe('video')
+    expect(row?.type).toBe('video')
   })
 
   it('never reclassifies an existing row on re-sync ($setOnInsert)', async () => {
@@ -751,6 +742,219 @@ describe('syncContent — shorts classification', () => {
 
     const row = await contentItems.findOne({ platform: 'youtube', externalId: existingId })
     expect(row?.type).toBe('video')
+  })
+})
+
+type BroadcastState = 'upcoming' | 'live' | 'none'
+
+// A videos.list item shaped like a YouTube live broadcast at a given point
+// in its lifecycle. In-progress broadcasts report P0D; a finished one
+// reports its real length.
+function broadcastVideo(
+  id: string,
+  state: BroadcastState,
+  duration: string,
+): Record<string, unknown> {
+  return {
+    ...videoItemFixture,
+    id,
+    snippet: { ...videoItemFixture.snippet, liveBroadcastContent: state },
+    contentDetails: { duration },
+    liveStreamingDetails: {
+      scheduledStartTime: '2026-01-15T12:00:00Z',
+      ...(state === 'upcoming' ? {} : { actualStartTime: '2026-01-15T12:01:00Z' }),
+      ...(state === 'none' ? { actualEndTime: '2026-01-15T12:03:00Z' } : {}),
+    },
+  }
+}
+
+/** Stubs fetch so syncContent sees exactly one video, built fresh per call. */
+function stubSingleVideo(video: () => Record<string, unknown>): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async (url: string) => {
+    const urlStr = String(url)
+    if (urlStr.startsWith(`${YOUTUBE_API_BASE}/playlistItems`)) {
+      const videoId = String(video().id)
+      return jsonResponse({ items: [{ snippet: { resourceId: { videoId } } }] })
+    }
+    if (urlStr.startsWith(`${YOUTUBE_API_BASE}/videos`)) {
+      return jsonResponse({ items: [video()] })
+    }
+    throw new Error(`unexpected fetch url: ${urlStr}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+async function typeOf(externalId: string): Promise<ContentItemDoc['type'] | undefined> {
+  const row = await collections().contentItems.findOne({ platform: 'youtube', externalId })
+  return row?.type
+}
+
+// Stands in for a row whose insert-time type differs from its final
+// classification (e.g. inserted while live by pre-#69 code as 'video'), so a
+// reclassification — or its absence — is observable.
+async function forceType(externalId: string, type: ContentItemDoc['type']): Promise<void> {
+  await collections().contentItems.updateOne(
+    { platform: 'youtube', externalId },
+    { $set: { type } },
+  )
+}
+
+describe('syncContent — broadcast classification', () => {
+  it('keeps an item whose liveBroadcastContent is an unknown future value', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUunknownLbc') })
+    const id = uniqueId('unknown-lbc')
+    stubSingleVideo(() => ({
+      ...videoItemFixture,
+      id,
+      snippet: { ...videoItemFixture.snippet, liveBroadcastContent: 'completed' },
+      contentDetails: { duration: 'PT10M' },
+    }))
+
+    await youtubeConnector.syncContent(account)
+
+    expect(await typeOf(id)).toBe('video')
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('reclassifies an ended broadcast as vod even when the ended payload lacks liveStreamingDetails', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUendedBare') })
+    const id = uniqueId('ended-bare')
+    let state: BroadcastState = 'live'
+    stubSingleVideo(() =>
+      state === 'live'
+        ? broadcastVideo(id, 'live', 'P0D')
+        : {
+            ...videoItemFixture,
+            id,
+            snippet: { ...videoItemFixture.snippet, liveBroadcastContent: 'none' },
+            contentDetails: { duration: 'PT2M' },
+          },
+    )
+    await youtubeConnector.syncContent(account)
+    await forceType(id, 'video')
+
+    state = 'none'
+    await youtubeConnector.syncContent(account)
+
+    expect(await typeOf(id)).toBe('vod')
+  })
+
+  it('requests liveStreamingDetails from videos.list', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUparts') })
+    const fetchMock = stubSingleVideo(() => ({ ...videoItemFixture, id: 'parts-probe' }))
+
+    await youtubeConnector.syncContent(account)
+
+    const videosUrl = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.startsWith(`${YOUTUBE_API_BASE}/videos`))
+    const parts = new URL(String(videosUrl)).searchParams.get('part')?.split(',')
+    expect(parts).toEqual(
+      expect.arrayContaining(['snippet', 'statistics', 'contentDetails', 'liveStreamingDetails']),
+    )
+  })
+
+  it('inserts an upcoming and a live broadcast as vod', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUinProgress') })
+    const upcomingId = uniqueId('upcoming')
+    const liveId = uniqueId('live')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const urlStr = String(url)
+        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/playlistItems`)) {
+          return jsonResponse({
+            items: [
+              { snippet: { resourceId: { videoId: upcomingId } } },
+              { snippet: { resourceId: { videoId: liveId } } },
+            ],
+          })
+        }
+        if (urlStr.startsWith(`${YOUTUBE_API_BASE}/videos`)) {
+          return jsonResponse({
+            items: [
+              broadcastVideo(upcomingId, 'upcoming', 'P0D'),
+              broadcastVideo(liveId, 'live', 'P0D'),
+            ],
+          })
+        }
+        throw new Error(`unexpected fetch url: ${urlStr}`)
+      }),
+    )
+
+    await youtubeConnector.syncContent(account)
+
+    expect(await typeOf(upcomingId)).toBe('vod')
+    expect(await typeOf(liveId)).toBe('vod')
+  })
+
+  it('inserts a finished broadcast of three minutes or less as vod, not short', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUshortStream') })
+    const endedId = uniqueId('ended-short')
+    stubSingleVideo(() => broadcastVideo(endedId, 'none', 'PT2M'))
+
+    await youtubeConnector.syncContent(account)
+
+    const row = await collections().contentItems.findOne({
+      platform: 'youtube',
+      externalId: endedId,
+    })
+    expect(row?.type).toBe('vod')
+    expect(row?.durationSec).toBe(120)
+  })
+
+  it('reclassifies an item first seen upcoming exactly once, when its broadcast ends', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUlifecycle') })
+    const streamId = uniqueId('lifecycle')
+    let state: BroadcastState = 'upcoming'
+    stubSingleVideo(() => broadcastVideo(streamId, state, state === 'none' ? 'PT2M' : 'P0D'))
+
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(streamId)).toBe('vod')
+    await forceType(streamId, 'video')
+
+    state = 'live'
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(streamId)).toBe('video')
+
+    state = 'none'
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(streamId)).toBe('vod')
+
+    await forceType(streamId, 'video')
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(streamId)).toBe('video')
+  })
+
+  it('never reclassifies an item first seen after its broadcast had already ended', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUpastStream') })
+    const pastId = uniqueId('past-stream')
+    stubSingleVideo(() => broadcastVideo(pastId, 'none', 'PT1H'))
+
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(pastId)).toBe('vod')
+    await forceType(pastId, 'video')
+
+    await youtubeConnector.syncContent(account)
+    expect(await typeOf(pastId)).toBe('video')
+  })
+
+  it('stores the broadcast signals in raw', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUraw') })
+    const streamId = uniqueId('raw-stream')
+    stubSingleVideo(() => broadcastVideo(streamId, 'none', 'PT2M'))
+
+    await youtubeConnector.syncContent(account)
+
+    const row = await collections().contentItems.findOne({
+      platform: 'youtube',
+      externalId: streamId,
+    })
+    expect(row?.raw).toMatchObject({
+      snippet: { liveBroadcastContent: 'none' },
+      liveStreamingDetails: { actualEndTime: '2026-01-15T12:03:00Z' },
+    })
   })
 })
 
