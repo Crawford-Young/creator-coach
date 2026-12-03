@@ -9,7 +9,12 @@ import {
 import { logger } from '@/lib/logger'
 import { addDays, settledAnalyticsBoundary, writeChannelAnalyticsRange } from './youtube-analytics'
 import { getFreshGoogleToken, ReauthRequiredError } from './token-refresh'
-import { classifyYoutubeType, isLiveOrUpcoming, LIVE_OR_UPCOMING_STATES } from './youtube-type'
+import {
+  BROADCAST_TYPE,
+  classifyYoutubeType,
+  isLiveOrUpcoming,
+  LIVE_OR_UPCOMING_STATES,
+} from './youtube-type'
 import { parseIsoDuration } from './iso-duration'
 import type { PlatformConnector } from './types'
 
@@ -347,11 +352,12 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
     })
 
     // The one exception to `$setOnInsert` typing: a row whose stored payload
-    // was still live/upcoming is reclassified when its broadcast ends. The
-    // filter is keyed on the PREVIOUS sync's `raw`, which the upsert below
-    // overwrites with this ended payload, so this can match at most once
-    // (YouTube never returns a broadcast to live/upcoming). It must run
-    // before that upsert.
+    // was still live/upcoming is retyped when its broadcast ends. The filter
+    // is keyed on the PREVIOUS sync's `raw`, which the upsert below overwrites
+    // with this ended payload, so it effectively fires once; a failed upsert
+    // or a racing sync can repeat it, harmlessly, because it always writes
+    // 'vod' (a row stored as live/upcoming was a broadcast, whatever the ended
+    // payload carries). It must run before that upsert.
     if (!isLiveOrUpcoming(video.snippet.liveBroadcastContent)) {
       await contentItems.updateOne(
         {
@@ -359,7 +365,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
           externalId: video.id,
           'raw.snippet.liveBroadcastContent': { $in: [...LIVE_OR_UPCOMING_STATES] },
         },
-        { $set: { type } },
+        { $set: { type: BROADCAST_TYPE } },
       )
     }
 

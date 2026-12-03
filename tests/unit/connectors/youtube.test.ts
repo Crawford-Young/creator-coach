@@ -801,6 +801,45 @@ async function forceType(externalId: string, type: ContentItemDoc['type']): Prom
 }
 
 describe('syncContent — broadcast classification', () => {
+  it('keeps an item whose liveBroadcastContent is an unknown future value', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUunknownLbc') })
+    const id = uniqueId('unknown-lbc')
+    stubSingleVideo(() => ({
+      ...videoItemFixture,
+      id,
+      snippet: { ...videoItemFixture.snippet, liveBroadcastContent: 'completed' },
+      contentDetails: { duration: 'PT10M' },
+    }))
+
+    await youtubeConnector.syncContent(account)
+
+    expect(await typeOf(id)).toBe('video')
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('reclassifies an ended broadcast as vod even when the ended payload lacks liveStreamingDetails', async () => {
+    const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUendedBare') })
+    const id = uniqueId('ended-bare')
+    let state: BroadcastState = 'live'
+    stubSingleVideo(() =>
+      state === 'live'
+        ? broadcastVideo(id, 'live', 'P0D')
+        : {
+            ...videoItemFixture,
+            id,
+            snippet: { ...videoItemFixture.snippet, liveBroadcastContent: 'none' },
+            contentDetails: { duration: 'PT2M' },
+          },
+    )
+    await youtubeConnector.syncContent(account)
+    await forceType(id, 'video')
+
+    state = 'none'
+    await youtubeConnector.syncContent(account)
+
+    expect(await typeOf(id)).toBe('vod')
+  })
+
   it('requests liveStreamingDetails from videos.list', async () => {
     const account = await seedAccount({ uploadsPlaylistId: uniqueId('UUparts') })
     const fetchMock = stubSingleVideo(() => ({ ...videoItemFixture, id: 'parts-probe' }))

@@ -8,6 +8,9 @@ export const LIVE_OR_UPCOMING_STATES = ['live', 'upcoming'] as const
 
 export type YoutubeContentType = Extract<ContentItemDoc['type'], 'video' | 'short' | 'vod'>
 
+/** The type of every YouTube live broadcast, past or present (matches Twitch). */
+export const BROADCAST_TYPE: YoutubeContentType = 'vod'
+
 /** The videos.list fields that decide a YouTube item's content type. */
 export interface YoutubeTypeSignals {
   readonly durationSec: number | undefined
@@ -34,7 +37,7 @@ export function isLiveOrUpcoming(liveBroadcastContent: string | undefined): bool
  */
 export function classifyYoutubeType(signals: YoutubeTypeSignals): YoutubeContentType {
   if (signals.hasLiveStreamingDetails || isLiveOrUpcoming(signals.liveBroadcastContent)) {
-    return 'vod'
+    return BROADCAST_TYPE
   }
   const { durationSec } = signals
   if (durationSec !== undefined && durationSec > 0 && durationSec <= SHORTS_MAX_DURATION_SEC) {
