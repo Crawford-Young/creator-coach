@@ -9,7 +9,12 @@ import {
 import { logger } from '@/lib/logger'
 import { addDays, settledAnalyticsBoundary, writeChannelAnalyticsRange } from './youtube-analytics'
 import { getFreshGoogleToken, ReauthRequiredError } from './token-refresh'
-import { classifyYoutubeType } from './youtube-type'
+import {
+  BROADCAST_TYPE,
+  classifyYoutubeType,
+  isLiveOrUpcoming,
+  LIVE_OR_UPCOMING_STATES,
+} from './youtube-type'
 import { parseIsoDuration } from './iso-duration'
 import type { PlatformConnector } from './types'
 
@@ -80,6 +85,9 @@ const videoItemSchema = z.object({
     title: z.string(),
     publishedAt: z.string(),
     thumbnails: z.record(z.string(), thumbnailSchema).optional(),
+    // `live`, `upcoming` or `none`. A plain string, not an enum: an unknown
+    // future value must not drop the item.
+    liveBroadcastContent: z.string().optional(),
   }),
   statistics: z.object({
     viewCount: z.coerce.number(),
@@ -89,6 +97,15 @@ const videoItemSchema = z.object({
   contentDetails: z.object({
     duration: z.string(),
   }),
+  // Present on any live broadcast, upcoming, live or finished; absent on an
+  // ordinary upload. Kept in `raw` for migrate-youtube-types.
+  liveStreamingDetails: z
+    .object({
+      scheduledStartTime: z.string().optional(),
+      actualStartTime: z.string().optional(),
+      actualEndTime: z.string().optional(),
+    })
+    .optional(),
 })
 
 const videosEnvelopeSchema = z.object({
@@ -208,7 +225,7 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 async function fetchVideosBatch(account: PlatformAccountDoc, ids: string[]): Promise<VideoItem[]> {
-  const url = `${YOUTUBE_API_BASE}/videos?part=snippet,statistics,contentDetails&id=${ids.join(',')}`
+  const url = `${YOUTUBE_API_BASE}/videos?part=snippet,statistics,contentDetails,liveStreamingDetails&id=${ids.join(',')}`
   const json = await authorizedGet(account, url)
   const parsed = videosEnvelopeSchema.safeParse(json)
   if (!parsed.success) {
@@ -328,6 +345,30 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
       continue
     }
 
+    const type = classifyYoutubeType({
+      durationSec,
+      liveBroadcastContent: video.snippet.liveBroadcastContent,
+      hasLiveStreamingDetails: video.liveStreamingDetails !== undefined,
+    })
+
+    // The one exception to `$setOnInsert` typing: a row whose stored payload
+    // was still live/upcoming is retyped when its broadcast ends. The filter
+    // is keyed on the PREVIOUS sync's `raw`, which the upsert below overwrites
+    // with this ended payload, so it effectively fires once; a failed upsert
+    // or a racing sync can repeat it, harmlessly, because it always writes
+    // 'vod' (a row stored as live/upcoming was a broadcast, whatever the ended
+    // payload carries). It must run before that upsert.
+    if (!isLiveOrUpcoming(video.snippet.liveBroadcastContent)) {
+      await contentItems.updateOne(
+        {
+          platform: 'youtube',
+          externalId: video.id,
+          'raw.snippet.liveBroadcastContent': { $in: [...LIVE_OR_UPCOMING_STATES] },
+        },
+        { $set: { type: BROADCAST_TYPE } },
+      )
+    }
+
     const thumbnailUrl = bestThumbnailUrl(video.snippet.thumbnails)
     await contentItems.updateOne(
       { platform: 'youtube', externalId: video.id },
@@ -342,9 +383,10 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
         },
         $setOnInsert: {
           creatorId: account.creatorId,
-          // Duration heuristic (classifyYoutubeType); a parse-failed item never
-          // reaches this upsert — the loop `continue`s above.
-          type: classifyYoutubeType(durationSec),
+          // Broadcast signals, else the duration heuristic (classifyYoutubeType);
+          // a parse-failed item never reaches this upsert — the loop
+          // `continue`s above.
+          type,
           publishedAt: new Date(video.snippet.publishedAt),
           firstSeenAt: now,
         },

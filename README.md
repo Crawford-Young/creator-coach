@@ -51,17 +51,17 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 
 ## Commands
 
-| Command               | Description                                                                                           |
-| --------------------- | ----------------------------------------------------------------------------------------------------- |
-| `just dev`            | Start dev server                                                                                      |
-| `just test`           | Run Vitest with coverage                                                                              |
-| `just e2e`            | Run Playwright E2E tests                                                                              |
-| `just lint`           | ESLint + Prettier check                                                                               |
-| `just typecheck`      | TypeScript type check                                                                                 |
-| `just build-check`    | `next build` with placeholder env (no `.env` needed); CI gate                                         |
-| `just check`          | Run all checks (lint, typecheck, test, e2e)                                                           |
-| `just db-indexes`     | Create MongoDB unique indexes (reads `.env`)                                                          |
-| `just migrate-shorts` | One-off: reclassify existing YouTube uploads of 1-180s as `short`; run after deploying (reads `.env`) |
+| Command                      | Description                                                                                                                                                                                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `just dev`                   | Start dev server                                                                                                                                                                                   |
+| `just test`                  | Run Vitest with coverage                                                                                                                                                                           |
+| `just e2e`                   | Run Playwright E2E tests                                                                                                                                                                           |
+| `just lint`                  | ESLint + Prettier check                                                                                                                                                                            |
+| `just typecheck`             | TypeScript type check                                                                                                                                                                              |
+| `just build-check`           | `next build` with placeholder env (no `.env` needed); CI gate                                                                                                                                      |
+| `just check`                 | Run all checks (lint, typecheck, test, e2e)                                                                                                                                                        |
+| `just db-indexes`            | Create MongoDB unique indexes (reads `.env`)                                                                                                                                                       |
+| `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
 ## Connector architecture (W1)
 
@@ -70,6 +70,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 - **`PlatformConnector`** — `syncChannel` (channel-level metric snapshot), `syncContent` (upsert content items), `syncMetrics` (per-item metric snapshots). Implemented by `twitchConnector` (`src/lib/connectors/twitch.ts`) and `youtubeConnector` (`src/lib/connectors/youtube.ts`); `checkLive` (Twitch CCV) is a standalone export.
 - **Tokens** are encrypted at rest (`src/lib/token-crypto.ts`, `v1:` AES-256-GCM format) and refreshed through `getFreshTwitchToken`/`getFreshGoogleToken` (`src/lib/connectors/token-refresh.ts`). A provider 401 forces one refresh-and-retry; a second 401 is a hard error. When the refresh grant itself is rejected, `ReauthRequiredError` flips the account to `reauth_required` and reports to reportError — callers just skip the account.
 - **Storage**: `contentItems` upserts on the unique `(platform, externalId)` index; `metricSnapshots` is a native MongoDB **time-series** collection (no upserts, no unique indexes possible) — idempotency is query-before-insert, owned by each writer.
+- **Content types**: Twitch archives are `vod`, clips `clip`. A YouTube live broadcast (upcoming, live or finished) is also `vod`, so the VOD filter means past streams on both platforms; other YouTube uploads are `short` at 1-180 s, else `video`. Rules and the one-time reclassification of a broadcast first seen live: `CLAUDE.md` → YouTube content type.
 - **YouTube backfill**: linking a Google account fires `backfillYouTubeChannel` (fire-and-forget from the OAuth callback) — full channel-history day series from the YouTube Analytics API, chunked 365 days per request, skipping days already present so re-linking never duplicates the series.
 
 ### Cron / live-poll ops
