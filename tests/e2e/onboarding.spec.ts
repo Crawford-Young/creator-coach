@@ -26,7 +26,9 @@ test.beforeEach(async () => {
 test('anon visiting / is redirected to the sign-in page', async ({ page }) => {
   await page.goto('/')
   await expect(page).toHaveURL(`${BASE_URL}/signin`)
-  await expect(page.getByRole('heading', { name: 'Creator Coach' })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Sign in to Creator Coach', exact: true }),
+  ).toBeVisible()
 })
 
 test('anon visiting /onboarding is redirected to the sign-in page', async ({ page }) => {

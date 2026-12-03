@@ -10,7 +10,9 @@ export default defineConfig({
     setupFiles: ['./tests/setup.ts'],
     globals: true,
     // Playwright specs live under tests/e2e and must never be collected by vitest.
-    exclude: [...configDefaults.exclude, 'tests/e2e/**'],
+    // .claude/** holds agent git worktrees: full repo copies whose db tests
+    // would run against this suite's shared memory server.
+    exclude: [...configDefaults.exclude, 'tests/e2e/**', '.claude/**'],
     // Multi-step form walks drive ~24 fields through userEvent; the default
     // 5s budget is tight under happy-dom on CI, so allow extra headroom.
     testTimeout: 15000,

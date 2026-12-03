@@ -49,7 +49,13 @@
 
 ## Scaffold status
 
-- **Storybook removed in W0** (zero stories, preview build dead on SB8.6 + Next 15.5). W2 re-adds Storybook 9 with the first dashboard component — restore the `just storybook` recipe + DoD story requirement then.
+- **Storybook 10** (`@storybook/nextjs-vite`) returned in W2 with the chart stories; `pnpm build-storybook` is a gate, and every `src/components/ui/**` component gets a story.
+
+## UI boundary and layout
+
+- **`@/lib/ui` is a `'use client'` barrel** (`src/lib/ui.ts`): `@crawfordyoung/ui` ships no client banner, and Server Components import it. So every export is a client reference: a Server Component may render its components with serializable props only — never pass a function prop, and never call a non-component value (`cn`, `toast`, `buttonVariants`, `MOTION`) from server code. Both fail at request time, invisible to happy-dom and `next build`. `export *` in a client boundary works under Turbopack only; webpack's flight loader rejects it. Drop the banner when the library ships its own.
+- **AppShell's scrolling `<main>` is unpositioned**: the `(app)` layout wraps children in a `relative` div so absolutely positioned descendants (the charts' `sr-only` tables) stay inside the scroller. `tests/e2e/dashboard.spec.ts` asserts `scrollHeight === innerHeight`.
+- **E2E runs one worker**: every spec `wipe()`s the same e2e database. `start-server.mjs` pre-creates `metricSnapshots` as time-series, mirroring `tests/globalSetup.ts`.
 - CI `pnpm audit --audit-level=high` is blocking (escape hatch removed in the dep-housekeeping wave, 2026-08-09). Transitive pins live in `pnpm-workspace.yaml` `overrides` (pnpm 11 dropped the package.json `pnpm` field) — currently `fast-uri` via ajv; drop when the chain floors it.
 
 <!-- BEGIN:nextjs-agent-rules -->
