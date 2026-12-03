@@ -19,6 +19,13 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: '/content', label: 'Content', icon: <ListVideo size={NAV_ICON_SIZE} /> },
 ]
 
+// A section owns its nested pages (/content/[id] lights Content), matched by
+// whole path segment. '/' is exact-only, or it would own every route.
+function isActivePath(pathname: string, href: string): boolean {
+  if (pathname === href) return true
+  return href !== '/' && pathname.startsWith(`${href}/`)
+}
+
 export function AppSidebar(): React.JSX.Element {
   const pathname = usePathname()
 
@@ -38,7 +45,7 @@ export function AppSidebar(): React.JSX.Element {
           icon={item.icon}
           label={item.label}
           href={item.href}
-          isActive={pathname === item.href}
+          isActive={isActivePath(pathname, item.href)}
           asChild
         >
           {/* SidebarItem injects its own icon/label markup around this

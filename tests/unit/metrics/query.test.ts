@@ -241,7 +241,7 @@ describe('queryChannelSeries — YouTube views read-time split (P-14)', () => {
       }),
     )
 
-    const series = await queryItemSeries(creatorId, itemExternalId, 'all', NOW)
+    const series = await queryItemSeries(creatorId, 'youtube', itemExternalId, 'all', NOW)
 
     expect(series).toEqual([{ day: '2026-08-05', platform: 'youtube', metrics: { views: 500 } }])
   })
@@ -395,9 +395,35 @@ describe('queryItemSeries', () => {
       }),
     )
 
-    const series = await queryItemSeries(creatorId, itemExternalId, 'all', NOW)
+    const series = await queryItemSeries(creatorId, 'twitch', itemExternalId, 'all', NOW)
 
     expect(series).toEqual([{ day: '2026-08-05', platform: 'twitch', metrics: { views: 150 } }])
+  })
+
+  // externalId is unique only per platform (db-indexes: platform+externalId).
+  // Keyed on the id alone, a YouTube video and a Twitch VOD sharing one would
+  // chart into a single merged series.
+  it('keys the item on (platform, externalId): a same-id item on another platform is excluded', async () => {
+    const creatorId = new ObjectId().toHexString()
+    const itemExternalId = 'shared-id'
+    await collections().metricSnapshots.insertOne(
+      snapshotDoc({
+        meta: { creatorId, platform: 'twitch', scope: 'item', itemExternalId },
+        capturedAt: new Date('2026-08-05T08:00:00.000Z'),
+        metrics: { views: 10 },
+      }),
+    )
+    await collections().metricSnapshots.insertOne(
+      snapshotDoc({
+        meta: { creatorId, platform: 'youtube', scope: 'item', itemExternalId },
+        capturedAt: new Date('2026-08-05T20:00:00.000Z'),
+        metrics: { views: 99, likes: 4 },
+      }),
+    )
+
+    const series = await queryItemSeries(creatorId, 'twitch', itemExternalId, 'all', NOW)
+
+    expect(series).toEqual([{ day: '2026-08-05', platform: 'twitch', metrics: { views: 10 } }])
   })
 
   it('range filter: 7d excludes an 8-day-old item row; all includes it', async () => {
@@ -412,8 +438,8 @@ describe('queryItemSeries', () => {
       }),
     )
 
-    const sevenDay = await queryItemSeries(creatorId, itemExternalId, '7d', NOW)
-    const all = await queryItemSeries(creatorId, itemExternalId, 'all', NOW)
+    const sevenDay = await queryItemSeries(creatorId, 'twitch', itemExternalId, '7d', NOW)
+    const all = await queryItemSeries(creatorId, 'twitch', itemExternalId, 'all', NOW)
 
     expect(sevenDay).toHaveLength(0)
     expect(all).toHaveLength(1)

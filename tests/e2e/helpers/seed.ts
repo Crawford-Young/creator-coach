@@ -150,6 +150,54 @@ export async function seedChannelDays(
   await database.collection('metricSnapshots').insertMany(docs)
 }
 
+export interface SeedContentItem {
+  readonly platform: 'twitch' | 'youtube'
+  readonly type: 'video' | 'short' | 'vod' | 'clip'
+  readonly title: string
+  readonly publishedAt: Date
+}
+
+/** One contentItems doc; returns its externalId for item-scope snapshots. */
+export async function seedContentItem(creatorId: string, item: SeedContentItem): Promise<string> {
+  const database = await db()
+  const externalId = `${item.platform}-item-${randomUUID()}`
+  const now = new Date()
+  await database.collection('contentItems').insertOne({
+    _id: new ObjectId(),
+    creatorId,
+    platform: item.platform,
+    type: item.type,
+    externalId,
+    title: item.title,
+    publishedAt: item.publishedAt,
+    url: `https://example.com/${externalId}`,
+    raw: {},
+    firstSeenAt: now,
+    lastSyncAt: now,
+  })
+  return externalId
+}
+
+// One item-scope snapshot per UTC day, ending today — the shape the daily
+// syncMetrics pass writes.
+export async function seedItemDays(
+  creatorId: string,
+  platform: 'twitch' | 'youtube',
+  itemExternalId: string,
+  days: number,
+  metricsForDay: (dayIndex: number) => Record<string, number>,
+): Promise<void> {
+  const database = await db()
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const docs = Array.from({ length: days }, (_, dayIndex) => ({
+    capturedAt: new Date(todayUtc - (days - 1 - dayIndex) * DAY_MS + MIDDAY_OFFSET_MS),
+    meta: { creatorId, platform, scope: 'item', itemExternalId },
+    metrics: metricsForDay(dayIndex),
+  }))
+  await database.collection('metricSnapshots').insertMany(docs)
+}
+
 const SEEDED_COLLECTIONS = [
   'users',
   'sessions',
@@ -157,6 +205,7 @@ const SEEDED_COLLECTIONS = [
   'creators',
   'personaProfiles',
   'platformAccounts',
+  'contentItems',
 ]
 
 export async function wipe(): Promise<void> {

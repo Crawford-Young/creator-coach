@@ -1,22 +1,14 @@
 import { z } from 'zod'
-import type { Collection } from 'mongodb'
+import type { Collection, Document } from 'mongodb'
 import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
 import { rangeStart, type RangePreset } from '@/lib/metrics/range'
+import { PLATFORMS } from '@/lib/vocab'
 
 export interface DayMetrics {
   readonly day: string // 'YYYY-MM-DD' UTC
   readonly platform: Platform
   readonly metrics: Readonly<Record<string, number>>
 }
-
-// Runtime mirror of the Platform union in @/db — zod needs an actual value
-// list, not just the type, to validate aggregation output.
-const PLATFORMS = [
-  'twitch',
-  'youtube',
-  'tiktok',
-  'instagram',
-] as const satisfies readonly Platform[]
 
 const dayMetricsSchema = z.object({
   day: z.string(),
@@ -47,8 +39,15 @@ interface ChannelMatchStage {
 interface ItemMatchStage {
   readonly 'meta.creatorId': string
   readonly 'meta.scope': 'item'
+  readonly 'meta.platform': Platform
   readonly 'meta.itemExternalId': string
   readonly capturedAt?: { $gte: Date }
+}
+
+interface ItemListMatchStage {
+  readonly 'meta.creatorId': string
+  readonly 'meta.scope': 'item'
+  readonly 'meta.platform'?: Platform
 }
 
 // $mergeObjects folds every same-day/platform snapshot into one point, in
@@ -56,8 +55,9 @@ interface ItemMatchStage {
 // (twitch.ts:437-442, written when checkLive finds the channel live) adds
 // `ccv` onto that day's channel metrics instead of replacing them — a
 // `$last`-whole-object dedupe would clobber that day's followers/views with
-// `{ ccv }` whenever the live poll landed last. Shared by both channel- and
-// item-scope queries — only the $match stage differs between them.
+// `{ ccv }` whenever the live poll landed last. Shared by the channel series,
+// the item series and the latest-item list via `mergedDayStages` below — only
+// the $match stage and the bucket's extra keys differ between them.
 // P-14: `views` on a YouTube channel-scope snapshot has two writers with
 // opposite meanings that share one day+platform bucket with no
 // discriminator — youtubeConnector.syncChannel writes a CUMULATIVE lifetime
@@ -81,30 +81,47 @@ const IS_BACKFILL_ORIGIN_YOUTUBE_VIEWS: Record<string, unknown> = {
   ],
 }
 
+/**
+ * The shared prefix of every snapshot read: match, order by capture time,
+ * strip backfill-origin YouTube views, then fold each day+platform bucket into
+ * one merged metrics object. `extraGroupKeys` widens the bucket (the content
+ * list adds the item id) without forking the dedupe rule — one definition of
+ * "a day's reading", whichever surface asks.
+ */
+function mergedDayStages(
+  match: ChannelMatchStage | ItemMatchStage | ItemListMatchStage,
+  extraGroupKeys: Readonly<Record<string, string>> = {},
+): Document[] {
+  return [
+    { $match: match },
+    { $sort: { capturedAt: 1 } },
+    {
+      $set: {
+        'metrics.views': {
+          $cond: [IS_BACKFILL_ORIGIN_YOUTUBE_VIEWS, '$$REMOVE', '$metrics.views'],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: {
+          day: { $dateToString: { format: '%Y-%m-%d', date: '$capturedAt' } },
+          platform: '$meta.platform',
+          ...extraGroupKeys,
+        },
+        metrics: { $mergeObjects: '$metrics' },
+      },
+    },
+  ]
+}
+
 async function aggregateDaySeries(
   metricSnapshots: Collection<MetricSnapshotDoc>,
   match: ChannelMatchStage | ItemMatchStage,
 ): Promise<DayMetrics[]> {
   const rows = await metricSnapshots
     .aggregate([
-      { $match: match },
-      { $sort: { capturedAt: 1 } },
-      {
-        $set: {
-          'metrics.views': {
-            $cond: [IS_BACKFILL_ORIGIN_YOUTUBE_VIEWS, '$$REMOVE', '$metrics.views'],
-          },
-        },
-      },
-      {
-        $group: {
-          _id: {
-            day: { $dateToString: { format: '%Y-%m-%d', date: '$capturedAt' } },
-            platform: '$meta.platform',
-          },
-          metrics: { $mergeObjects: '$metrics' },
-        },
-      },
+      ...mergedDayStages(match),
       { $project: { _id: 0, day: '$_id.day', platform: '$_id.platform', metrics: 1 } },
       { $sort: { day: 1 } },
     ])
@@ -127,9 +144,14 @@ export async function queryChannelSeries(
   return aggregateDaySeries(metricSnapshots, match)
 }
 
-/** `now` carries the same caller-owns-the-clock contract as `ChannelSeriesOptions`. */
+/**
+ * One item's day series. The item is keyed on (platform, externalId) because
+ * externalId is unique only per platform (scripts/db-indexes.mjs). `now`
+ * carries the same caller-owns-the-clock contract as `ChannelSeriesOptions`.
+ */
 export async function queryItemSeries(
   creatorId: string,
+  platform: Platform,
   itemExternalId: string,
   range: RangePreset,
   now: Date,
@@ -139,8 +161,62 @@ export async function queryItemSeries(
   const match: ItemMatchStage = {
     'meta.creatorId': creatorId,
     'meta.scope': 'item',
+    'meta.platform': platform,
     'meta.itemExternalId': itemExternalId,
     ...(start !== null && { capturedAt: { $gte: start } }),
   }
   return aggregateDaySeries(metricSnapshots, match)
+}
+
+export interface ItemLatestMetrics {
+  readonly platform: Platform
+  readonly itemExternalId: string
+  readonly metrics: Readonly<Record<string, number>>
+}
+
+const itemLatestMetricsSchema = z.object({
+  platform: z.enum(PLATFORMS),
+  itemExternalId: z.string(),
+  metrics: z.record(z.string(), z.number()),
+})
+
+/**
+ * Every item's latest reading for one creator: the LAST day bucket of the
+ * same merged day series `queryItemSeries` charts, so a table figure always
+ * equals the drill-down chart's final point. A key absent from that last day
+ * is absent here, not carried forward from an older day. Unbounded in time —
+ * revisit with a window if the item history grows slow to scan.
+ */
+export async function queryLatestItemMetrics(
+  creatorId: string,
+  platform?: Platform,
+): Promise<ItemLatestMetrics[]> {
+  const { metricSnapshots } = collections()
+  const match: ItemListMatchStage = {
+    'meta.creatorId': creatorId,
+    'meta.scope': 'item',
+    ...(platform !== undefined && { 'meta.platform': platform }),
+  }
+  const rows = await metricSnapshots
+    .aggregate([
+      ...mergedDayStages(match, { itemExternalId: '$meta.itemExternalId' }),
+      // $last inside $group follows input order, which this sort fixes.
+      { $sort: { '_id.day': 1 } },
+      {
+        $group: {
+          _id: { platform: '$_id.platform', itemExternalId: '$_id.itemExternalId' },
+          metrics: { $last: '$metrics' },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          platform: '$_id.platform',
+          itemExternalId: '$_id.itemExternalId',
+          metrics: 1,
+        },
+      },
+    ])
+    .toArray()
+  return z.array(itemLatestMetricsSchema).parse(rows)
 }

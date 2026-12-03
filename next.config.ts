@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next'
+import { THUMBNAIL_HOSTS } from './src/lib/thumbnail'
 
 const securityHeaders = [
   { key: 'X-DNS-Prefetch-Control', value: 'on' },
@@ -36,12 +37,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   images: {
-    // Content thumbnails ingested in W1: YouTube (i.ytimg.com) and Twitch
-    // VOD/clip CDN (static-cdn.jtvnw.net). CSP img-src already allows https:.
-    remotePatterns: [
-      { protocol: 'https', hostname: 'i.ytimg.com' },
-      { protocol: 'https', hostname: 'static-cdn.jtvnw.net' },
-    ],
+    // Content thumbnail CDNs, from the same list resolveThumbnail checks — so
+    // a URL the table hands next/image is always one it will serve. CSP
+    // img-src already allows https:.
+    remotePatterns: THUMBNAIL_HOSTS.map((hostname) => ({ protocol: 'https' as const, hostname })),
   },
   async headers() {
     return [{ source: '/(.*)', headers: securityHeaders }]
