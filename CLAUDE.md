@@ -16,7 +16,7 @@
 - **`collections()` accessors** (`src/db/index.ts`): all collection access goes through the typed `collections()` factory — never `getDb().collection('...')` inline. New collections: add the `*Doc` interface + entry there.
 - **`requireCreator` chokepoint** (`src/lib/tenant.ts`): every tenant-scoped server action/route resolves the creator via `requireCreator()` — identity comes from `auth()` inside it, never from parameters. Throws `UnauthorizedError` on no session or no tenant.
 - **ObjectId hex-id contract**: `*Doc` types carry `_id: ObjectId`; public `Creator`/domain types carry `id: string` (`toHexString()`). Cross-document references (`PersonaProfileDoc.creatorId`) store the hex string, not an ObjectId. Convert at the `toCreator`-style mapper, nowhere else.
-- **Unique indexes are code** (`scripts/db-indexes.mjs`, `ensureIndexes()`): `creators.userId` and `personaProfiles.creatorId` are unique. New unique constraints get added there and run via `just db-indexes` — Atlas is never hand-configured.
+- **Unique indexes are code** (`scripts/db-indexes.mjs` for prod ops, `UNIQUE_INDEXES` in `src/db/indexes.ts` behind `ensureIndexes()` and the test globalSetup): `creators.userId`, `personaProfiles.creatorId`, `platformAccounts.(creatorId, platform)` and `contentItems.(platform, externalId)` are unique. New unique constraints get added to both lists and run via `just db-indexes` — Atlas is never hand-configured.
 
 ## Connector conventions (W1)
 
@@ -31,7 +31,7 @@
 ## Test conventions
 
 - **Unit tests share one memory server, unique IDs per test**: suites connect to a shared `mongodb-memory-server` and isolate by generating fresh ObjectIds/userIds per test — never by wiping collections between tests (parallel files share the db).
-- **`tests/globalSetup.ts` pre-creates `metricSnapshots` as a time-series collection before any worker runs.** An insert into a not-yet-created collection auto-creates it PLAIN, and vitest's parallel workers have no file order — per-suite `ensureTimeseries()` guards cannot fix this race (W1 issue #5). New time-series collections get the same globalSetup pre-create.
+- **`tests/globalSetup.ts` pre-creates `metricSnapshots` as a time-series collection before any worker runs.** An insert into a not-yet-created collection auto-creates it PLAIN, and vitest's parallel workers have no file order — per-suite `ensureTimeseries()` guards cannot fix this race (W1 issue #5). New time-series collections get the same globalSetup pre-create. **It builds the unique indexes (`createUniqueIndexes`) there too** (issue #70): without `creators.userId` unique, `provision.test`'s concurrent upserts can both insert, and any parallel suite's `ensureIndexes()` then fails E11000 over the duplicate.
 - **E2E = seeded-session pattern**: `tests/e2e/start-server.mjs` boots a memory server (port 27097) and injects placeholder env (`MONGODB_URI`, `MONGODB_DB`, `AUTH_TWITCH_ID/SECRET`, **`AUTH_SECRET`** — CI has no `.env`, and Auth.js throws MissingSecret at runtime even under `SKIP_ENV_VALIDATION`; a var supplied only by local `.env` fails ONLY in CI). Specs authenticate by inserting a session document (database session strategy) — never by driving Twitch OAuth.
 - **E2E vs real data**: an Atlas-connected dev server holding :3000 + `reuseExistingServer` means the e2e seed `wipe()` destroys real data. Kill the port holder before any e2e/gate battery.
 - Coverage: branches threshold is **97** (rest 100) — `vitest.config.ts` is the authority.
