@@ -1,6 +1,6 @@
 import { MongoClient, MongoServerError, type Db, type Collection, type ObjectId } from 'mongodb'
 import { env } from '@/env'
-import { createUniqueIndexes } from '@/db/indexes'
+import { createIndexes } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -137,8 +137,11 @@ export function toCreator(doc: CreatorDoc): Creator {
   }
 }
 
+// The time-series collection comes first: a secondary index on a missing
+// metricSnapshots would auto-create it as a plain collection.
 export async function ensureIndexes(): Promise<void> {
-  await createUniqueIndexes(getDb())
+  await ensureTimeseries()
+  await createIndexes(getDb())
 }
 
 const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'

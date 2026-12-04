@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { ContentLibrary } from '@/components/dashboard/content-library'
-import { DEFAULT_CONTENT_QUERY, parseContentQuery } from '@/lib/content-query'
+import { CONTENT_LIST_LIMIT, DEFAULT_CONTENT_QUERY, parseContentQuery } from '@/lib/content-query'
 import { CONTENT_ROWS } from '../../../fixtures/content'
 
 describe('ContentLibrary', () => {
@@ -113,6 +113,26 @@ describe('ContentLibrary', () => {
         'href',
         '/content?sort=views&dir=desc',
       )
+    })
+  })
+
+  // listContent reads at most CONTENT_LIST_LIMIT items (#82); when it had to
+  // leave older ones out, the surface says so rather than posing as complete.
+  describe('bounded list', () => {
+    it('says only the newest items are shown when the list was truncated', () => {
+      render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} truncated />)
+
+      expect(
+        screen.getByText(
+          `Showing the ${CONTENT_LIST_LIMIT} most recently published items. Sorting ranks only these; filter by platform or type to reach older ones.`,
+        ),
+      ).toBeInTheDocument()
+    })
+
+    it('says nothing about a bound when the whole library is listed', () => {
+      render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} />)
+
+      expect(screen.queryByText(/most recently published items/)).not.toBeInTheDocument()
     })
   })
 })

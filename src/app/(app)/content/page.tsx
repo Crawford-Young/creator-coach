@@ -17,7 +17,7 @@ export default async function ContentPage({
   const creator = await requireDashboardCreator()
   const params = toSearchParams(await searchParams)
   const query = parseContentQuery(params)
-  const rows = await listContent(creator.id, query)
+  const { rows, truncated } = await listContent(creator.id, query)
 
-  return <ContentLibrary rows={rows} query={query} params={params} />
+  return <ContentLibrary rows={rows} query={query} params={params} truncated={truncated} />
 }

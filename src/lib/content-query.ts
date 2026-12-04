@@ -9,6 +9,14 @@ import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } 
 export const CONTENT_PATH = '/content'
 
 /**
+ * The most items one `/content` request reads: the newest of the filtered
+ * library. Sorting ranks within them, and the page says when older items were
+ * left out (#82). Here, not in content-list, so the surface can name the
+ * number without importing the database.
+ */
+export const CONTENT_LIST_LIMIT = 500
+
+/**
  * The sortable columns — a whitelist, because the value arrives from the URL
  * and picks a field to order by. `listContent` re-validates against the same
  * list rather than trusting its caller.

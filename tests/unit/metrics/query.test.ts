@@ -1,8 +1,16 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
 import { ObjectId } from 'mongodb'
-import { collections, type MetricSnapshotDoc } from '@/db'
-import { queryChannelSeries, queryItemSeries } from '@/lib/metrics/query'
+import { z } from 'zod'
+import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
+import {
+  lastCaptureStages,
+  lastDayStages,
+  queryChannelSeries,
+  queryItemSeries,
+  queryLatestItemMetrics,
+  type ItemRef,
+} from '@/lib/metrics/query'
 import { REPORTS_METRICS } from '@/lib/connectors/youtube-analytics'
 
 const MS_PER_DAY = 86400000
@@ -443,5 +451,205 @@ describe('queryItemSeries', () => {
 
     expect(sevenDay).toHaveLength(0)
     expect(all).toHaveLength(1)
+  })
+})
+
+function itemSnapshot(
+  creatorId: string,
+  platform: Platform,
+  itemExternalId: string,
+  capturedAt: Date,
+  metrics: MetricSnapshotDoc['metrics'],
+): MetricSnapshotDoc {
+  return { capturedAt, meta: { creatorId, platform, scope: 'item', itemExternalId }, metrics }
+}
+
+describe('queryLatestItemMetrics', () => {
+  it('returns nothing for an empty item list', async () => {
+    await expect(queryLatestItemMetrics(new ObjectId().toHexString(), [])).resolves.toEqual([])
+  })
+
+  it('returns nothing for listed items that were never measured', async () => {
+    const creatorId = new ObjectId().toHexString()
+
+    const latest = await queryLatestItemMetrics(creatorId, [
+      { platform: 'twitch', externalId: 'never-measured' },
+    ])
+
+    expect(latest).toEqual([])
+  })
+
+  // The bound is the item list, never a capture window: the daily sync
+  // measures only the newest items, so an older item's last reading can be
+  // any age and must still reach its row.
+  it('reads the merged last day of each listed item, however old that day is', async () => {
+    const creatorId = new ObjectId().toHexString()
+    await collections().metricSnapshots.insertMany([
+      itemSnapshot(creatorId, 'twitch', 'old', new Date('2024-01-01T10:00:00Z'), {
+        views: 1,
+        comments: 9,
+      }),
+      itemSnapshot(creatorId, 'twitch', 'old', new Date('2024-03-01T08:00:00Z'), {
+        views: 40,
+        likes: 2,
+      }),
+      itemSnapshot(creatorId, 'twitch', 'old', new Date('2024-03-01T20:00:00Z'), { views: 41 }),
+      itemSnapshot(creatorId, 'youtube', 'fresh', new Date('2026-08-04T12:00:00Z'), {
+        views: 7,
+      }),
+      itemSnapshot(creatorId, 'youtube', 'fresh', new Date('2026-08-05T00:00:00Z'), {
+        views: 8,
+      }),
+    ])
+
+    const latest = await queryLatestItemMetrics(creatorId, [
+      { platform: 'twitch', externalId: 'old' },
+      { platform: 'youtube', externalId: 'fresh' },
+    ])
+
+    expect(latest).toHaveLength(2)
+    expect(latest).toEqual(
+      expect.arrayContaining([
+        { platform: 'twitch', itemExternalId: 'old', metrics: { views: 41, likes: 2 } },
+        { platform: 'youtube', itemExternalId: 'fresh', metrics: { views: 8 } },
+      ]),
+    )
+  })
+
+  // externalId is unique only per platform: listing a Twitch id must not pull
+  // in a YouTube item that happens to share it, nor any unlisted item.
+  it('reads only the listed (platform, externalId) pairs of the given creator', async () => {
+    const creatorId = new ObjectId().toHexString()
+    const capturedAt = new Date('2026-08-05T12:00:00Z')
+    await collections().metricSnapshots.insertMany([
+      itemSnapshot(creatorId, 'twitch', 'listed', capturedAt, { views: 1 }),
+      itemSnapshot(creatorId, 'youtube', 'listed', capturedAt, { views: 2 }),
+      itemSnapshot(creatorId, 'twitch', 'unlisted', capturedAt, { views: 3 }),
+      itemSnapshot(new ObjectId().toHexString(), 'twitch', 'listed', capturedAt, { views: 4 }),
+    ])
+
+    const latest = await queryLatestItemMetrics(creatorId, [
+      { platform: 'twitch', externalId: 'listed' },
+    ])
+
+    expect(latest).toEqual([
+      { platform: 'twitch', itemExternalId: 'listed', metrics: { views: 1 } },
+    ])
+  })
+})
+
+// Issue #73: the latest-metrics read used to unpack every item snapshot the
+// creator ever had. Each phase must now walk the metricSnapshots secondary
+// index (src/db/indexes.ts) over the listed items only, and the second phase
+// must fetch only the bucket holding each item's last day.
+describe('queryLatestItemMetrics — query plan on a long history (#73)', () => {
+  const ITEM_COUNT = 30
+  const LISTED_COUNT = 5
+  const HISTORY_DAYS = 120
+  // Granularity 'hours' caps a bucket at a 30-day span, so a 120-day history
+  // holds at most 5 buckets per item (4 full spans plus a straddle).
+  const MAX_BUCKETS_PER_ITEM = 5
+  const FIRST_DAY = Date.UTC(2026, 0, 1)
+  const HOUR_MS = 3600000
+
+  interface PlanStats {
+    readonly stages: readonly string[]
+    readonly docsExamined: number
+    readonly keysExamined: number
+  }
+
+  const totalsSchema = z.object({ totalDocsExamined: z.number(), totalKeysExamined: z.number() })
+
+  // Classic and SBE explain output nest differently, so walk the whole tree
+  // for stage names. The totals come from the FIRST executionStats object
+  // only: SBE repeats them on inner stages, and summing would double-count.
+  function planStats(explain: unknown): PlanStats {
+    const stages: string[] = []
+    let totals: z.infer<typeof totalsSchema> | undefined
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) {
+        node.forEach(walk)
+        return
+      }
+      if (node === null || typeof node !== 'object') return
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'stage' && typeof value === 'string') stages.push(value)
+        if (key === 'executionStats' && totals === undefined) totals = totalsSchema.parse(value)
+        walk(value)
+      }
+    }
+    walk(explain)
+    if (totals === undefined) throw new Error('explain carried no executionStats')
+    return {
+      stages,
+      docsExamined: totals.totalDocsExamined,
+      keysExamined: totals.totalKeysExamined,
+    }
+  }
+
+  async function seedHistory(creatorId: string): Promise<ItemRef[]> {
+    const docs: MetricSnapshotDoc[] = []
+    for (let item = 0; item < ITEM_COUNT; item++) {
+      for (let day = 0; day < HISTORY_DAYS; day++) {
+        const capturedAt = new Date(FIRST_DAY + day * MS_PER_DAY + HOUR_MS)
+        docs.push(itemSnapshot(creatorId, 'twitch', `item-${item}`, capturedAt, { views: day }))
+      }
+    }
+    await collections().metricSnapshots.insertMany(docs)
+    return Array.from({ length: LISTED_COUNT }, (_, item) => ({
+      platform: 'twitch' as const,
+      externalId: `item-${item}`,
+    }))
+  }
+
+  it('finds each listed item’s last capture through the index, never a collection scan', async () => {
+    const creatorId = new ObjectId().toHexString()
+    const listed = await seedHistory(creatorId)
+
+    const stats = planStats(
+      await collections()
+        .metricSnapshots.aggregate(lastCaptureStages(creatorId, listed))
+        .explain('executionStats'),
+    )
+
+    expect(stats.stages).not.toContain('COLLSCAN')
+    expect(stats.stages).toContain('IXSCAN')
+    // Bucket keys of the listed items only: unlisted items and other
+    // creators' buckets are never visited.
+    expect(stats.keysExamined).toBeGreaterThan(0)
+    expect(stats.keysExamined).toBeLessThanOrEqual(LISTED_COUNT * MAX_BUCKETS_PER_ITEM)
+  })
+
+  it('fetches only the bucket holding each listed item’s last day', async () => {
+    const creatorId = new ObjectId().toHexString()
+    const listed = await seedHistory(creatorId)
+    const lastAt = new Date(FIRST_DAY + (HISTORY_DAYS - 1) * MS_PER_DAY + HOUR_MS)
+    const captures = listed.map((item) => ({
+      platform: item.platform,
+      itemExternalId: item.externalId,
+      lastAt,
+    }))
+
+    const stats = planStats(
+      await collections()
+        .metricSnapshots.aggregate(lastDayStages(creatorId, captures))
+        .explain('executionStats'),
+    )
+
+    expect(stats.stages).not.toContain('COLLSCAN')
+    expect(stats.stages).toContain('IXSCAN')
+    expect(stats.docsExamined).toBe(LISTED_COUNT)
+  })
+
+  it('still returns each listed item’s final day on that history', async () => {
+    const creatorId = new ObjectId().toHexString()
+    const listed = await seedHistory(creatorId)
+
+    const latest = await queryLatestItemMetrics(creatorId, listed)
+
+    expect(latest).toHaveLength(LISTED_COUNT)
+    for (const entry of latest) {
+      expect(entry.metrics).toEqual({ views: HISTORY_DAYS - 1 })
+    }
   })
 })

@@ -44,10 +44,23 @@ interface ItemMatchStage {
   readonly capturedAt?: { $gte: Date }
 }
 
+/** One branch per platform: externalId is unique only per platform. */
+interface ItemIdsClause {
+  readonly 'meta.platform': Platform
+  readonly 'meta.itemExternalId': { $in: readonly string[] }
+}
+
+/** One branch per item, from the UTC start of its last captured day. */
+interface ItemLastDayClause {
+  readonly 'meta.platform': Platform
+  readonly 'meta.itemExternalId': string
+  readonly capturedAt: { $gte: Date }
+}
+
 interface ItemListMatchStage {
   readonly 'meta.creatorId': string
   readonly 'meta.scope': 'item'
-  readonly 'meta.platform'?: Platform
+  readonly $or: readonly ItemIdsClause[] | readonly ItemLastDayClause[]
 }
 
 // $mergeObjects folds every same-day/platform snapshot into one point, in
@@ -180,43 +193,125 @@ const itemLatestMetricsSchema = z.object({
   metrics: z.record(z.string(), z.number()),
 })
 
+/** A listed content item, keyed as its snapshots are: (platform, externalId). */
+export interface ItemRef {
+  readonly platform: Platform
+  readonly externalId: string
+}
+
+/** When an item was last measured. */
+export interface ItemLastCapture {
+  readonly platform: Platform
+  readonly itemExternalId: string
+  readonly lastAt: Date
+}
+
+const itemLastCaptureSchema = z.object({
+  platform: z.enum(PLATFORMS),
+  itemExternalId: z.string(),
+  lastAt: z.date(),
+})
+
+const MS_PER_DAY = 86400000
+
+function utcDayStart(instant: Date): Date {
+  return new Date(Math.floor(instant.getTime() / MS_PER_DAY) * MS_PER_DAY)
+}
+
 /**
- * Every item's latest reading for one creator: the LAST day bucket of the
- * same merged day series `queryItemSeries` charts, so a table figure always
- * equals the drill-down chart's final point. A key absent from that last day
- * is absent here, not carried forward from an older day. Unbounded in time —
- * revisit with a window if the item history grows slow to scan.
+ * Phase 1: each listed item's last capture instant. A $group on meta fields
+ * with $max of the time field runs on bucket summaries without unpacking a
+ * measurement, and the metricSnapshots item index (src/db/indexes.ts) limits
+ * it to the listed items' buckets. Exported so tests can explain() the plan.
  */
-export async function queryLatestItemMetrics(
-  creatorId: string,
-  platform?: Platform,
-): Promise<ItemLatestMetrics[]> {
-  const { metricSnapshots } = collections()
+export function lastCaptureStages(creatorId: string, items: readonly ItemRef[]): Document[] {
+  const idsByPlatform = new Map<Platform, string[]>()
+  for (const { platform, externalId } of items) {
+    idsByPlatform.set(platform, [...(idsByPlatform.get(platform) ?? []), externalId])
+  }
   const match: ItemListMatchStage = {
     'meta.creatorId': creatorId,
     'meta.scope': 'item',
-    ...(platform !== undefined && { 'meta.platform': platform }),
+    $or: [...idsByPlatform].map(([platform, ids]) => ({
+      'meta.platform': platform,
+      'meta.itemExternalId': { $in: ids },
+    })),
   }
-  const rows = await metricSnapshots
-    .aggregate([
-      ...mergedDayStages(match, { itemExternalId: '$meta.itemExternalId' }),
-      // $last inside $group follows input order, which this sort fixes.
-      { $sort: { '_id.day': 1 } },
-      {
-        $group: {
-          _id: { platform: '$_id.platform', itemExternalId: '$_id.itemExternalId' },
-          metrics: { $last: '$metrics' },
-        },
+  return [
+    { $match: match },
+    {
+      $group: {
+        _id: { platform: '$meta.platform', itemExternalId: '$meta.itemExternalId' },
+        lastAt: { $max: '$capturedAt' },
       },
-      {
-        $project: {
-          _id: 0,
-          platform: '$_id.platform',
-          itemExternalId: '$_id.itemExternalId',
-          metrics: 1,
-        },
+    },
+    {
+      $project: {
+        _id: 0,
+        platform: '$_id.platform',
+        itemExternalId: '$_id.itemExternalId',
+        lastAt: 1,
       },
-    ])
-    .toArray()
+    },
+  ]
+}
+
+/**
+ * Phase 2: only the snapshots on or after the UTC start of each item's last
+ * captured day, folded by the shared merged-day prefix, keeping the last day.
+ * A snapshot landing between the phases opens a newer day, which the final
+ * $last still prefers. Exported so tests can explain() the plan.
+ */
+export function lastDayStages(creatorId: string, captures: readonly ItemLastCapture[]): Document[] {
+  const match: ItemListMatchStage = {
+    'meta.creatorId': creatorId,
+    'meta.scope': 'item',
+    $or: captures.map(({ platform, itemExternalId, lastAt }) => ({
+      'meta.platform': platform,
+      'meta.itemExternalId': itemExternalId,
+      capturedAt: { $gte: utcDayStart(lastAt) },
+    })),
+  }
+  return [
+    ...mergedDayStages(match, { itemExternalId: '$meta.itemExternalId' }),
+    // $last inside $group follows input order, which this sort fixes.
+    { $sort: { '_id.day': 1 } },
+    {
+      $group: {
+        _id: { platform: '$_id.platform', itemExternalId: '$_id.itemExternalId' },
+        metrics: { $last: '$metrics' },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        platform: '$_id.platform',
+        itemExternalId: '$_id.itemExternalId',
+        metrics: 1,
+      },
+    },
+  ]
+}
+
+/**
+ * The listed items' latest readings: each item's LAST day bucket of the same
+ * merged day series `queryItemSeries` charts, so a table figure always equals
+ * the drill-down chart's final point. A key absent from that last day is
+ * absent here, not carried forward from an older day. Bounded by the item
+ * list, never by a capture window — the daily sync measures only the newest
+ * items, so an older item's last day can be any age (#73).
+ */
+export async function queryLatestItemMetrics(
+  creatorId: string,
+  items: readonly ItemRef[],
+): Promise<ItemLatestMetrics[]> {
+  // An empty $or is a server error, and there is nothing to read anyway.
+  if (items.length === 0) return []
+  const { metricSnapshots } = collections()
+  const captures = z
+    .array(itemLastCaptureSchema)
+    .parse(await metricSnapshots.aggregate(lastCaptureStages(creatorId, items)).toArray())
+  if (captures.length === 0) return []
+  const rows = await metricSnapshots.aggregate(lastDayStages(creatorId, captures)).toArray()
   return z.array(itemLatestMetricsSchema).parse(rows)
 }

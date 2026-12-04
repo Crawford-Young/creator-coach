@@ -26,6 +26,16 @@ describe('Content surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
+  it('raises no violations with the truncated-list notice', async () => {
+    const { container } = render(
+      <AppLayout>
+        <ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} truncated />
+      </AppLayout>,
+    )
+
+    expect(await violationIds(container)).toEqual([])
+  })
+
   it('raises no violations for the empty library', async () => {
     const { container } = render(
       <AppLayout>

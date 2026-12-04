@@ -57,6 +57,11 @@ export const SortedByViews: Story = {
   },
 }
 
+/** The library outgrew CONTENT_LIST_LIMIT; only the newest items were read. */
+export const Truncated: Story = {
+  args: { rows: ROWS, query: DEFAULT_CONTENT_QUERY, truncated: true },
+}
+
 export const EmptyLibrary: Story = {
   args: { rows: [], query: DEFAULT_CONTENT_QUERY },
 }
