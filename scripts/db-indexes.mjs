@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Standalone ops script — creates the production MongoDB indexes.
 // Invoke via `just db-indexes` (node --env-file=.env scripts/db-indexes.mjs).
-// Mirrors UNIQUE_INDEXES in src/db/indexes.ts; duplicated here deliberately —
+// Mirrors UNIQUE_INDEXES and NON_UNIQUE_INDEXES in src/db/indexes.ts; duplicated here deliberately —
 // this script must run without pulling in @t3-oss/env-nextjs or Next.js.
 
 import { MongoClient } from 'mongodb'
@@ -43,6 +43,12 @@ try {
     .createIndex({ platform: 1, externalId: 1 }, { unique: true })
   console.log(`contentItems.${contentItemsIndex} created`)
 
+  // Non-unique read index (NON_UNIQUE_INDEXES): /content's newest-first find.
+  const contentItemsReadIndex = await db
+    .collection('contentItems')
+    .createIndex({ creatorId: 1, publishedAt: -1 })
+  console.log(`contentItems.${contentItemsReadIndex} created`)
+
   // Native time-series collection — createCollection throws on an already
   // existing collection, so this checks listCollections first. Guards
   // every second run of `just db-indexes` against crashing in prod ops.
@@ -59,6 +65,18 @@ try {
   } else {
     console.log('metricSnapshots time-series collection already exists')
   }
+
+  // Non-unique secondary index on the time-series (NON_UNIQUE_INDEXES), built
+  // only after the collection exists as time-series — on a missing collection
+  // createIndex would auto-create it plain. Never unique: time-series reject it.
+  const metricSnapshotsItemIndex = await db.collection('metricSnapshots').createIndex({
+    'meta.creatorId': 1,
+    'meta.scope': 1,
+    'meta.platform': 1,
+    'meta.itemExternalId': 1,
+    capturedAt: -1,
+  })
+  console.log(`metricSnapshots.${metricSnapshotsItemIndex} created`)
 } catch (error) {
   console.error('Failed to create indexes:', error)
   process.exitCode = 1

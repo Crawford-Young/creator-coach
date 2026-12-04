@@ -1,7 +1,7 @@
 import { resolve } from 'path'
 import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
-import { createUniqueIndexes } from '@/db/indexes'
+import { createIndexes } from '@/db/indexes'
 
 let mongod: MongoMemoryServer | undefined
 
@@ -57,6 +57,8 @@ export async function setup(): Promise<void> {
   // ensureIndexes() in any parallel suite then fails with E11000 over the
   // duplicate. With the index built once up front, the server retries the
   // losing upsert as a match, as it does in production (`just db-indexes`).
+  // The non-unique read indexes (#73, #82) come with them, after the
+  // time-series create they depend on.
   const client = new MongoClient(process.env.MONGODB_URI)
   try {
     const db = client.db(process.env.MONGODB_DB)
@@ -67,7 +69,7 @@ export async function setup(): Promise<void> {
         granularity: 'hours',
       },
     })
-    await createUniqueIndexes(db)
+    await createIndexes(db)
   } finally {
     await client.close()
   }

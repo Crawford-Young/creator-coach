@@ -5,6 +5,7 @@ import { ObjectId } from 'mongodb'
 import { ZodError } from 'zod'
 import { collections, type ContentItemDoc, type MetricSnapshotDoc, type Platform } from '@/db'
 import { listContent } from '@/lib/metrics/content-list'
+import { CONTENT_LIST_LIMIT } from '@/lib/content-query'
 
 const NEWEST_FIRST = { sort: 'publishedAt', dir: 'desc' } as const
 
@@ -61,7 +62,7 @@ describe('listContent', () => {
       durationSec: 600,
     })
 
-    const rows = await listContent(creatorId, NEWEST_FIRST)
+    const { rows } = await listContent(creatorId, NEWEST_FIRST)
 
     expect(rows).toEqual([
       {
@@ -96,7 +97,9 @@ describe('listContent', () => {
       views: 160,
     })
 
-    const [row] = await listContent(creatorId, NEWEST_FIRST)
+    const {
+      rows: [row],
+    } = await listContent(creatorId, NEWEST_FIRST)
 
     expect(row?.metrics).toEqual({ views: 160, likes: 7 })
   })
@@ -115,7 +118,7 @@ describe('listContent', () => {
       views: 22,
     })
 
-    const rows = await listContent(creatorId, NEWEST_FIRST)
+    const { rows } = await listContent(creatorId, NEWEST_FIRST)
     const byTitle = Object.fromEntries(rows.map((row) => [row.title, row.metrics]))
 
     expect(byTitle).toEqual({ 'On Twitch': { views: 11 }, 'On YouTube': { views: 22 } })
@@ -130,7 +133,7 @@ describe('listContent', () => {
       views: 999,
     })
 
-    const rows = await listContent(creatorId, NEWEST_FIRST)
+    const { rows } = await listContent(creatorId, NEWEST_FIRST)
 
     expect(rows.map((row) => row.title)).toEqual(['Mine'])
     expect(rows[0]?.metrics).toEqual({})
@@ -145,7 +148,9 @@ describe('listContent', () => {
       views: 500,
     })
 
-    const [row] = await listContent(creatorId, NEWEST_FIRST)
+    const {
+      rows: [row],
+    } = await listContent(creatorId, NEWEST_FIRST)
 
     expect(row?.metrics).toEqual({ views: 500 })
   })
@@ -155,7 +160,7 @@ describe('listContent', () => {
     await insertItem(creatorId, { platform: 'twitch', title: 'Twitch VOD' })
     await insertItem(creatorId, { platform: 'youtube', type: 'video', title: 'YouTube video' })
 
-    const rows = await listContent(creatorId, { ...NEWEST_FIRST, platform: 'youtube' })
+    const { rows } = await listContent(creatorId, { ...NEWEST_FIRST, platform: 'youtube' })
 
     expect(rows.map((row) => row.title)).toEqual(['YouTube video'])
   })
@@ -165,7 +170,7 @@ describe('listContent', () => {
     await insertItem(creatorId, { type: 'vod', title: 'The VOD' })
     await insertItem(creatorId, { type: 'clip', title: 'The clip' })
 
-    const rows = await listContent(creatorId, { ...NEWEST_FIRST, type: 'clip' })
+    const { rows } = await listContent(creatorId, { ...NEWEST_FIRST, type: 'clip' })
 
     expect(rows.map((row) => row.title)).toEqual(['The clip'])
   })
@@ -196,7 +201,7 @@ describe('listContent', () => {
       const creatorId = newCreatorId()
       await seedThree(creatorId)
 
-      const rows = await listContent(creatorId, NEWEST_FIRST)
+      const { rows } = await listContent(creatorId, NEWEST_FIRST)
 
       expect(rows.map((row) => row.title)).toEqual(['alpha', 'Charlie', 'Bravo'])
     })
@@ -205,7 +210,7 @@ describe('listContent', () => {
       const creatorId = newCreatorId()
       await seedThree(creatorId)
 
-      const rows = await listContent(creatorId, { sort: 'publishedAt', dir: 'asc' })
+      const { rows } = await listContent(creatorId, { sort: 'publishedAt', dir: 'asc' })
 
       expect(rows.map((row) => row.title)).toEqual(['Bravo', 'Charlie', 'alpha'])
     })
@@ -214,8 +219,8 @@ describe('listContent', () => {
       const creatorId = newCreatorId()
       await seedThree(creatorId)
 
-      const asc = await listContent(creatorId, { sort: 'title', dir: 'asc' })
-      const desc = await listContent(creatorId, { sort: 'title', dir: 'desc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+      const { rows: desc } = await listContent(creatorId, { sort: 'title', dir: 'desc' })
 
       expect(asc.map((row) => row.title)).toEqual(['alpha', 'Bravo', 'Charlie'])
       expect(desc.map((row) => row.title)).toEqual(['Charlie', 'Bravo', 'alpha'])
@@ -229,7 +234,7 @@ describe('listContent', () => {
       await insertItem(creatorId, { title: 'Zulu' })
       await insertItem(creatorId, { title: '   bravo' })
 
-      const asc = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'title', dir: 'asc' })
 
       expect(asc.map((row) => row.title)).toEqual(['   bravo', '', 'Zulu'])
     })
@@ -245,8 +250,8 @@ describe('listContent', () => {
         publishedAt: new Date('2026-08-02T00:00:00Z'),
       })
 
-      const asc = await listContent(creatorId, { sort: 'title', dir: 'asc' })
-      const desc = await listContent(creatorId, { sort: 'title', dir: 'desc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+      const { rows: desc } = await listContent(creatorId, { sort: 'title', dir: 'desc' })
 
       expect(asc.map((row) => row.title)).toEqual(['Same', 'same'])
       expect(desc.map((row) => row.title)).toEqual(['Same', 'same'])
@@ -258,8 +263,8 @@ describe('listContent', () => {
       const creatorId = newCreatorId()
       await seedThree(creatorId)
 
-      const desc = await listContent(creatorId, { sort: 'views', dir: 'desc' })
-      const asc = await listContent(creatorId, { sort: 'views', dir: 'asc' })
+      const { rows: desc } = await listContent(creatorId, { sort: 'views', dir: 'desc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'views', dir: 'asc' })
 
       expect(desc.map((row) => row.title)).toEqual(['alpha', 'Bravo', 'Charlie'])
       expect(asc.map((row) => row.title)).toEqual(['Bravo', 'alpha', 'Charlie'])
@@ -275,8 +280,8 @@ describe('listContent', () => {
         views: 3,
       })
 
-      const desc = await listContent(creatorId, { sort: 'views', dir: 'desc' })
-      const asc = await listContent(creatorId, { sort: 'views', dir: 'asc' })
+      const { rows: desc } = await listContent(creatorId, { sort: 'views', dir: 'desc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'views', dir: 'asc' })
 
       const expected = ['Measured, stored second', 'Unmeasured, stored first']
       expect(desc.map((row) => row.title)).toEqual(expected)
@@ -294,8 +299,8 @@ describe('listContent', () => {
         publishedAt: new Date('2026-08-02T00:00:00Z'),
       })
 
-      const asc = await listContent(creatorId, { sort: 'likes', dir: 'asc' })
-      const desc = await listContent(creatorId, { sort: 'likes', dir: 'desc' })
+      const { rows: asc } = await listContent(creatorId, { sort: 'likes', dir: 'asc' })
+      const { rows: desc } = await listContent(creatorId, { sort: 'likes', dir: 'desc' })
 
       expect(asc.map((row) => row.title)).toEqual(['Newer', 'Older'])
       expect(desc.map((row) => row.title)).toEqual(['Newer', 'Older'])
@@ -305,6 +310,97 @@ describe('listContent', () => {
       await expect(
         listContent(newCreatorId(), { sort: 'raw.secret', dir: 'desc' }),
       ).rejects.toBeInstanceOf(ZodError)
+    })
+  })
+
+  // Issue #82: the read is bounded to the newest CONTENT_LIST_LIMIT items of
+  // the filtered library; sorting ranks that window, and the caller is told
+  // when older items were left out.
+  describe('bounded read', () => {
+    const DAY_MS = 86400000
+    const FIRST_PUBLISHED = Date.UTC(2025, 0, 1)
+
+    async function insertMany(creatorId: string, count: number): Promise<ContentItemDoc[]> {
+      const now = new Date()
+      const docs: ContentItemDoc[] = Array.from({ length: count }, (_, index) => ({
+        _id: new ObjectId(),
+        creatorId,
+        platform: 'twitch',
+        type: 'clip',
+        externalId: `ext-${randomUUID()}`,
+        title: `Clip ${index}`,
+        publishedAt: new Date(FIRST_PUBLISHED + index * DAY_MS),
+        url: 'https://clips.twitch.tv/x',
+        raw: {},
+        firstSeenAt: now,
+        lastSyncAt: now,
+      }))
+      await collections().contentItems.insertMany(docs)
+      return docs
+    }
+
+    it('reports an untruncated list when the library fits the bound', async () => {
+      const creatorId = newCreatorId()
+      await insertMany(creatorId, CONTENT_LIST_LIMIT)
+
+      const { rows, truncated } = await listContent(creatorId, NEWEST_FIRST)
+
+      expect(rows).toHaveLength(CONTENT_LIST_LIMIT)
+      expect(truncated).toBe(false)
+    })
+
+    it('keeps only the newest items and flags the list as truncated', async () => {
+      const creatorId = newCreatorId()
+      const docs = await insertMany(creatorId, CONTENT_LIST_LIMIT + 1)
+      const oldestId = docs[0]?._id.toHexString()
+
+      const { rows, truncated } = await listContent(creatorId, { sort: 'title', dir: 'asc' })
+
+      expect(oldestId).toBeDefined()
+      expect(rows).toHaveLength(CONTENT_LIST_LIMIT)
+      expect(truncated).toBe(true)
+      expect(rows.map((row) => row.id)).not.toContain(oldestId)
+    })
+
+    // A metric sort ranks the window it was given: an item outside it is not
+    // fetched, so neither it nor its readings can surface.
+    it('sorts by a metric within the newest items only', async () => {
+      const creatorId = newCreatorId()
+      const docs = await insertMany(creatorId, CONTENT_LIST_LIMIT + 1)
+      const [oldest, inside] = docs
+      if (oldest === undefined || inside === undefined) throw new Error('seed failed')
+      await insertItemSnapshot(creatorId, 'twitch', oldest.externalId, '2026-08-05T12:00:00Z', {
+        views: 1_000_000,
+      })
+      await insertItemSnapshot(creatorId, 'twitch', inside.externalId, '2026-08-05T12:00:00Z', {
+        views: 5,
+      })
+
+      const { rows } = await listContent(creatorId, { sort: 'views', dir: 'desc' })
+
+      expect(rows[0]).toMatchObject({ id: inside._id.toHexString(), metrics: { views: 5 } })
+      expect(rows.map((row) => row.id)).not.toContain(oldest._id.toHexString())
+    })
+
+    // The filter runs in the database before the bound, so a narrow filter
+    // reaches items older than the unfiltered window.
+    it('applies the filters before the bound', async () => {
+      const creatorId = newCreatorId()
+      await insertMany(creatorId, CONTENT_LIST_LIMIT)
+      const old = await insertItem(creatorId, {
+        type: 'vod',
+        title: 'Old VOD',
+        publishedAt: new Date('2020-01-01T00:00:00Z'),
+      })
+
+      const all = await listContent(creatorId, NEWEST_FIRST)
+      const vods = await listContent(creatorId, { ...NEWEST_FIRST, type: 'vod' })
+
+      expect(all.truncated).toBe(true)
+      expect(vods).toEqual({
+        rows: [expect.objectContaining({ id: old._id.toHexString() })],
+        truncated: false,
+      })
     })
   })
 })

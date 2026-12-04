@@ -3,6 +3,7 @@ import { collections, type ContentItemDoc, type ContentType, type Platform } fro
 import { contentTitle } from '@/lib/content-labels'
 import { queryLatestItemMetrics } from '@/lib/metrics/query'
 import {
+  CONTENT_LIST_LIMIT,
   contentSortSchema,
   contentTypeSchema,
   platformSchema,
@@ -94,38 +95,53 @@ function compareBy(sort: ContentSortColumn, dir: SortDirection): Comparator {
   return (a, b) => byColumn(a, b) || newestFirst(a, b)
 }
 
+export interface ContentList {
+  readonly rows: readonly ContentRow[]
+  /** True when the filtered library holds more than `CONTENT_LIST_LIMIT` items. */
+  readonly truncated: boolean
+}
+
 /**
- * The creator's content library with each item's latest metrics, filtered and
- * sorted. Two creator-scoped queries merged in memory rather than a $lookup:
- * the item reads stay a plain indexed find, and the metrics side reuses the
- * same merged-day pipeline the drill-down charts. No pagination in v1.
+ * The newest `CONTENT_LIST_LIMIT` items of the creator's filtered library,
+ * each with its latest metrics, sorted. Two creator-scoped reads merged in
+ * memory rather than a $lookup: the items are a plain find walking the
+ * `contentItems (creatorId, publishedAt)` index newest first, and the metrics
+ * side reads only those items' snapshots through the same merged-day pipeline
+ * the drill-down charts. The sort ranks that window, not the whole library —
+ * an exact sort by a metric would need every item's readings (#82).
  */
 export async function listContent(
   creatorId: string,
   options: ListContentOptions,
-): Promise<ContentRow[]> {
+): Promise<ContentList> {
   const { platform, type, sort, dir } = listContentOptionsSchema.parse(options)
   const { contentItems } = collections()
 
-  const [docs, latest] = await Promise.all([
-    contentItems
-      .find(
-        {
-          creatorId,
-          ...(platform !== undefined && { platform }),
-          ...(type !== undefined && { type }),
-        },
-        // The verbatim API payload can be large and is never displayed.
-        { projection: { raw: 0 } },
-      )
-      .toArray(),
-    queryLatestItemMetrics(creatorId, platform),
-  ])
+  // One past the bound, so the read itself tells whether older items exist.
+  const fetched = await contentItems
+    .find(
+      {
+        creatorId,
+        ...(platform !== undefined && { platform }),
+        ...(type !== undefined && { type }),
+      },
+      // The verbatim API payload can be large and is never displayed.
+      { projection: { raw: 0 } },
+    )
+    .sort({ publishedAt: -1 })
+    .limit(CONTENT_LIST_LIMIT + 1)
+    .toArray()
+  const docs = fetched.slice(0, CONTENT_LIST_LIMIT)
 
+  const latest = await queryLatestItemMetrics(
+    creatorId,
+    docs.map((doc) => ({ platform: doc.platform, externalId: doc.externalId })),
+  )
   const metricsByItem = new Map(
     latest.map((entry) => [itemKey(entry.platform, entry.itemExternalId), entry.metrics]),
   )
-  return docs
+  const rows = docs
     .map((doc) => toRow(doc, metricsByItem.get(itemKey(doc.platform, doc.externalId)) ?? {}))
     .sort(compareBy(sort, dir))
+  return { rows, truncated: fetched.length > CONTENT_LIST_LIMIT }
 }

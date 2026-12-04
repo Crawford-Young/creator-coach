@@ -4,6 +4,7 @@ import { Button, EmptyState } from '@/lib/ui'
 import { ContentTable } from '@/components/dashboard/content-table'
 import { CONTENT_TYPE_LABEL } from '@/lib/content-labels'
 import {
+  CONTENT_LIST_LIMIT,
   clearFiltersHref,
   filterHref,
   hasFilters,
@@ -66,6 +67,8 @@ export interface ContentLibraryProps {
   readonly query: ContentQuery
   /** The request's search params, so every link keeps its siblings. */
   readonly params?: URLSearchParams
+  /** `listContent` left older items out of `rows`. */
+  readonly truncated?: boolean
 }
 
 /**
@@ -73,7 +76,12 @@ export interface ContentLibraryProps {
  * or an empty state that says whether the library or the filter is empty.
  * Purely presentational; the page has already run the query.
  */
-export function ContentLibrary({ rows, query, params }: ContentLibraryProps): React.JSX.Element {
+export function ContentLibrary({
+  rows,
+  query,
+  params,
+  truncated = false,
+}: ContentLibraryProps): React.JSX.Element {
   const filtered = hasFilters(query)
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -95,6 +103,12 @@ export function ContentLibrary({ rows, query, params }: ContentLibraryProps): Re
             params={params}
           />
         </div>
+        {truncated && (
+          <p className="text-sm text-muted-foreground">
+            Showing the {CONTENT_LIST_LIMIT} most recently published items. Sorting ranks only
+            these; filter by platform or type to reach older ones.
+          </p>
+        )}
       </header>
 
       {rows.length > 0 ? (

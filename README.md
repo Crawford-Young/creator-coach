@@ -38,7 +38,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    pnpm install
    ```
 
-3. Create the unique indexes (once per database):
+3. Create the indexes and the `metricSnapshots` time-series collection (once per database; rerun after an index is added):
 
    ```bash
    just db-indexes
@@ -60,7 +60,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just typecheck`             | TypeScript type check                                                                                                                                                                              |
 | `just build-check`           | `next build` with placeholder env (no `.env` needed); CI gate                                                                                                                                      |
 | `just check`                 | Run all checks (lint, typecheck, test, e2e)                                                                                                                                                        |
-| `just db-indexes`            | Create MongoDB unique indexes (reads `.env`)                                                                                                                                                       |
+| `just db-indexes`            | Create MongoDB indexes (reads `.env`)                                                                                                                                                              |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
 ## Connector architecture (W1)
