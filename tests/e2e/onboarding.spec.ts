@@ -12,6 +12,7 @@ const WIZARD_TIMEOUT_MS = 90_000
 // calls, observed exceeding 30s even for the plain anon-redirect case. Raised per-file
 // rather than shrinking any test.
 const FILE_TIMEOUT_MS = 60_000
+const THEMES = ['dark', 'light'] as const
 
 async function authenticate(context: BrowserContext, sessionToken: string): Promise<void> {
   await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
@@ -132,20 +133,32 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
-test('axe: anon sign-in page has zero violations', async ({ page }) => {
-  await page.goto('/')
-  const results = await new AxeBuilder({ page }).analyze()
-  expect(results.violations).toEqual([])
-})
+for (const theme of THEMES) {
+  test(`axe: anon sign-in page has zero violations in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((value) => window.localStorage.setItem('theme', value), theme)
 
-test('axe: authed onboarding wizard has zero violations', async ({ page, context }) => {
-  const { sessionToken, userId } = await seedSession()
-  await seedCreator(userId)
-  await authenticate(context, sessionToken)
+    await page.goto('/')
+    await expect(page).toHaveURL(`${BASE_URL}/signin`)
+    await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
 
-  await page.goto('/onboarding')
-  await expect(page.getByLabel('Main draw')).toBeVisible()
+    const results = await new AxeBuilder({ page }).analyze()
+    expect(results.violations).toEqual([])
+  })
 
-  const results = await new AxeBuilder({ page }).analyze()
-  expect(results.violations).toEqual([])
-})
+  test(`axe: authed onboarding wizard has zero violations in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    const { sessionToken, userId } = await seedSession()
+    await seedCreator(userId)
+    await authenticate(context, sessionToken)
+    await page.addInitScript((value) => window.localStorage.setItem('theme', value), theme)
+
+    await page.goto('/onboarding')
+    await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
+    await expect(page.getByLabel('Main draw')).toBeVisible()
+
+    const results = await new AxeBuilder({ page }).analyze()
+    expect(results.violations).toEqual([])
+  })
+}

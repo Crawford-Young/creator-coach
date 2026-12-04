@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { MongoClient, ObjectId, type Db } from 'mongodb'
+import type { PlatformAccountStatus } from '@/db'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 const E2E_MONGO_URI = 'mongodb://127.0.0.1:27097'
@@ -116,6 +117,7 @@ export async function seedPlatformAccount(
   creatorId: string,
   platform: 'twitch' | 'youtube',
   handle: string,
+  status: PlatformAccountStatus = 'active',
 ): Promise<void> {
   const database = await db()
   await database.collection('platformAccounts').insertOne({
@@ -126,7 +128,7 @@ export async function seedPlatformAccount(
     handle,
     accessToken: PLACEHOLDER_TOKEN,
     scopes: [],
-    status: 'active',
+    status,
     linkedAt: new Date(),
   })
 }

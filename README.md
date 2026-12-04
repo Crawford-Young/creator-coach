@@ -12,7 +12,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 - **Auth**: Auth.js v5 with Twitch OAuth (`@auth/mongodb-adapter`, database sessions)
 - **Platform connectors**: Twitch Helix + YouTube Data/Analytics ingestion (see below)
 - **Error monitoring**: `reportError` (`src/lib/report-error.ts`) logs via Pino; on GCP that is Cloud Logging / Error Reporting
-- **Testing**: Vitest + Playwright (E2E on `mongodb-memory-server`)
+- **Testing**: Vitest + Playwright (E2E on `mongodb-memory-server`); Storybook 10 for `src/components/ui/**`
 - **Deployment**: Vercel
 
 ## Getting Started
@@ -59,9 +59,18 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just lint`                  | ESLint + Prettier check                                                                                                                                                                            |
 | `just typecheck`             | TypeScript type check                                                                                                                                                                              |
 | `just build-check`           | `next build` with placeholder env (no `.env` needed); CI gate                                                                                                                                      |
+| `just storybook`             | Storybook dev server                                                                                                                                                                               |
+| `just storybook-build`       | Static Storybook build; CI gate                                                                                                                                                                    |
 | `just check`                 | Run all checks (lint, typecheck, test, e2e)                                                                                                                                                        |
 | `just db-indexes`            | Create MongoDB unique indexes (reads `.env`)                                                                                                                                                       |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
+
+## Dashboard (W2)
+
+- **`/`** (Overview): reauth banner per expired link, one card per platform, the trend charts. Range picker `7d`/`30d`/`90d`/`all` via `?range=` (default `90d`).
+- **`/content`**: the content library table, sortable by column and filterable by platform.
+- **`/content/[id]`**: one item's drill-down: header, per-metric charts (YouTube views/likes/comments; Twitch views only), its own range picker (default `30d`). An unknown, malformed or other creator's id is a 404.
+- **Series colors**: `--series-twitch`/`--series-youtube` in `src/app/globals.css`, defined per theme; `SERIES_COLOR` (`src/components/ui/chart/series-color.ts`) maps to them. Rules: `CLAUDE.md` → UI boundary and layout.
 
 ## Connector architecture (W1)
 
@@ -75,7 +84,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 
 ### Cron / live-poll ops
 
-- **Daily ingest** — Vercel cron (`vercel.json`) hits `GET /api/cron/daily-ingest` at 06:00 UTC: every active account gets `syncChannel` + `syncContent` + `syncMetrics` (50 newest items). Accounts are isolated — one failure never blocks siblings; the route returns a per-account summary.
+- **Daily ingest** — Vercel cron (`vercel.json`) hits `GET /api/cron/daily-ingest` at 06:00 UTC: every active account gets `syncChannel` + `syncContent` + `syncMetrics` (50 newest items). Accounts are isolated — one failure never blocks siblings; the route returns a per-account summary. A failure appears there only as an `IngestErrorCode` (`reauth_required`, `refresh_failed`, `rate_limited`, `api_error`, `envelope_invalid`, `internal_error`), never as a raw error message.
 - **Live poll** — `GET /api/cron/live-poll`: Twitch accounts get a `checkLive` CCV snapshot while streaming. Currently has **no scheduler** — the GitHub Actions workflow that curled it every 10 minutes was removed 2026-08-21 (it had never run successfully: the `APP_URL` repo variable was never set, so every scheduled run failed before reaching the app). Trigger manually with `curl -H "Authorization: Bearer $CRON_SECRET" <app-url>/api/cron/live-poll`; the dashboard LIVE badge stays dormant until a scheduler is reinstated.
 - Both routes require `Authorization: Bearer <CRON_SECRET>` (constant-time compare) and 401 otherwise.
 
@@ -85,4 +94,4 @@ The Google OAuth app runs in **Testing** status, so refresh tokens expire every 
 
 ## E2E pattern
 
-Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spins up an in-memory MongoDB (`mongodb-memory-server`, port 27097) and injects placeholder env vars — E2E never touches a real Atlas cluster and needs no real credentials. Specs authenticate by seeding a session document directly into the memory database (database session strategy), not by driving the Twitch OAuth flow.
+Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spins up an in-memory MongoDB (`mongodb-memory-server`, port 27097) and injects placeholder env vars — E2E never touches a real Atlas cluster and needs no real credentials. Specs authenticate by seeding a session document directly into the memory database (database session strategy), not by driving the Twitch OAuth flow. Every route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`) has an axe sweep in both themes, each seeded through `localStorage` and guarded by asserting the `<html>` class.
