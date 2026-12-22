@@ -209,6 +209,9 @@ const SEEDED_COLLECTIONS = [
   'platformAccounts',
   'contentItems',
   'metricSnapshots',
+  'channelSightings',
+  'raidLog',
+  'raidExclusions',
 ]
 
 // Empties rather than drops, so the collections keep the indexes and the

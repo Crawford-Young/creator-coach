@@ -1,0 +1,81 @@
+import { describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { axe } from 'jest-axe'
+import AppLayout from '@/app/(app)/layout'
+import { RaidAccessPrompt } from '@/components/raids/raid-access-prompt'
+import { RaidsView } from '@/components/raids/raids-view'
+import type { RaidFinder } from '@/lib/raids/finder'
+import { LOADED_AT, offlineFinder, readyFinder } from '../../../fixtures/raids'
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/raids',
+  useRouter: () => ({ refresh: vi.fn() }),
+}))
+vi.mock('next-auth/react', () => ({ signIn: vi.fn() }))
+
+async function violationIds(container: HTMLElement): Promise<string[]> {
+  const results = await axe(container)
+  return results.violations.map((violation) => violation.id)
+}
+
+async function renderInShell(finder: RaidFinder): Promise<HTMLElement> {
+  const { container } = await act(async () =>
+    render(
+      <AppLayout>
+        <RaidsView
+          finder={finder}
+          sentences={Promise.resolve({ '9501': 'Your crowd likes roguelikes.' })}
+          loadedAt={LOADED_AT}
+          startRaid={async () => ({ ok: true })}
+          cancelRaid={async () => ({ ok: true })}
+          dontSuggest={async () => ({ ok: true })}
+        />
+      </AppLayout>,
+    ),
+  )
+  return container
+}
+
+describe('Raids surface accessibility', () => {
+  it.each<[string, RaidFinder]>([
+    ['a live list', readyFinder({ poolSize: 240, isPartial: true })],
+    ['the offline list', offlineFinder()],
+    ['an empty list', readyFinder({ candidates: [] })],
+    ['a failed Twitch read', { status: 'unavailable' }],
+    [
+      'a pending raid',
+      readyFinder({
+        pendingRaid: {
+          toBroadcasterId: '501',
+          toLogin: 'nova_plays',
+          startedAt: new Date().toISOString(),
+        },
+      }),
+    ],
+  ])('raises no violations for %s', async (_case, finder) => {
+    expect(await violationIds(await renderInShell(finder))).toEqual([])
+  })
+
+  it('raises no violations with the confirm dialog open', async () => {
+    await renderInShell(readyFinder())
+    await userEvent.click(screen.getByRole('button', { name: 'Raid Nova' }))
+
+    // The dialog alone: Radix hides the page behind it with aria-hidden and a focus
+    // trap, which axe reads as focusable content inside a hidden tree.
+    expect(await violationIds(await screen.findByRole('alertdialog'))).toEqual([])
+  })
+
+  it.each(['no_twitch', 'reauth', 'missing_scopes'] as const)(
+    'raises no violations for the %s prompt',
+    async (status) => {
+      const { container } = render(
+        <AppLayout>
+          <RaidAccessPrompt status={status} />
+        </AppLayout>,
+      )
+
+      expect(await violationIds(container)).toEqual([])
+    },
+  )
+})

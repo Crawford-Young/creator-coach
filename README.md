@@ -82,6 +82,10 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 - **`/content/[id]`**: one item's drill-down: header, per-metric charts (YouTube views/likes/comments; Twitch views only), its own range picker (default `30d`). An unknown, malformed or other creator's id is a 404.
 - **Series colors**: `--series-twitch`/`--series-youtube` in `src/app/globals.css`, defined per theme; `SERIES_COLOR` (`src/components/ui/chart/series-color.ts`) maps to them. Rules: `CLAUDE.md`, UI boundary and layout.
 
+## Raid finder
+
+`/raids` ("Raids & collabs" in the sidebar) lists live channels that suit a raid from you: ones you follow and ones in your category, ranked, with the reasons as chips. The top five also get a sentence from Claude when `ANTHROPIC_API_KEY` is set. Raid queues the raid on Twitch after a confirm step, and Cancel raid takes it back during Twitch's countdown. The page needs two Twitch permissions the first sign-in may not have asked for; it says so and offers the sign-in again. Offline, it lists followed channels only and raids are off.
+
 ## Connector architecture (W1)
 
 Platform data flows through a shared connector contract (`src/lib/connectors/types.ts`):
@@ -106,4 +110,6 @@ The Google OAuth app runs in **Testing** status, so refresh tokens expire every 
 
 Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spins up an in-memory MongoDB (`mongodb-memory-server`, port 27097) and injects placeholder env vars — a server booted this way never touches a real Atlas cluster and needs no real credentials. Outside CI, Playwright instead reuses whatever already holds :3000, so stop your own dev server first. Specs authenticate by seeding a session document directly into the memory database (database session strategy), not by driving the Twitch OAuth flow.
 
-Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
+Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/raids`) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
+
+Twitch and Claude are stubbed inside the server: `start-server.mjs` preloads `tests/e2e/helpers/stub-upstreams.mjs`, which answers their hosts and throws on any other non-local one (logged as `e2e stub: no answer for ...`). The first digit of the seeded Twitch id picks the scenario; the list is at the top of that file.

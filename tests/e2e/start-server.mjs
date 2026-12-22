@@ -29,6 +29,9 @@ try {
 // required vars blank) and of real credentials.
 const placeholders = parseEnv(readFileSync(new URL('../placeholder.env', import.meta.url), 'utf8'))
 
+// Twitch and Claude are answered inside the server process by this stub.
+const stubUrl = new URL('./helpers/stub-upstreams.mjs', import.meta.url).href
+
 const dev = spawn('pnpm', ['dev'], {
   stdio: 'inherit',
   shell: true,
@@ -36,6 +39,8 @@ const dev = spawn('pnpm', ['dev'], {
     ...process.env,
     ...placeholders,
     MONGODB_DB: E2E_DB,
+    NEXT_TELEMETRY_DISABLED: '1',
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${stubUrl}`.trim(),
   },
 })
 dev.on('exit', (code) => {
