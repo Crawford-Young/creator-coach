@@ -70,6 +70,24 @@ describe('RSC boundary guard — fixtures', () => {
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+    ])
+  })
+
+  it('flags function props on client components reached through banner-less re-exports', () => {
+    expect(findings('server-reexport-bad.tsx')).toEqual([
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <RenamedWidget onSelect>',
+      'function-prop: <ImportedWidget onSelect>',
+      'function-prop: <DefaultWidget onSelect>',
+      'function-prop: <widgets.ClientWidget onSelect>',
+      'function-prop: <barrel.ClientWidget onSelect>',
+      'function-prop: <Anchor onClick>',
+      'function-prop: <PlainWidget onSelect>',
+      'function-prop: <TwiceRemoved onSelect>',
+      'function-prop: <Button onClick>',
     ])
   })
 

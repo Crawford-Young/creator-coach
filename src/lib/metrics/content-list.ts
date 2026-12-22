@@ -105,10 +105,10 @@ export interface ContentList {
  * The newest `CONTENT_LIST_LIMIT` items of the creator's filtered library,
  * each with its latest metrics, sorted. Two creator-scoped reads merged in
  * memory rather than a $lookup: the items are a plain find walking the
- * `contentItems (creatorId, publishedAt)` index newest first, and the metrics
- * side reads only those items' snapshots through the same merged-day pipeline
- * the drill-down charts. The sort ranks that window, not the whole library —
- * an exact sort by a metric would need every item's readings (#82).
+ * `contentItems (creatorId, publishedAt, _id)` index newest first, and the
+ * metrics side reads only those items' snapshots through the same merged-day
+ * pipeline the drill-down charts. The sort ranks that window, not the whole
+ * library — an exact sort by a metric would need every item's readings (#82).
  */
 export async function listContent(
   creatorId: string,
@@ -128,7 +128,9 @@ export async function listContent(
       // The verbatim API payload can be large and is never displayed.
       { projection: { raw: 0 } },
     )
-    .sort({ publishedAt: -1 })
+    // `_id` makes the order total, so items sharing a publish time cannot
+    // swap in and out of the bounded window between reads.
+    .sort({ publishedAt: -1, _id: -1 })
     .limit(CONTENT_LIST_LIMIT + 1)
     .toArray()
   const docs = fetched.slice(0, CONTENT_LIST_LIMIT)

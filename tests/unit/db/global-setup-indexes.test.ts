@@ -17,7 +17,7 @@ const EXPECTED_UNIQUE_INDEXES = [
 // newest-first find, and the per-item metricSnapshots reads. The time-series
 // one is a plain secondary index — that collection takes no unique index.
 const EXPECTED_NON_UNIQUE_INDEXES = [
-  { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1 } },
+  { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
   {
     collection: 'metricSnapshots',
     key: {

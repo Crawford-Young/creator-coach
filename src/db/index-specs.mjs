@@ -32,7 +32,7 @@ export const UNIQUE_INDEXES = [
 export const NON_UNIQUE_INDEXES = [
   // /content's creator-scoped, newest-first bounded find (and the daily
   // ingest's recent-items read).
-  { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1 } },
+  { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
   // Per-item snapshot reads: the latest-metrics phases and the item series.
   {
     collection: METRIC_SNAPSHOTS_COLLECTION,

@@ -7,6 +7,9 @@ import { ClientWidget } from './client-widget'
 import * as actions from './actions'
 import { saveDraft, saveDraftFor, selectItem } from './actions'
 import { createPost, pickPost } from './inline-actions'
+import { choose, persist } from './action-aliases'
+import { ServerWidget } from './reexports'
+import { StarredWidget } from './plain-widget'
 
 function format(value: number): string {
   return value.toFixed(0)
@@ -155,4 +158,59 @@ export function FunctionLevelServerAction(): React.JSX.Element {
 
 export function FunctionLevelServerActionProp(): React.JSX.Element {
   return <ClientWidget label="g" onSelect={pickPost} />
+}
+
+// An alias of a Server Action is the same server reference.
+const aliasedSave = saveDraft
+const chainedSave = aliasedSave
+
+export function AliasedServerAction(): React.JSX.Element {
+  return (
+    <form action={aliasedSave}>
+      <button type="submit" formAction={chainedSave}>
+        Save
+      </button>
+    </form>
+  )
+}
+
+export function AliasedNamespaceMember(): React.JSX.Element {
+  const select = actions.selectItem
+  return <ClientWidget label="h" onSelect={select} />
+}
+
+export function AliasedFunctionLevelAction(): React.JSX.Element {
+  const create = createPost
+  return (
+    <form action={create}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+export function ImportedAlias(): React.JSX.Element {
+  return (
+    <form action={persist}>
+      <ClientWidget label="i" onSelect={choose} />
+    </form>
+  )
+}
+
+export function ConstHeldBind(): React.JSX.Element {
+  const save = saveDraftFor.bind(null, 'draft-2')
+  return (
+    <form action={save}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+// A banner-less re-export of a server component stays a server component.
+export function ReexportedServerComponent(): React.JSX.Element {
+  return (
+    <>
+      <ServerWidget onSelect={() => undefined} />
+      <StarredWidget onSelect={() => undefined} />
+    </>
+  )
 }

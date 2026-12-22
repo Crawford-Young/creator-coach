@@ -7,6 +7,11 @@ import ts from 'typescript'
 // (a const arrow, a declared function, an imported helper, a spread object's
 // members), and the checker answers it for every shape at once.
 //
+// A JSX tag is client when its import leads to a client reference. The guard
+// walks re-exports hop by hop to the declaring file (named, renamed, default,
+// namespace and `export *`, or an import exported again); a 'use client' banner
+// on any hop, or a CLIENT_PACKAGES specifier, is enough.
+//
 // Allowed: Server Actions, passed directly as a prop. Each crosses as a server
 // reference:
 // - a function whose own body opens with the 'use server' directive: an
@@ -14,40 +19,49 @@ import ts from 'typescript'
 //   one by a function declaration or a variable initialized with one, local
 //   or imported from any module;
 // - any binding declared in a module whose top-level banner is 'use server';
-// - `.bind(...)` on either.
+// - `.bind(...)` on either;
+// - a `const` alias of any of these (`const save = saveDraft`,
+//   `const b = act.bind(null, id)`), chained or imported.
 //
 // Known blind spots — each one passes the guard and fails at request time:
-// - Every binding in a 'use server' module counts as an action, its local
-//   helpers included: a sync helper handed to a client component from inside
-//   such a module is missed.
+// - Every name declared in a 'use server' module counts as an action, its
+//   local helpers included: a sync helper handed to a client component from
+//   inside such a module is missed.
+// - A `let` initialized with a 'use server' function counts as one even after
+//   it is reassigned.
 // - A type-erased value (`as never`, `any`) has no call signatures to find.
 // - Non-plain objects are not opened: a class instance, or a library type such
 //   as URLSearchParams, is not flagged though Flight rejects it. Functions
-//   nested in plain objects, arrays and records ARE found.
-// - A client component re-exported through a module with no banner of its own
-//   is not seen as client: only the imported module's banner is read.
+//   nested in plain objects, arrays and records ARE found, but only down to
+//   MAX_PROP_DEPTH levels.
+// - The check is static: what a value's type does not show (a Proxy's traps,
+//   anything added at runtime) is missed.
+// - A client component reached through a local alias (`const C = W`, also
+//   when another module exports that alias), a member of a local object or a
+//   prop is not seen as client: only import and re-export hops are followed.
 // - An external client package is client only if CLIENT_PACKAGES names it —
 //   .d.ts files carry no banner to read.
-// And false positives — a Server Action is flagged when it arrives through a
-// spread attribute (`<form {...{ action }} />`), a local alias
-// (`const save = saveDraft`), or an object prop.
-// - A legal Next shape is also flagged: a conditional bind,
-//   `cond ? act.bind(null, id) : undefined`, and an action forwarded through
-//   a server component's own props (`<Row save={save} />`, where Row is a
-//   server component that passes it on). Both are valid per the Next docs
-//   (02-guides/interactive-apps.md). The guard has no allowlist: restructure
-//   so the action reaches the client prop directly (bind unconditionally and
-//   gate on the client side, or import the action in the component that
-//   renders the client element).
+// - Only JSX is inspected: props handed to `createElement` are not.
+// - 'client-value' covers direct imports from UI_MODULES only. A UI value
+//   re-exported by another module, or a non-component used from any other
+//   client module, is not flagged.
 //
-// Further known limits (not flagged either way, by design):
-// - A bind held in a const (`const b = act.bind(null, id)`) is read as an
-//   alias, so it is flagged like one.
-// - A default-exported arrow function ('use server' in its body) is not
-//   resolved as an action.
-// - Overloaded declarations: only the first signature is inspected.
-// - Exotic false negatives (computed keys, getters, Proxy, values built at
-//   runtime) are out of reach of a static type check.
+// False positives — a legal Server Action is flagged when it arrives:
+// - through a spread attribute (`<form {...{ action }} />`), inside an object
+//   prop, or as a JSX child;
+// - through a destructured binding, a `let`, a conditional alias, or wrapped
+//   in `as`, `satisfies` or `!`;
+// - as a default-exported arrow (`export default async () => { 'use server' }`;
+//   a default-exported function declaration is fine);
+// - as an overloaded declaration: only the first signature, which has no body,
+//   is inspected;
+// - as a conditional bind, `cond ? act.bind(null, id) : undefined`, or
+//   forwarded through a server component's own props (`<Row save={save} />`,
+//   where Row is a server component that passes it on). Both are valid per the
+//   Next docs (02-guides/interactive-apps.md).
+// The guard has no allowlist: restructure so the action reaches the client
+// prop directly (bind unconditionally and gate on the client side, or import
+// the action in the component that renders the client element).
 
 export type RscRule = 'function-prop' | 'client-value'
 
@@ -134,14 +148,6 @@ export function serverFiles(program: ts.Program, files: readonly string[]): stri
   })
 }
 
-function importDeclarationOf(symbol: ts.Symbol): ts.ImportDeclaration | undefined {
-  const declaration = symbol.declarations?.[0]
-  // A local binding has no ImportDeclaration ancestor, so this is undefined.
-  return declaration === undefined
-    ? undefined
-    : ts.findAncestor(declaration, ts.isImportDeclaration)
-}
-
 function moduleSpecifierOf(declaration: ts.ImportDeclaration): string {
   return (declaration.moduleSpecifier as ts.StringLiteral).text
 }
@@ -160,17 +166,93 @@ class FileScan {
     this.violations.push({ file: this.sourceFile.fileName, line: line + 1, rule, detail })
   }
 
-  private isClientSpecifier(specifier: string): boolean {
-    if (CLIENT_PACKAGES.has(specifier)) return true
+  /**
+   * Whether an import or re-export declaration leads to a client reference.
+   * `members` are the property names read off the binding (`ns.Widget`).
+   */
+  private isClientAlias(
+    declaration: ts.Declaration,
+    members: readonly string[],
+    seen: Set<string>,
+  ): boolean {
+    const follow = (specifier: ts.Expression, path: readonly string[]): boolean =>
+      this.isClientExport(specifier, path, seen)
+    if (ts.isImportSpecifier(declaration)) {
+      const name = (declaration.propertyName ?? declaration.name).text
+      return follow(declaration.parent.parent.parent.moduleSpecifier, [name, ...members])
+    }
+    if (ts.isImportClause(declaration)) {
+      return follow(declaration.parent.moduleSpecifier, ['default', ...members])
+    }
+    if (ts.isNamespaceImport(declaration)) {
+      return follow(declaration.parent.parent.moduleSpecifier, members)
+    }
+    if (ts.isNamespaceExport(declaration)) {
+      // The grammar gives `export * as ns` a module specifier.
+      return follow(declaration.parent.moduleSpecifier as ts.Expression, members)
+    }
+    let local: ts.Symbol | undefined
+    if (ts.isExportSpecifier(declaration)) {
+      const { moduleSpecifier } = declaration.parent.parent
+      if (moduleSpecifier !== undefined) {
+        const name = (declaration.propertyName ?? declaration.name).text
+        return follow(moduleSpecifier, [name, ...members])
+      }
+      local = this.checker.getExportSpecifierLocalTargetSymbol(declaration)
+    } else if (ts.isExportAssignment(declaration)) {
+      local = this.checker.getSymbolAtLocation(declaration.expression)
+    }
+    const target = local?.declarations?.[0]
+    return target !== undefined && this.isClientAlias(target, members, seen)
+  }
+
+  /**
+   * Walks the export `path` of the module `specifier` names, one re-export hop
+   * at a time: a 'use client' banner (or a CLIENT_PACKAGES name) on ANY hop
+   * makes what passes through it a client reference.
+   */
+  private isClientExport(
+    specifier: ts.Expression,
+    path: readonly string[],
+    seen: Set<string>,
+  ): boolean {
+    const { text } = specifier as ts.StringLiteral
+    if (CLIENT_PACKAGES.has(text)) return true
     const resolved = ts.resolveModuleName(
-      specifier,
-      this.sourceFile.fileName,
+      text,
+      specifier.getSourceFile().fileName,
       this.program.getCompilerOptions(),
       ts.sys,
     ).resolvedModule
     if (resolved === undefined || resolved.isExternalLibraryImport === true) return false
     const target = this.program.getSourceFile(resolved.resolvedFileName)
-    return target !== undefined && hasUseClientBanner(target)
+    if (target === undefined) return false
+    if (hasUseClientBanner(target)) return true
+
+    const [name, ...members] = path
+    const visit = `${target.fileName}:${path.join('.')}`
+    if (name === undefined || seen.has(visit)) return false
+    seen.add(visit)
+    const own = this.checker
+      .getSymbolAtLocation(target)
+      ?.exports?.get(ts.escapeLeadingUnderscores(name))
+    if (own !== undefined) {
+      const declaration = own.declarations?.[0]
+      return declaration !== undefined && this.isClientAlias(declaration, members, seen)
+    }
+    // `export *` makes no symbol of its own, and never passes `default` on.
+    if (name === 'default') return false
+    return target.statements.some((statement) => {
+      if (!ts.isExportDeclaration(statement) || statement.exportClause !== undefined) return false
+      const { moduleSpecifier } = statement
+      if (moduleSpecifier === undefined) return false
+      const starModule = this.checker.getSymbolAtLocation(moduleSpecifier)
+      return (
+        starModule !== undefined &&
+        this.checker.tryGetMemberInModuleExports(name, starModule) !== undefined &&
+        this.isClientExport(moduleSpecifier, path, seen)
+      )
+    })
   }
 
   /** Host elements are a boundary too: Flight cannot serialize a DOM handler. */
@@ -178,12 +260,17 @@ class FileScan {
     // `<svg:rect>`-style namespaced tags are host elements with no handlers here.
     if (ts.isJsxNamespacedName(tagName)) return false
     let root: ts.Expression = tagName
-    while (ts.isPropertyAccessExpression(root)) root = root.expression
+    const members: string[] = []
+    while (ts.isPropertyAccessExpression(root)) {
+      members.unshift(root.name.text)
+      root = root.expression
+    }
     if (!ts.isIdentifier(root)) return false
     if (ts.isIdentifier(tagName) && /^[a-z]/.test(tagName.text)) return true
     const symbol = this.checker.getSymbolAtLocation(root)
-    const declaration = symbol === undefined ? undefined : importDeclarationOf(symbol)
-    return declaration !== undefined && this.isClientSpecifier(moduleSpecifierOf(declaration))
+    const declaration = symbol?.declarations?.[0]
+    // A local binding is no alias declaration, so it reads as not client.
+    return declaration !== undefined && this.isClientAlias(declaration, members, new Set())
   }
 
   /**
@@ -191,9 +278,10 @@ class FileScan {
    * rejecting: a function whose own body opens with the 'use server'
    * directive (inline, or bound to an identifier through a function
    * declaration or a variable initialized with one), any binding declared in a
-   * module with a top-level 'use server' banner, or `.bind(...)` on either.
+   * module with a top-level 'use server' banner, `.bind(...)` on either, or a
+   * `const` alias of any of these. `seen` stops circular aliases.
    */
-  private isServerAction(node: ts.Expression): boolean {
+  private isServerAction(node: ts.Expression, seen: Set<ts.Declaration> = new Set()): boolean {
     if (isUseServerFunction(node)) return true
     const expression = skipParentheses(node)
     if (
@@ -201,7 +289,7 @@ class FileScan {
       ts.isPropertyAccessExpression(expression.expression) &&
       expression.expression.name.text === 'bind'
     ) {
-      return this.isServerAction(expression.expression.expression)
+      return this.isServerAction(expression.expression.expression, seen)
     }
     if (!ts.isIdentifier(expression) && !ts.isPropertyAccessExpression(expression)) return false
     const symbol = this.checker.getSymbolAtLocation(expression)
@@ -212,12 +300,15 @@ class FileScan {
     if (declaration === undefined) return false
     if (hasDirective(declaration.getSourceFile().statements, 'use server')) return true
     if (ts.isFunctionDeclaration(declaration)) return hasUseServerBody(declaration)
-    // Only a function initializer: `const save = saveDraft` is not followed.
-    return (
-      ts.isVariableDeclaration(declaration) &&
-      declaration.initializer !== undefined &&
-      isUseServerFunction(declaration.initializer)
-    )
+    if (!ts.isVariableDeclaration(declaration)) return false
+    const { initializer } = declaration
+    if (initializer === undefined) return false
+    if (isUseServerFunction(initializer)) return true
+    // A `const` carries its initializer's value; a `let` may be reassigned.
+    if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) === 0) return false
+    if (seen.has(declaration)) return false
+    seen.add(declaration)
+    return this.isServerAction(initializer, seen)
   }
 
   private isLibraryFile(sourceFile: ts.SourceFile): boolean {

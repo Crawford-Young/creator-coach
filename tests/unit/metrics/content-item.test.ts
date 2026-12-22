@@ -47,7 +47,6 @@ describe('getContentItem', () => {
     const detail = await getContentItem(creatorId, item._id.toHexString())
 
     expect(detail).toEqual({
-      id: item._id.toHexString(),
       platform: 'youtube',
       type: 'video',
       externalId: item.externalId,

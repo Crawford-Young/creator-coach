@@ -4,8 +4,6 @@ import { collections, type ContentType, type Platform } from '@/db'
 
 /** One content item as the `/content/[id]` drill-down shows it — never `raw`. */
 export interface ContentDetail {
-  /** `ContentItemDoc._id` as hex — the route segment it was read by. */
-  readonly id: string
   readonly platform: Platform
   readonly type: ContentType
   /** With `platform`, the key the item's metric series is stored under. */
@@ -41,7 +39,6 @@ export async function getContentItem(creatorId: string, id: string): Promise<Con
   if (doc === null) return null
 
   return {
-    id: doc._id.toHexString(),
     platform: doc.platform,
     type: doc.type,
     externalId: doc.externalId,

@@ -2,6 +2,7 @@
 // directive where Flight needs it. The server-action exemption must not cover
 // them. tests/unit/rsc-boundary.test.ts lists the expected findings in source
 // order — keep the two in step.
+import { selectItem } from './actions'
 import { ClientWidget } from './client-widget'
 import { draftPreview } from './inline-actions'
 import { refresh } from './plain-helpers'
@@ -53,4 +54,22 @@ export function LocalOtherDirective(): React.JSX.Element {
     await notAnAction(value)
   }
   return <ClientWidget label="g" onSelect={cached} />
+}
+
+// Following an alias must land on the same rules: none of these is an action.
+export function AliasedPlainFunction(): React.JSX.Element {
+  const alias = refresh
+  return <ClientWidget label="h" onSelect={alias} />
+}
+
+export function ConstHeldPlainBind(): React.JSX.Element {
+  const bound = notAnAction.bind(null)
+  return <ClientWidget label="i" onSelect={bound} />
+}
+
+// A `let` can be reassigned, so its initializer says nothing about its value.
+export function ReassignedAlias(): React.JSX.Element {
+  let current = selectItem
+  current = refresh
+  return <ClientWidget label="j" onSelect={current} />
 }

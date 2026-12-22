@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Collection, Document } from 'mongodb'
 import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
-import { rangeStart, type RangePreset } from '@/lib/metrics/range'
+import { MS_PER_DAY, rangeStart, type RangePreset } from '@/lib/metrics/range'
 import { PLATFORMS } from '@/lib/vocab'
 
 export interface DayMetrics {
@@ -212,8 +212,6 @@ const itemLastCaptureSchema = z.object({
   itemExternalId: z.string(),
   lastAt: z.date(),
 })
-
-const MS_PER_DAY = 86400000
 
 function utcDayStart(instant: Date): Date {
   return new Date(Math.floor(instant.getTime() / MS_PER_DAY) * MS_PER_DAY)
