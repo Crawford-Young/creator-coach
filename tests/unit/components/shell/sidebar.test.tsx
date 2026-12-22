@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { AppSidebar } from '@/components/shell/sidebar'
+import { AppSidebar, NAV_ITEMS } from '@/components/shell/sidebar'
 
 const pathname = vi.hoisted(() => ({ current: '/' }))
 
@@ -9,18 +9,13 @@ vi.mock('next/navigation', () => ({
   usePathname: () => pathname.current,
 }))
 
-const signOut = vi.hoisted(() => vi.fn())
+const signOutToSignin = vi.hoisted(() => vi.fn())
 
-vi.mock('next-auth/react', () => ({ signOut }))
-
-const toastError = vi.hoisted(() => vi.fn())
-
-vi.mock('sonner', () => ({ toast: { error: toastError } }))
+vi.mock('@/components/shell/sign-out', () => ({ signOutToSignin }))
 
 afterEach(() => {
   localStorage.clear()
-  signOut.mockReset()
-  toastError.mockReset()
+  signOutToSignin.mockReset()
 })
 
 describe('AppSidebar', () => {
@@ -30,6 +25,16 @@ describe('AppSidebar', () => {
 
     expect(screen.getByRole('link', { name: /overview/i })).toHaveAttribute('href', '/')
     expect(screen.getByRole('link', { name: /content/i })).toHaveAttribute('href', '/content')
+  })
+
+  it('links to settings beside sign out, outside the section links', () => {
+    pathname.current = '/settings'
+    render(<AppSidebar />)
+
+    const settings = screen.getByRole('link', { name: 'Settings' })
+    expect(settings).toHaveAttribute('href', '/settings')
+    expect(settings).toHaveAttribute('aria-current', 'page')
+    expect(NAV_ITEMS.map((item) => item.href)).not.toContain('/settings')
   })
 
   it('marks Overview active when the pathname is /', () => {
@@ -99,22 +104,28 @@ describe('AppSidebar', () => {
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 
-  it('signs out to the sign-in page', async () => {
+  // The mouse rests on an item while the keyboard works the toggle.
+  it('forgets an open tooltip when the sidebar expands under it', async () => {
+    pathname.current = '/'
     const user = userEvent.setup()
     render(<AppSidebar />)
 
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    act(() => screen.getByRole('link', { name: /content/i }).focus())
+    expect(await screen.findByRole('tooltip')).toBeInTheDocument()
 
-    expect(signOut).toHaveBeenCalledWith({ redirectTo: '/signin' })
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    act(() => screen.getByRole('link', { name: /content/i }).blur())
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 
-  it('says so when signing out fails, rather than looking signed out', async () => {
-    signOut.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  it('signs out', async () => {
     const user = userEvent.setup()
     render(<AppSidebar />)
 
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
 
-    expect(toastError).toHaveBeenCalledWith('Could not sign out. Try again.')
+    expect(signOutToSignin).toHaveBeenCalledOnce()
   })
 })

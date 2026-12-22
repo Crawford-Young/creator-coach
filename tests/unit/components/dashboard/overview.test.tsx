@@ -90,7 +90,7 @@ describe('DashboardOverview', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /link a platform/i })).toHaveAttribute(
       'href',
-      '/onboarding',
+      '/settings',
     )
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()
   })

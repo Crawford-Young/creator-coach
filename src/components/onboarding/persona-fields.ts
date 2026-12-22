@@ -62,6 +62,7 @@ export interface ChapterDef {
 
 const COMMA_HINT = 'Separate with commas.'
 const LINE_HINT = 'One per line.'
+const LIST_JOINER = ', '
 
 export const CHAPTERS: readonly ChapterDef[] = [
   {
@@ -310,5 +311,36 @@ export function assembleProfile(state: PersonaFormState): PersonaProfile {
       primary: { type: state.platformType.trim(), handle: state.handle.trim() },
       clipTargets: toList(state.clipTargets),
     },
+  }
+}
+
+/** The reverse of `assembleProfile`, for editing a saved profile. */
+export function toFormState(profile: PersonaProfile): PersonaFormState {
+  const { identity, contentPillars, voice, philosophy, audience } = profile
+  const { constraints, sustainability, platforms } = profile
+  return {
+    mainDraw: identity.mainDraw,
+    archetype: identity.archetype,
+    description: audience.description,
+    servesWho: audience.servesWho,
+    anchorName: contentPillars.anchor.name,
+    anchorMode: contentPillars.anchor.mode,
+    rotation: contentPillars.rotation.join(LIST_JOINER),
+    toneWords: voice.toneWords.join(LIST_JOINER),
+    sampleLines: voice.sampleLines.join('\n'),
+    dos: voice.dos.join('\n'),
+    donts: voice.donts.join('\n'),
+    wildcardDial: String(voice.wildcardDial),
+    values: philosophy.values.join(LIST_JOINER),
+    statement: philosophy.statement,
+    timezone: constraints.timezone,
+    weeklySchedule: constraints.weeklySchedule,
+    collabAvailability: constraints.collabAvailability,
+    energyPatterns: sustainability.energyPatterns,
+    burnoutTriggers: sustainability.burnoutTriggers.join(LIST_JOINER),
+    restNeeds: sustainability.restNeeds,
+    platformType: platforms.primary.type,
+    handle: platforms.primary.handle,
+    clipTargets: platforms.clipTargets.join(LIST_JOINER),
   }
 }

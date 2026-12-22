@@ -1,0 +1,94 @@
+import { test, expect } from '@playwright/test'
+import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
+import { seedCreator, seedPersona, seedPlatformAccount, seedSession, wipe } from './helpers/seed'
+
+const SESSION_COOKIE_NAME = 'authjs.session-token'
+const BASE_URL = 'http://localhost:3000'
+const PHONE = { width: 390, height: 844 }
+// First navigation pays the dev-mode compile of the page's module graph.
+const FILE_TIMEOUT_MS = 60_000
+
+test.describe.configure({ mode: 'serial', timeout: FILE_TIMEOUT_MS })
+
+let creatorId: string
+
+test.beforeEach(async ({ context }) => {
+  await wipe()
+  const { sessionToken, userId } = await seedSession()
+  creatorId = await seedCreator(userId)
+  await seedPersona(creatorId)
+  await seedPlatformAccount(creatorId, 'twitch', 'yak_live')
+  await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
+})
+
+test('an edited persona is still there after a reload', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(page).toHaveTitle('Settings | Creator Coach')
+
+  await page.getByLabel('Archetype').fill('The Mentor')
+  await page.getByLabel('Timezone').selectOption('America/New_York')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByText('Persona profile saved')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('Archetype')).toHaveValue('The Mentor')
+  await expect(page.getByLabel('Timezone')).toHaveValue('America/New_York')
+  await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
+})
+
+test('an expired link says so without breaking the page', async ({ page }) => {
+  // React reports markup the browser had to repair as an uncaught error.
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await seedPlatformAccount(creatorId, 'youtube', 'Yak Clips', 'reauth_required')
+
+  await page.goto('/settings')
+  await expect(page.getByText('Access expired')).toBeVisible()
+  await page.getByLabel('Archetype').fill('The Mentor')
+  await expect(page.getByText('Unsaved changes')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('a failed YouTube link is reported once, beside the way to retry it', async ({ page }) => {
+  await page.goto('/settings?googleLinkError=1')
+  await expect(page.getByText('Could not connect YouTube. Try again.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+  await expect(page).toHaveURL(`${BASE_URL}/settings`)
+
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+  await expect(page.getByText('Could not connect YouTube. Try again.')).toBeHidden()
+})
+
+test('a sign-out that fails stays signed in and says so', async ({ page }) => {
+  await page.route('**/api/auth/csrf', (route) => route.abort())
+  await page.goto('/settings')
+  await page.getByRole('main').getByRole('button', { name: 'Sign out' }).click()
+
+  await expect(page.getByText('Could not sign out. Try again.')).toBeVisible()
+  await expect(page).toHaveURL(`${BASE_URL}/settings`)
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: PHONE })
+
+  test('settings is one tap away and signs out', async ({ page }) => {
+    await page.goto('/')
+    await page
+      .getByRole('navigation', { name: 'Bottom navigation' })
+      .getByRole('link', { name: 'Settings' })
+      .click()
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  })
+})
+
+for (const theme of THEMES) {
+  test(`axe finds nothing in ${theme}`, async ({ page }) => {
+    await preferTheme(page, theme)
+    await page.goto('/settings?googleLinkError=1')
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+}

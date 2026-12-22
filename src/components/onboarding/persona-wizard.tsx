@@ -6,7 +6,8 @@ import { Button, Card, CardContent, CardFooter, CardHeader, toast } from '@/lib/
 import { cn } from '@/lib/utils'
 import { personaProfileSchema } from '@/lib/persona/schema'
 import { savePersonaProfile } from '@/lib/actions/persona'
-import { PersonaField } from './persona-field'
+import { focusField } from './focus-field'
+import { PersonaSections } from './persona-sections'
 import { PersonaSpecCard } from './persona-spec-card'
 import { browserTimezone } from './timezone-select'
 import {
@@ -21,7 +22,8 @@ import {
 } from './persona-fields'
 
 // Not `disabled`, which would drop keyboard focus when a save fails.
-const PENDING_CLASS = 'aria-disabled:cursor-default aria-disabled:opacity-50'
+const PENDING_CLASS =
+  'aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:min-h-11'
 
 export function PersonaWizard(): React.JSX.Element {
   const router = useRouter()
@@ -77,7 +79,7 @@ export function PersonaWizard(): React.JSX.Element {
     const firstInvalid = chapterFields(chapter).find((field) => found[field.key])
     if (firstInvalid) {
       setErrors(found)
-      formRef.current?.querySelector<HTMLElement>(`[name="${firstInvalid.key}"]`)?.focus()
+      focusField(formRef.current, firstInvalid.key)
       return
     }
     if (isLastChapter) {
@@ -120,26 +122,14 @@ export function PersonaWizard(): React.JSX.Element {
               </h2>
             </div>
           </CardHeader>
-          <CardContent className="space-y-8 p-4 pt-0 md:p-6 md:pt-0">
-            {chapter.sections.map((section) => (
-              <fieldset key={section.title} className="space-y-4">
-                <legend className="text-sm font-medium text-muted-foreground">
-                  {section.title}
-                </legend>
-                <div className="grid items-start gap-4 sm:grid-cols-2">
-                  {section.fields.map((field) => (
-                    <PersonaField
-                      key={field.key}
-                      field={field}
-                      idPrefix={idPrefix}
-                      value={state[field.key]}
-                      error={errors[field.key]}
-                      onChange={setField}
-                    />
-                  ))}
-                </div>
-              </fieldset>
-            ))}
+          <CardContent className="p-4 pt-0 md:p-6 md:pt-0">
+            <PersonaSections
+              chapter={chapter}
+              idPrefix={idPrefix}
+              state={state}
+              errors={errors}
+              onChange={setField}
+            />
           </CardContent>
           <CardFooter className="justify-between gap-2 p-4 pt-0 md:p-6 md:pt-0">
             {chapterIndex > 0 && (
