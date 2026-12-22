@@ -51,7 +51,7 @@ describe('ContentTable', () => {
     )
   })
 
-  it('shows the type as a readable chip, not the stored enum', () => {
+  it('shows the type as a readable label, not the stored enum', () => {
     render(<ContentTable rows={[TWITCH_VOD, YOUTUBE_VIDEO]} query={DEFAULT_CONTENT_QUERY} />)
 
     expect(within(rowFor('Ranked grind, day 40')).getByText('VOD')).toBeInTheDocument()
@@ -192,13 +192,19 @@ describe('ContentTable', () => {
       )
     })
 
-    it('does not offer sorting on platform or type', () => {
+    // Platform and type sit under the title: filterable above the table, never sortable.
+    it('offers sorting on the title, the date and the metrics only', () => {
       render(<ContentTable rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} />)
 
-      expect(screen.getByRole('columnheader', { name: 'Platform' })).toBeInTheDocument()
-      expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: 'Platform' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('link', { name: 'Type' })).not.toBeInTheDocument()
+      const headers = screen.getAllByRole('columnheader')
+      expect(headers.map((header) => header.textContent)).toEqual([
+        'Title',
+        'Published',
+        'Views',
+        'Likes',
+        'Comments',
+      ])
+      for (const header of headers) expect(within(header).getByRole('link')).toBeInTheDocument()
     })
   })
 })

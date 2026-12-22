@@ -21,7 +21,7 @@ async function authenticate(context: BrowserContext, sessionToken: string): Prom
 }
 
 /** Three items across both platforms, with views that order differently from dates. */
-async function seedLibrary(context: BrowserContext): Promise<void> {
+async function seedLibrary(context: BrowserContext): Promise<string> {
   const { sessionToken, userId } = await seedSession()
   const creatorId = await seedCreator(userId)
   await seedPersona(creatorId)
@@ -53,6 +53,7 @@ async function seedLibrary(context: BrowserContext): Promise<void> {
     comments: 4,
   }))
   await authenticate(context, sessionToken)
+  return creatorId
 }
 
 async function bodyTitles(page: Page): Promise<string[]> {
@@ -70,6 +71,7 @@ test('lists seeded content newest first with its latest metrics', async ({ page,
 
   await page.goto('/content')
   await expect(page.getByRole('heading', { level: 1, name: 'Content' })).toBeVisible()
+  await expect(page).toHaveTitle('Content | Creator Coach')
   expect(await bodyTitles(page)).toEqual(['Untitled Clip', 'Middle video', 'Oldest VOD'])
 
   const vodRow = page.getByRole('row').filter({ hasText: 'Oldest VOD' })
@@ -121,6 +123,92 @@ test('a platform filter narrows the table and an unknown sort falls back', async
       name: 'YouTube',
     }),
   ).toHaveAttribute('aria-current', 'page')
+})
+
+const PHONE = { width: 320, height: 640 }
+const LONG_WORD = 'https://example.com/'.padEnd(90, 'abcdefghij')
+
+test('a phone shows each item’s title, date and views without scrolling', async ({
+  page,
+  context,
+}) => {
+  const creatorId = await seedLibrary(context)
+  const item = await seedContentItem(creatorId, {
+    platform: 'youtube',
+    type: 'video',
+    title: LONG_WORD,
+    publishedAt: new Date('2026-07-12T18:00:00.000Z'),
+  })
+  await seedItemDays(creatorId, 'youtube', item, SEEDED_DAYS, () => ({ views: 1_234_567 }))
+  await page.setViewportSize(PHONE)
+  await page.goto('/content')
+
+  // A link pasted as a title has nowhere to break.
+  await expect(page.getByRole('link', { name: LONG_WORD })).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: 'Oldest VOD' })
+  for (const cell of [
+    row.getByRole('link', { name: 'Oldest VOD' }),
+    row.getByText('Jul 1, 2026'),
+    row.getByText('5,002'),
+    page.getByText('1,234,567'),
+  ]) {
+    await expect(cell).toBeInViewport({ ratio: 1 })
+  }
+  // The other metrics scroll inside the card; the page itself never moves sideways.
+  const main = page.getByRole('main')
+  expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
+// Beside the sidebar a tablet's table is hardly wider than a phone's.
+test('titles keep a readable width at every screen size', async ({ page, context }) => {
+  const creatorId = await seedLibrary(context)
+  const title = 'Ranked climb to Diamond with viewers, the full stream from start to finish'
+  const item = await seedContentItem(creatorId, {
+    platform: 'youtube',
+    type: 'video',
+    title,
+    publishedAt: new Date('2026-07-12T18:00:00.000Z'),
+  })
+  await seedItemDays(creatorId, 'youtube', item, SEEDED_DAYS, () => ({
+    views: 1_234_567,
+    likes: 123_456,
+    comments: 12_345,
+  }))
+
+  for (const { width, atLeast } of [
+    { width: 320, atLeast: 75 },
+    { width: 375, atLeast: 130 },
+    { width: 768, atLeast: 155 },
+    { width: 1024, atLeast: 155 },
+    { width: 1280, atLeast: 250 },
+  ]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/content')
+    const link = page.getByRole('link', { name: title })
+    const block = await link.locator('..').boundingBox()
+    expect(block?.width, `at ${width}`).toBeGreaterThanOrEqual(atLeast)
+  }
+})
+
+test('the whole title cell opens the item, and a whole column head sorts', async ({
+  page,
+  context,
+}) => {
+  await seedLibrary(context)
+
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/content')
+    const head = page.getByRole('columnheader', { name: 'Title' })
+    const box = await head.boundingBox()
+    await head.click({ position: { x: (box?.width ?? 0) - 4, y: (box?.height ?? 0) - 4 } })
+    await expect(head).toHaveAttribute('aria-sort', 'ascending')
+
+    // The top left corner: over the padding on a phone, the thumbnail on a laptop.
+    const cell = page.getByRole('cell', { name: 'Oldest VOD' })
+    await cell.click({ position: { x: 14, y: 6 } })
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oldest VOD')
+  }
 })
 
 for (const theme of THEMES) {

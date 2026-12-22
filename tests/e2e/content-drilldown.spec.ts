@@ -107,6 +107,7 @@ test('opens a YouTube item from the content table with its detail and charts', a
   await page.getByRole('link', { name: 'Patch notes video' }).click()
   await expect(page).toHaveURL(ITEM_PATH)
   await expect(page.getByRole('heading', { level: 1, name: 'Patch notes video' })).toBeVisible()
+  await expect(page).toHaveTitle('Patch notes video | Creator Coach')
   await expect(page.getByText('YouTube', { exact: true })).toBeVisible()
   await expect(page.getByText('Video', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: /^Watch on YouTube/ })).toHaveAttribute(
@@ -138,6 +139,32 @@ test('opens a YouTube item from the content table with its detail and charts', a
   await expect(page).toHaveURL(/\/content$/)
 })
 
+test('an item title keeps a readable width beside the sidebar', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  const creatorId = await seedCreator(userId)
+  await seedPersona(creatorId)
+  const title = 'Ranked climb to Diamond with viewers, the full stream from start to finish'
+  await seedContentItem(creatorId, {
+    platform: 'youtube',
+    type: 'video',
+    title,
+    publishedAt: new Date('2026-07-10T18:00:00.000Z'),
+  })
+  await authenticate(context, sessionToken)
+  const href = await itemHref(page, title)
+
+  for (const { width, atLeast } of [
+    { width: 320, atLeast: 280 },
+    { width: 768, atLeast: 400 },
+    { width: 1024, atLeast: 400 },
+  ]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(href)
+    const heading = await page.getByRole('heading', { level: 1 }).boundingBox()
+    expect(heading?.width, `at ${width}`).toBeGreaterThanOrEqual(atLeast)
+  }
+})
+
 test('a Twitch item charts views only', async ({ page, context }) => {
   await seedCreatorLibrary(context)
   await page.goto(await itemHref(page, 'Ranked grind VOD'))
@@ -157,6 +184,8 @@ test('an unknown, malformed or foreign item id is a 404', async ({ page, context
   for (const path of ['/content/64b000000000000000000001', '/content/not-an-id', foreign]) {
     const response = await page.goto(path)
     expect(response?.status(), path).toBe(NOT_FOUND_STATUS)
+    // Nowhere in the page, its title and metadata included.
+    expect(await response?.text(), path).not.toContain('Someone else')
     await expect(page.getByRole('heading', { level: 1, name: 'Someone else’s video' })).toHaveCount(
       0,
     )
