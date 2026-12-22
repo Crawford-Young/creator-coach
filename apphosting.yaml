@@ -51,6 +51,11 @@ env:
   - variable: ANTHROPIC_API_KEY
     secret: anthropic-api-key
     availability: [BUILD, RUNTIME]
+  # Optional in src/env.ts, but a secret named here must exist: create it, or
+  # remove this entry to leave incoming raid logging off.
+  - variable: EVENTSUB_SECRET
+    secret: eventsub-secret
+    availability: [RUNTIME]
 
 # NEXT_PUBLIC_APP_URL (the public origin, never localhost) goes in
 # apphosting.production.yaml or the backend settings. Leaving it out of this

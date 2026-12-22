@@ -7,6 +7,7 @@ const NEAR_EMPTY_POINTS = -10
 const FOLLOWED_POINTS = 15
 const RECENT_RAID_POINTS = -20
 const LONG_UPTIME_POINTS = -5
+const INCOMING_RAID_POINTS = 20
 
 // Size fit, as their viewers over yours: full points between the two ideal
 // bounds, falling linearly to none at the outer two.
@@ -24,10 +25,16 @@ const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 export const RECENT_RAID_WINDOW_MS = 7 * DAY_MS
+export const INCOMING_RAID_WINDOW_MS = 14 * DAY_MS
 const LONG_UPTIME_MS = 6 * HOUR_MS
 
 const MAX_CHIPS = 3
 const MIN_CHIPS = 2
+
+export interface IncomingRaid {
+  readonly receivedAt: Date
+  readonly viewers: number
+}
 
 export interface ScorableChannel {
   readonly viewers: number
@@ -37,6 +44,8 @@ export interface ScorableChannel {
   readonly isFollowed: boolean
   /** The newest raid you started there and did not cancel. */
   readonly lastRaidAt: Date | null
+  /** The newest raid they sent you. */
+  readonly lastIncomingRaid: IncomingRaid | null
 }
 
 /** Your own live stream; `null` in its place means you are offline. */
@@ -45,7 +54,7 @@ export interface OwnChannel {
   readonly gameId: string
 }
 
-export type ReasonKind = 'category' | 'size' | 'followed' | 'raid' | 'uptime'
+export type ReasonKind = 'category' | 'size' | 'followed' | 'raid' | 'incoming_raid' | 'uptime'
 export type ReasonTone = 'positive' | 'negative' | 'neutral'
 
 export interface ReasonChip {
@@ -106,6 +115,13 @@ function raidLabel(ageMs: number): string {
   return `You started a raid here ${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
+function incomingRaidLabel(ageMs: number, viewers: number): string {
+  const days = Math.floor(ageMs / DAY_MS)
+  const when = days === 0 ? 'today' : `${days} ${days === 1 ? 'day' : 'days'} ago`
+  const audience = `${viewers.toLocaleString('en-US')} ${viewers === 1 ? 'viewer' : 'viewers'}`
+  return `Raided you ${when} (${audience})`
+}
+
 function uptimeLabel(uptimeMs: number): string {
   return uptimeMs < HOUR_MS
     ? `Live for ${Math.floor(uptimeMs / MINUTE_MS)} min`
@@ -147,6 +163,14 @@ export function scoreCandidate(
     const ageMs = elapsedMs(channel.lastRaidAt, now)
     if (ageMs <= RECENT_RAID_WINDOW_MS) {
       factors.push({ kind: 'raid', points: RECENT_RAID_POINTS, label: raidLabel(ageMs) })
+    }
+  }
+  if (channel.lastIncomingRaid) {
+    const { receivedAt, viewers } = channel.lastIncomingRaid
+    const ageMs = elapsedMs(receivedAt, now)
+    if (ageMs <= INCOMING_RAID_WINDOW_MS) {
+      const label = incomingRaidLabel(ageMs, viewers)
+      factors.push({ kind: 'incoming_raid', points: INCOMING_RAID_POINTS, label })
     }
   }
   if (uptimeMs > LONG_UPTIME_MS) {

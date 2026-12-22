@@ -42,6 +42,11 @@ export type Platform = 'twitch' | 'youtube' | 'tiktok' | 'instagram'
 export type PlatformAccountStatus = 'active' | 'reauth_required' | 'disconnected'
 export type ContentType = 'video' | 'short' | 'vod' | 'clip' | 'stream'
 
+export interface RaidSubscriptionState {
+  id: string
+  status: 'active' | 'revoked'
+}
+
 export interface PlatformAccountDoc {
   _id: ObjectId
   creatorId: string // hex string per repo ObjectId contract
@@ -59,6 +64,8 @@ export interface PlatformAccountDoc {
   // Set while one raid request is in flight, so a double click sends Twitch one
   // request instead of two (src/lib/raids/commands.ts). Lapses on its own.
   raidClaimedAt?: Date
+  // The channel.raid EventSub subscription as last seen; the daily cron corrects it.
+  raidSubscription?: RaidSubscriptionState
 }
 
 export interface ContentItemDoc {
@@ -121,6 +128,16 @@ export interface RaidLogDoc {
 }
 
 // One "don't suggest" choice: one row per creator and channel.
+export interface IncomingRaidDoc {
+  _id: ObjectId
+  creatorId: string
+  messageId: string // Twitch's message id, unique: a redelivery is a no-op
+  fromBroadcasterId: string
+  fromLogin: string // untrusted text
+  viewers: number
+  receivedAt: Date
+}
+
 export interface RaidExclusionDoc {
   _id: ObjectId
   creatorId: string
@@ -171,6 +188,7 @@ export function collections(): {
   metricSnapshots: Collection<MetricSnapshotDoc>
   raidLog: Collection<RaidLogDoc>
   raidExclusions: Collection<RaidExclusionDoc>
+  incomingRaids: Collection<IncomingRaidDoc>
   channelSightings: Collection<ChannelSightingDoc>
 } {
   const db = getDb()
@@ -182,6 +200,7 @@ export function collections(): {
     metricSnapshots: db.collection<MetricSnapshotDoc>('metricSnapshots'),
     raidLog: db.collection<RaidLogDoc>('raidLog'),
     raidExclusions: db.collection<RaidExclusionDoc>('raidExclusions'),
+    incomingRaids: db.collection<IncomingRaidDoc>('incomingRaids'),
     channelSightings: db.collection<ChannelSightingDoc>('channelSightings'),
   }
 }

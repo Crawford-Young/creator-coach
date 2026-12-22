@@ -20,6 +20,8 @@ export interface HelixCall {
   readonly query: URLSearchParams
   readonly authorization: string | null
   readonly signal: AbortSignal | null
+  /** The JSON request body, or null. */
+  readonly body: unknown
 }
 
 interface HelixAnswer {
@@ -47,6 +49,8 @@ export interface HelixStub {
   readonly refreshes: () => number
   /** The refresh token each refresh sent, in order. */
   readonly refreshTokensSent: string[]
+  /** App access tokens handed out: `app-1`, `app-2`, ... */
+  readonly appTokens: () => number
 }
 
 export function stubHelix(): HelixStub {
@@ -57,6 +61,7 @@ export function stubHelix(): HelixStub {
   const validationSignals: (AbortSignal | null)[] = []
   let validationStatus: number | undefined
   let refreshCount = 0
+  let appTokenCount = 0
 
   vi.stubGlobal(
     'fetch',
@@ -69,6 +74,10 @@ export function stubHelix(): HelixStub {
         return Response.json({}, { status: validationStatus ?? status })
       }
       if (input === REFRESH_URL) {
+        if (String(init?.body).includes('grant_type=client_credentials')) {
+          appTokenCount += 1
+          return Response.json({ access_token: `app-${appTokenCount}`, expires_in: 5_000_000 })
+        }
         refreshCount += 1
         refreshTokensSent.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '')
         return Response.json({
@@ -86,6 +95,7 @@ export function stubHelix(): HelixStub {
         query: url.searchParams,
         authorization,
         signal: init?.signal ?? null,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
       }
       calls.push(call)
       const handler = handlers.get(`${call.method} ${call.path}`)
@@ -108,6 +118,7 @@ export function stubHelix(): HelixStub {
     validationSignals,
     refreshes: () => refreshCount,
     refreshTokensSent,
+    appTokens: () => appTokenCount,
   }
 }
 

@@ -2,6 +2,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { MongoClient, ObjectId } from 'mongodb'
 import { RAID_ERROR_MESSAGE } from '@/lib/raids/messages'
 import { RAID_SCOPES } from '@/lib/raids/scopes'
+import { raidBody, signMessage } from '../fixtures/eventsub'
 import { expectNoAxeViolations, preferTheme, THEMES } from './helpers/axe'
 import { seedCreator, seedPersona, seedSession, wipe } from './helpers/seed'
 
@@ -25,11 +26,11 @@ interface SeedOptions {
   readonly scopes?: readonly string[]
 }
 
-/** A signed-in creator whose Twitch id is new, so no fit sentence is cached for its channels. */
+/** Returns the Twitch id of a signed-in creator. It is new each time, so no fit sentence is cached for its channels. */
 async function seedRaider(
   context: BrowserContext,
   { scenario = 'live', scopes = RAID_SCOPES }: SeedOptions = {},
-): Promise<void> {
+): Promise<string> {
   const { sessionToken, userId } = await seedSession()
   const creatorId = await seedCreator(userId)
   await seedPersona(creatorId)
@@ -51,6 +52,7 @@ async function seedRaider(
       linkedAt: new Date(),
     })
   await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
+  return externalId
 }
 
 const raidButton = (page: Page, name: string) =>
@@ -116,6 +118,28 @@ test('queues a raid after a confirm, keeps it over a reload, and cancels it', as
   await page.reload()
   await expect(raidButton(page, 'Orbit')).toBeEnabled()
   await expect(page.getByText(QUEUED_NOVA)).toHaveCount(0)
+})
+
+test('shows who raided you, once their signed EventSub message arrives', async ({
+  page,
+  context,
+  request,
+}) => {
+  const externalId = await seedRaider(context)
+  const { headers, body } = signMessage(
+    raidBody(externalId, { from_broadcaster_user_id: `${externalId}2` }),
+  )
+  const deliver = async (data: string): Promise<number> =>
+    (await request.post('/api/eventsub/twitch', { headers, data: Buffer.from(data) })).status()
+
+  expect(await deliver(body.replace('"viewers":12', '"viewers":99'))).toBe(403)
+  expect(await deliver(body)).toBe(204)
+  expect(await deliver(body)).toBe(204)
+
+  await page.goto('/raids')
+  const orbit = page.getByRole('listitem').filter({ has: raidButton(page, 'Orbit') })
+  await expect(orbit.getByText('Raided you today (12 viewers)')).toBeVisible()
+  await expect(page.getByText(/^Raided you/)).toHaveCount(1)
 })
 
 test('says to wait when Twitch limits raid requests', async ({ page, context }) => {

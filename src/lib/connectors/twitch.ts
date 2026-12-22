@@ -107,12 +107,12 @@ const clipItemSchema = z.object({
   created_at: z.string(),
 })
 
-const listEnvelopeSchema = z.object({
+export const listEnvelopeSchema = z.object({
   data: z.array(z.unknown()),
   pagination: z.object({ cursor: z.string().optional() }).optional(),
 })
 
-function buildHelixUrl(path: string, params: Record<string, string>): string {
+export function buildHelixUrl(path: string, params: Record<string, string>): string {
   const search = new URLSearchParams(params)
   return `${TWITCH_HELIX_BASE}${path}?${search.toString()}`
 }
@@ -143,7 +143,7 @@ function rateLimitWaitMs(response: Response): number {
   return Math.max(0, resetEpochSec * SECONDS_TO_MS - Date.now())
 }
 
-interface HelixRequestOptions {
+export interface HelixRequestOptions {
   readonly method?: 'GET' | 'POST' | 'DELETE'
   /**
    * Reads wait out a 429 once. The raid endpoints must not: their limit is 10
@@ -151,6 +151,8 @@ interface HelixRequestOptions {
    * request would spend another of the ten.
    */
   readonly retryRateLimit?: boolean
+  /** Sent as JSON. */
+  readonly body?: unknown
 }
 
 interface Deadline {
@@ -159,10 +161,10 @@ interface Deadline {
   readonly at: number
 }
 
-async function fetchHelix(
+export async function fetchHelix(
   url: string,
   accessToken: string,
-  { method = 'GET', retryRateLimit = true }: HelixRequestOptions = {},
+  { method = 'GET', retryRateLimit = true, body }: HelixRequestOptions = {},
   deadline?: Deadline,
 ): Promise<Response> {
   const doFetch = (): Promise<Response> =>
@@ -171,8 +173,10 @@ async function fetchHelix(
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Client-Id': env.AUTH_TWITCH_ID,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       signal: deadline?.signal,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
 
   let response = await doFetch()

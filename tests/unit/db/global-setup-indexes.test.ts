@@ -12,6 +12,7 @@ const EXPECTED_UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
+  { collection: 'incomingRaids', key: { messageId: 1 } },
 ] as const
 
 // The /content read path (issues #73, #82): the item list's creator-scoped,
@@ -20,6 +21,7 @@ const EXPECTED_UNIQUE_INDEXES = [
 const EXPECTED_NON_UNIQUE_INDEXES = [
   { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
   { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
+  { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
   {
     collection: 'metricSnapshots',
     key: {

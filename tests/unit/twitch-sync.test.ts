@@ -6,6 +6,9 @@ import { collections, getDb, type CreatorDoc, type PlatformAccountDoc } from '@/
 import { logger } from '@/lib/logger'
 import { decryptToken, isEncrypted } from '@/lib/token-crypto'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
+import { subscribeAfterSignIn } from '@/lib/eventsub/subscriptions'
+
+vi.mock('@/lib/eventsub/subscriptions', () => ({ subscribeAfterSignIn: vi.fn() }))
 
 const SECONDS_TO_MS = 1000
 
@@ -50,6 +53,7 @@ describe('syncTwitchAccount', () => {
     const doc = await platformAccounts.findOne({ creatorId, platform: 'twitch' })
 
     expect(doc).not.toBeNull()
+    expect(subscribeAfterSignIn).toHaveBeenCalledWith(creatorId)
     expect(isEncrypted(doc!.accessToken)).toBe(true)
     expect(decryptToken(doc!.accessToken)).toBe('plain-access-token')
     expect(isEncrypted(doc!.refreshToken!)).toBe(true)

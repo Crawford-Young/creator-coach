@@ -24,6 +24,7 @@ function channel(overrides: Partial<ScorableChannel> = {}): ScorableChannel {
     startedAt: ago(2 * HOUR_MS),
     isFollowed: false,
     lastRaidAt: null,
+    lastIncomingRaid: null,
     ...overrides,
   }
 }
@@ -84,6 +85,15 @@ describe('scoreCandidate: factors', () => {
     [7 * DAY_MS + 1, 50],
   ])('takes 20 for a raid %i ms ago, up to seven days', (age, score) => {
     expect(scoreCandidate(channel({ lastRaidAt: ago(age) }), OWN, NOW).score).toBe(score)
+  })
+
+  it.each([
+    [0, 70],
+    [14 * DAY_MS, 70],
+    [14 * DAY_MS + 1, 50],
+  ])('adds 20 for a raid from them %i ms ago, up to fourteen days', (age, score) => {
+    const lastIncomingRaid = { receivedAt: ago(age), viewers: 12 }
+    expect(scoreCandidate(channel({ lastIncomingRaid }), OWN, NOW).score).toBe(score)
   })
 
   it.each([
@@ -165,6 +175,21 @@ describe('scoreCandidate: chips', () => {
     [2 * DAY_MS, 'You started a raid here 2 days ago'],
   ])('dates a raid from %i ms ago: %s', (age, label) => {
     expect(labels({ lastRaidAt: ago(age) })).toContain(label)
+  })
+
+  it.each([
+    [0, 12, 'Raided you today (12 viewers)'],
+    [-1000, 0, 'Raided you today (0 viewers)'],
+    [DAY_MS - 1, 1, 'Raided you today (1 viewer)'],
+    [DAY_MS, 1, 'Raided you 1 day ago (1 viewer)'],
+    [2 * DAY_MS, 1234, 'Raided you 2 days ago (1,234 viewers)'],
+  ])('dates a raid from them %i ms ago with %i viewers: %s', (age, viewers, label) => {
+    const lastIncomingRaid = { receivedAt: ago(age), viewers }
+    expect(scoreCandidate(channel({ lastIncomingRaid }), OWN, NOW).chips[0]).toEqual({
+      kind: 'incoming_raid',
+      tone: 'positive',
+      label,
+    })
   })
 
   it.each([

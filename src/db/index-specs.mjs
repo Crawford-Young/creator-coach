@@ -71,6 +71,8 @@ export const UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
+  // Twitch may deliver one raid more than once; this keeps the first (#42).
+  { collection: 'incomingRaids', key: { messageId: 1 } },
 ]
 
 /**
@@ -87,6 +89,8 @@ export const NON_UNIQUE_INDEXES = [
   { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
   // The raid finder's "raided recently" read, newest first (#40).
   { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
+  // The raid finder's "raided you" read, newest first (#42).
+  { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
   // Per-item snapshot reads: the latest-metrics phases and the item series.
   {
     collection: 'metricSnapshots',

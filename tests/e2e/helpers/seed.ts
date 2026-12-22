@@ -212,6 +212,7 @@ const SEEDED_COLLECTIONS = [
   'channelSightings',
   'raidLog',
   'raidExclusions',
+  'incomingRaids',
 ]
 
 // Empties rather than drops, so the collections keep the indexes and the

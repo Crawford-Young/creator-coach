@@ -15,12 +15,14 @@ import {
 } from '@/lib/connectors/twitch'
 import {
   compareRanked,
+  INCOMING_RAID_WINDOW_MS,
   NEAR_EMPTY_MAX_VIEWERS,
   ownAudience,
   RECENT_RAID_WINDOW_MS,
   scoreCandidate,
   SIZE_RATIO_FLOOR,
   type CandidateScore,
+  type IncomingRaid,
   type ReasonChip,
 } from '@/lib/raids/score'
 import { PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
@@ -130,6 +132,19 @@ async function readRaidHistory(creatorId: string, now: Date): Promise<RaidHistor
   }
 }
 
+/** The newest raid from each channel that raided you lately. */
+async function readIncomingRaids(
+  creatorId: string,
+  now: Date,
+): Promise<ReadonlyMap<string, IncomingRaid>> {
+  const since = new Date(now.getTime() - INCOMING_RAID_WINDOW_MS)
+  const raids = await collections()
+    .incomingRaids.find({ creatorId, receivedAt: { $gte: since } })
+    .sort({ receivedAt: 1 })
+    .toArray()
+  return new Map(raids.map((raid) => [raid.fromBroadcasterId, raid]))
+}
+
 async function readExcludedIds(creatorId: string): Promise<string[]> {
   const exclusions = await collections().raidExclusions.find({ creatorId }).toArray()
   return exclusions.map((exclusion) => exclusion.broadcasterId)
@@ -222,11 +237,12 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   const { creatorId } = account
   const session = createHelixSession(account)
   const canRecord = await prepareStorage()
-  const [own, followed, history, excludedIds] = await Promise.all([
+  const [own, followed, history, excludedIds, incomingRaids] = await Promise.all([
     canRecord ? recordOwnStream(account, session) : getOwnStream(account, session),
     getFollowedStreams(account, session),
     readRaidHistory(creatorId, now),
     readExcludedIds(creatorId),
+    orNull(readIncomingRaids(creatorId, now)),
   ])
   const category = await readCategoryStreams(account, own, session)
 
@@ -242,6 +258,7 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
         startedAt,
         isFollowed: followedIds.has(broadcasterId),
         lastRaidAt: history.lastRaidAt.get(broadcasterId) ?? null,
+        lastIncomingRaid: incomingRaids?.get(broadcasterId) ?? null,
       }
       return { ...scoreCandidate(channel, ownChannel, now), stream, broadcasterId, viewers }
     })

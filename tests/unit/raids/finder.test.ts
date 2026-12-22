@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Db, MongoClient, ObjectId } from 'mongodb'
+import { Db, MongoClient, ObjectId, type Collection } from 'mongodb'
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
@@ -397,6 +397,60 @@ describe('loadRaidFinder: raids', () => {
         ? { toBroadcasterId: '501', toLogin: 'login501', startedAt: startedAt.toISOString() }
         : null,
     )
+  })
+})
+
+describe('loadRaidFinder: raids you received', () => {
+  async function receiveRaid(
+    creatorId: string,
+    fromBroadcasterId: string,
+    daysAgo: number,
+    viewers = 12,
+  ): Promise<void> {
+    await collections().incomingRaids.insertOne({
+      _id: new ObjectId(),
+      creatorId,
+      messageId: new ObjectId().toHexString(),
+      fromBroadcasterId,
+      fromLogin: `login${fromBroadcasterId}`,
+      viewers,
+      receivedAt: new Date(NOW.getTime() - daysAgo * DAY_MS),
+    })
+  }
+
+  it('ranks a recent raider first in any input order, dated from the newest raid', async () => {
+    const account = await seedTwitchAccount()
+    await receiveRaid(account.creatorId, '503', 5, 40)
+    await receiveRaid(account.creatorId, '503', 2)
+    await receiveRaid(account.creatorId, '502', 15)
+    await receiveRaid(new ObjectId().toHexString(), '501', 1)
+    const followed = ['501', '502', '503'].map((id) => stream(id))
+
+    for (const order of [followed, [...followed].reverse()]) {
+      serve(account, { own: null, followed: order })
+      const finder = await loadReady(account)
+      expect(ids(finder)).toEqual(['503', '501', '502'])
+      expect(finder.candidates.map((row) => row.score)).toEqual([85, 65, 65])
+      expect(finder.candidates[0]!.chips[0]!.label).toBe('Raided you 2 days ago (12 viewers)')
+    }
+  })
+
+  it('still lists the channels, reported once, when incoming raids cannot be read', async () => {
+    const account = await seedTwitchAccount()
+    await receiveRaid(account.creatorId, '501', 1)
+    serve(account, { own: null, followed: [stream('501')] })
+    const failure = new Error('read refused')
+    const prototype = collections().incomingRaids.constructor.prototype as Collection
+    const find = prototype.find
+    vi.spyOn(prototype, 'find').mockImplementation(function (this: Collection, ...args) {
+      if (this.collectionName === 'incomingRaids') throw failure
+      return find.apply(this, args)
+    })
+
+    const finder = await loadReady(account)
+
+    expect(finder.candidates.map((row) => row.score)).toEqual([65])
+    expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
   })
 })
 
