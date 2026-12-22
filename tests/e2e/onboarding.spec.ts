@@ -1,9 +1,12 @@
-import { test, expect, type BrowserContext } from '@playwright/test'
+import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 import { seedSession, seedCreator, seedPersona, findPersonaProfile, wipe } from './helpers/seed'
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
+const PHONE = { width: 375, height: 812 }
+const DESKTOP = { width: 1280, height: 800 }
+const LONG_WORD = 'x'.repeat(65)
 const WIZARD_TIMEOUT_MS = 90_000
 // Deviation (in-scope, see task report): default 30s test timeout is too tight for a
 // FIRST navigation to /onboarding — that route's module graph (mongodb driver,
@@ -64,6 +67,22 @@ test('seeded session with an existing persona redirects /onboarding to /', async
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
 })
 
+async function fillIdentity(page: Page): Promise<void> {
+  await page.getByLabel('Main draw').fill('community heart')
+  await page.getByLabel('Archetype').fill('community-heart')
+  await page.getByLabel('Audience description').fill('the campfire')
+  await page.getByLabel('Who it serves').fill('regulars')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+}
+
+/** The required answers of the second chapter; the rest are lists that may stay empty. */
+async function fillVoice(page: Page): Promise<void> {
+  await page.getByLabel('Anchor name').fill('CS2')
+  await page.getByLabel('Anchor mode').fill('ranked + squad nights')
+  await page.getByLabel('Philosophy statement').fill('people first')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+}
+
 test('full wizard walk persists a persona profile and re-gates onboarding', async ({
   page,
   context,
@@ -76,16 +95,10 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await page.goto('/onboarding')
 
   // Chapter 1: Identity and draw
-  await page.getByLabel('Main draw').fill('community heart')
-  await page.getByLabel('Archetype').fill('community-heart')
-  await page.getByLabel('Audience description').fill('the campfire')
-  await page.getByLabel('Who it serves').fill('regulars')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await fillIdentity(page)
 
   // Chapter 2: Voice and pillars
   await expect(page.getByRole('heading', { name: 'Voice and pillars' })).toBeInViewport()
-  await page.getByLabel('Anchor name').fill('CS2')
-  await page.getByLabel('Anchor mode').fill('ranked + squad nights')
   await page.getByLabel('Rotation').fill('Valorant')
   await page.getByLabel('Tone words').fill('calm')
   await page.getByLabel('Sample lines').fill('gg, well played')
@@ -93,8 +106,7 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await page.getByLabel("Don'ts").fill('rage')
   await page.getByLabel('Wildcard dial').fill('6')
   await page.getByLabel('Values').fill('care')
-  await page.getByLabel('Philosophy statement').fill('people first')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await fillVoice(page)
 
   // Chapter 3: Rhythm and platforms. The browser's own timezone is filled in.
   await expect(page.getByLabel('Timezone')).toHaveValue('America/New_York')
@@ -117,6 +129,34 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
 
   await page.goto('/onboarding')
   await expect(page).toHaveURL(`${BASE_URL}/`)
+})
+
+test('one long unbroken answer never makes the wizard scroll sideways', async ({
+  page,
+  context,
+}) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  await page.setViewportSize(PHONE)
+  await page.goto('/onboarding')
+  await fillIdentity(page)
+  await page.getByLabel('Tone words').fill(`${LONG_WORD}, ${'warm and direct '.repeat(5)}`)
+  await page.getByLabel('Sample lines').fill(LONG_WORD)
+
+  const preview = page.getByRole('region', { name: 'Persona preview' })
+  await expect(preview.getByRole('listitem')).toHaveCount(2)
+  const widths = await page.evaluate(() => ({
+    content: document.documentElement.scrollWidth,
+    screen: document.documentElement.clientWidth,
+  }))
+  expect(widths.content).toBe(widths.screen)
+
+  // Side by side, the preview keeps its share instead of squeezing the form.
+  await page.setViewportSize(DESKTOP)
+  const form = await page.locator('form').boundingBox()
+  const card = await preview.boundingBox()
+  expect(form!.width).toBeGreaterThan(card!.width)
 })
 
 for (const theme of THEMES) {
@@ -144,6 +184,17 @@ for (const theme of THEMES) {
     // Again with every field in its error state.
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await expect(page.getByText('Main draw is required')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+
+    await fillIdentity(page)
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByText('Anchor name is required')).toBeVisible()
+    await page.getByLabel('Tone words').fill('calm, dry')
+    await expectNoAxeViolations(page, theme)
+
+    await fillVoice(page)
+    await page.getByRole('button', { name: 'Save profile' }).click()
+    await expect(page.getByText('Weekly schedule is required')).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })
 }

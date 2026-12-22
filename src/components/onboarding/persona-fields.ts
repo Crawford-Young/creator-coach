@@ -1,4 +1,10 @@
-import type { PersonaProfile } from '@/lib/persona/schema'
+import { NUMBER_FORMAT } from '@/lib/format'
+import {
+  PERSONA_ITEM_MAX,
+  PERSONA_ITEMS_MAX,
+  PERSONA_TEXT_MAX,
+  type PersonaProfile,
+} from '@/lib/persona/schema'
 
 export const WILDCARD_MIN = 0
 export const WILDCARD_MAX = 10
@@ -236,13 +242,29 @@ function isDialValue(value: string): boolean {
   )
 }
 
+function limitError(subject: string, count: number, unit: string, max: number): string | undefined {
+  if (count <= max) return undefined
+  return `${subject} has ${NUMBER_FORMAT.format(count)} ${unit}, the limit is ${NUMBER_FORMAT.format(max)}`
+}
+
+function entriesError(label: string, entries: readonly string[]): string | undefined {
+  const longest = Math.max(0, ...entries.map((entry) => entry.length))
+  return (
+    limitError(label, entries.length, 'entries', PERSONA_ITEMS_MAX) ??
+    limitError(`One entry in ${label}`, longest, 'characters', PERSONA_ITEM_MAX)
+  )
+}
+
 function fieldError(field: FieldDef, value: string): string | undefined {
   if (field.type === 'number') {
     if (isDialValue(value)) return undefined
     return `${field.label} must be a whole number from ${WILDCARD_MIN} to ${WILDCARD_MAX}`
   }
-  if (field.required && !value.trim()) return `${field.label} is required`
-  return undefined
+  if (field.type === 'list') return entriesError(field.label, toList(value))
+  if (field.type === 'lines') return entriesError(field.label, toLines(value))
+  const answer = value.trim()
+  if (field.required && !answer) return `${field.label} is required`
+  return limitError(field.label, answer.length, 'characters', PERSONA_TEXT_MAX)
 }
 
 export function chapterFields(chapter: ChapterDef): readonly FieldDef[] {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PersonaWizard } from '@/components/onboarding/persona-wizard'
@@ -8,6 +8,15 @@ import { toast } from '@/lib/ui'
 vi.mock('@/lib/actions/persona', () => ({
   savePersonaProfile: vi.fn().mockResolvedValue({ ok: true }),
 }))
+
+function stubMachineTimezone(timeZone: string): void {
+  const { resolvedOptions } = Intl.DateTimeFormat.prototype
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...resolvedOptions.call(this), timeZone }
+  })
+}
 
 const push = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
@@ -25,6 +34,8 @@ const savePersonaProfileMock = vi.mocked(savePersonaProfile)
 const toastSuccess = vi.mocked(toast.success)
 const toastError = vi.mocked(toast.error)
 
+afterEach(() => vi.restoreAllMocks())
+
 beforeEach(() => {
   push.mockClear()
   savePersonaProfileMock.mockClear()
@@ -40,7 +51,7 @@ const save = (): HTMLElement => screen.getByRole('button', { name: 'Save profile
 
 async function completeIdentity(user: WizardUser): Promise<void> {
   await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
-  await user.type(screen.getByLabelText('Archetype'), 'The Mentor')
+  await user.type(screen.getByLabelText('Archetype'), ' The Mentor ')
   await user.type(screen.getByLabelText('Audience description'), 'Beginner devs')
   await user.type(screen.getByLabelText('Who it serves'), 'New coders')
   await user.click(next())
@@ -49,7 +60,7 @@ async function completeIdentity(user: WizardUser): Promise<void> {
 async function completeVoice(user: WizardUser): Promise<void> {
   await user.type(screen.getByLabelText('Anchor name'), 'Deep Dives')
   await user.type(screen.getByLabelText('Anchor mode'), 'long-form')
-  await user.type(screen.getByLabelText('Philosophy statement'), 'Teach with care')
+  await user.type(screen.getByLabelText('Philosophy statement'), ' Teach with care ')
   await user.click(next())
 }
 
@@ -106,7 +117,7 @@ describe('PersonaWizard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.getByRole('heading', { name: 'Identity and draw' })).toHaveFocus()
-    expect(screen.getByLabelText('Archetype')).toHaveValue('The Mentor')
+    expect(screen.getByLabelText('Archetype')).toHaveValue(' The Mentor ')
   })
 
   it('advances on Enter and fills the preview while typing', async () => {
@@ -146,8 +157,8 @@ describe('PersonaWizard', () => {
       screen.getByLabelText(/^Sample lines/),
       'Slowly, now{Enter}{Enter}Let us dig in',
     )
-    await user.type(screen.getByLabelText(/^Dos/), 'be kind')
-    await user.type(screen.getByLabelText(/^Don'ts/), 'be vague')
+    await user.type(screen.getByLabelText(/^Dos/), 'be kind, always{Enter}say thanks')
+    await user.type(screen.getByLabelText(/^Don'ts/), 'be vague, ever{Enter}rush')
     const dial = screen.getByLabelText('Wildcard dial')
     await user.clear(dial)
     await user.type(dial, '7')
@@ -170,8 +181,8 @@ describe('PersonaWizard', () => {
       voice: {
         toneWords: ['warm', 'direct'],
         sampleLines: ['Slowly, now', 'Let us dig in'],
-        dos: ['be kind'],
-        donts: ['be vague'],
+        dos: ['be kind, always', 'say thanks'],
+        donts: ['be vague, ever', 'rush'],
         wildcardDial: 7,
       },
       philosophy: { values: ['craft', 'honesty'], statement: 'Teach with care' },
@@ -210,6 +221,36 @@ describe('PersonaWizard', () => {
     expect(screen.getByLabelText('Timezone')).toHaveValue('Europe/London')
   })
 
+  it.each(['Etc/Unknown', '+01:00'])(
+    'asks for a timezone when the machine says %s',
+    async (zone) => {
+      stubMachineTimezone(zone)
+      const user = userEvent.setup()
+      render(<PersonaWizard />)
+      await completeIdentity(user)
+      await completeVoice(user)
+      expect(screen.getByLabelText('Timezone')).toHaveValue('')
+
+      await completeRhythm(user)
+      await user.click(save())
+      expect(screen.getByLabelText('Timezone')).toHaveFocus()
+      expect(screen.getByText('Timezone is required')).toBeVisible()
+      expect(savePersonaProfileMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('leaves the errors of a chapter behind when going back', async () => {
+    const user = userEvent.setup()
+    render(<PersonaWizard />)
+    await completeIdentity(user)
+    await user.click(next())
+    expect(screen.getByText('Anchor name is required')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(next())
+    expect(screen.getByLabelText('Anchor name')).toBeValid()
+  })
+
   it('does not save an incomplete last chapter', async () => {
     const user = userEvent.setup()
     render(<PersonaWizard />)
@@ -223,7 +264,7 @@ describe('PersonaWizard', () => {
     expect(screen.getByLabelText('Handle')).toHaveFocus()
   })
 
-  it('locks the buttons while saving and frees them when the save fails', async () => {
+  it('locks the form while saving, keeps focus, and frees it when the save fails', async () => {
     let fail: (error: Error) => void = () => undefined
     savePersonaProfileMock.mockReturnValueOnce(
       new Promise((_, reject) => {
@@ -237,11 +278,23 @@ describe('PersonaWizard', () => {
     await completeRhythm(user)
     await user.click(save())
 
-    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
+    const saving = screen.getByRole('button', { name: 'Saving…' })
+    expect(saving).toHaveAttribute('aria-disabled', 'true')
+    expect(saving).toHaveFocus()
+    await user.click(saving)
+    expect(savePersonaProfileMock).toHaveBeenCalledTimes(1)
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(back).toHaveAttribute('aria-disabled', 'true')
+    await user.click(back)
+    expect(screen.getByText('Chapter 3 of 3')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Rest needs'), ' and more')
+    expect(screen.getByLabelText('Rest needs')).toHaveValue('One day off')
+    saving.focus()
 
     fail(new Error('save failed'))
-    expect(await screen.findByRole('button', { name: 'Save profile' })).toBeEnabled()
+    const freed = await screen.findByRole('button', { name: 'Save profile' })
+    expect(freed).toHaveAttribute('aria-disabled', 'false')
+    expect(freed).toHaveFocus()
     expect(toastError).toHaveBeenCalledWith('Could not save your persona profile')
     expect(toastSuccess).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
