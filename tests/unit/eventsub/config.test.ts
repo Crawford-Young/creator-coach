@@ -42,8 +42,13 @@ describe('getRaidSubscriptionConfig', () => {
   it.each(['too-short', 'x'.repeat(101), 'not-ascii-é-secret'])(
     'env validation refuses the secret "%s"',
     async (secret) => {
-      vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      await expect(configWith({ EVENTSUB_SECRET: secret })).rejects.toThrow()
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      // CI turns validation off for the whole unit run.
+      const vars = { SKIP_ENV_VALIDATION: '', EVENTSUB_SECRET: secret }
+      await expect(configWith(vars)).rejects.toThrow('Invalid environment variables')
+      expect(logged).toHaveBeenCalledWith(expect.anything(), [
+        expect.objectContaining({ path: ['EVENTSUB_SECRET'] }),
+      ])
     },
   )
 })
