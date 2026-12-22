@@ -1,11 +1,16 @@
 // @vitest-environment node
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createServer, type AddressInfo, type Socket } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from 'mongodb'
+import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
+import { UNREACHABLE_EXIT_CODE } from '@/db/failure.mjs'
+import { SwitchableServer } from '../../helpers/switchable-server'
 
 const SCRIPT = path.join(process.cwd(), 'scripts/db-indexes.mjs')
 const DEPLOY_SCRIPT = path.join(process.cwd(), 'scripts/deploy-indexes.mjs')
@@ -16,7 +21,17 @@ const NEW_READ_INDEX = 'creatorId_1_publishedAt_-1__id_-1'
 const DROPPED = `contentItems.${OLD_READ_INDEX} dropped (superseded)`
 const NOT_PRESENT = `contentItems.${OLD_READ_INDEX} not present, nothing to drop (superseded)`
 
+// Longer than the pauses between attempts of the deploy step add up to.
+const RETRY_TEST_TIMEOUT_MS = 40_000
+const FAST_SELECTION = 'serverSelectionTimeoutMS=500'
+const CREDENTIALS = 'someone:hunter2'
+const SECRETS = /someone|hunter2|mongodb:|127\.0\.0\.1/
+// What Atlas answers when the caller's address is not on the access list:
+// a fatal TLS alert, internal_error (80).
+const TLS_INTERNAL_ERROR_ALERT = Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x50])
+
 let db: Db
+const cleanups: (() => unknown)[] = []
 
 interface ScriptResult {
   readonly code: number
@@ -24,11 +39,15 @@ interface ScriptResult {
 }
 
 /** Plain node, no TypeScript, as `just db-indexes` and the Vercel build run it. */
-async function run(script: string, env: Record<string, string>): Promise<ScriptResult> {
+async function run(
+  script: string,
+  env: Record<string, string>,
+  ...args: string[]
+): Promise<ScriptResult> {
   // VERCEL_ENV cleared: the test process must not decide which branch runs.
   const childEnv = { ...process.env, VERCEL_ENV: '', MONGODB_DB: db.databaseName, ...env }
   return new Promise((resolve) => {
-    execFile(process.execPath, [script], { env: childEnv }, (error, stdout, stderr) => {
+    execFile(process.execPath, [script, ...args], { env: childEnv }, (error, stdout, stderr) => {
       resolve({ code: Number(error?.code ?? 0), output: stdout + stderr })
     })
   })
@@ -40,6 +59,34 @@ async function runScript(): Promise<string> {
   return output
 }
 
+const deploy = (uri: string, ...args: string[]): Promise<ScriptResult> =>
+  run(DEPLOY_SCRIPT, { VERCEL_ENV: 'production', MONGODB_URI: uri }, ...args)
+
+/** A local server that is not MongoDB, and its connection string. */
+async function fakeServer(onSocket: (socket: Socket) => void, options = ''): Promise<string> {
+  const sockets = new Set<Socket>()
+  const server = createServer((socket) => {
+    sockets.add(socket)
+    socket.on('error', () => {})
+    onSocket(socket)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  cleanups.push(() => {
+    for (const socket of sockets) socket.destroy()
+    server.close()
+  })
+  return `mongodb://${CREDENTIALS}@127.0.0.1:${(server.address() as AddressInfo).port}/?${options}`
+}
+
+const silentServer = (options?: string): Promise<string> =>
+  fakeServer((socket) => socket.resume(), options)
+
+const refusingServer = (): Promise<string> =>
+  fakeServer(
+    (socket) => socket.once('data', () => socket.end(TLS_INTERNAL_ERROR_ALERT)),
+    `tls=true&${FAST_SELECTION}`,
+  )
+
 async function contentIndexNames(): Promise<string[]> {
   const indexes = await db.collection('contentItems').indexes()
   return indexes.map((index) => String(index.name)).sort()
@@ -50,6 +97,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
   await db.dropDatabase()
 })
 
@@ -124,7 +172,6 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   })
 
   it.each([
-    ['unreachable', UNREACHABLE_URI],
     ['malformed', 'mongodb://someone:hunter2@127.0.0.1:notaport/'],
     ['not a MongoDB address', 'someone:hunter2@127.0.0.1'],
   ])('keeps the connection string out of its output when it is %s', async (_, uri) => {
@@ -133,6 +180,29 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     expect(code).toBe(1)
     expect(output).toContain('Failed to update indexes while connecting: Mongo')
     expect(output).not.toMatch(/someone|hunter2|127\.0\.0\.1|notaport/)
+  })
+
+  // The deploy step tells these from every other failure by their exit code.
+  it.each([
+    ['refuses the connection', async () => UNREACHABLE_URI, 'ECONNREFUSED'],
+    ['refuses the TLS handshake', refusingServer, 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'],
+    ['never answers', () => silentServer(FAST_SELECTION), ''],
+  ])('exits with the unreachable code when the server %s', async (_, address, cause) => {
+    const { code, output } = await run(SCRIPT, { MONGODB_URI: await address() })
+
+    expect(code).toBe(UNREACHABLE_EXIT_CODE)
+    expect(output).toContain(
+      'Failed to update indexes while connecting: MongoServerSelectionError' +
+        (cause && ` (${cause})`),
+    )
+    expect(output).not.toMatch(SECRETS)
+  })
+
+  it('gives up at its time limit, with the unreachable code', async () => {
+    const { code, output } = await run(SCRIPT, { MONGODB_URI: await silentServer() }, '1000')
+
+    expect(code).toBe(UNREACHABLE_EXIT_CODE)
+    expect(output).toBe('Failed to update indexes while connecting: no answer within 1 s\n')
   })
 
   it('stops at a metricSnapshots that is not a time-series collection', async () => {
@@ -183,13 +253,115 @@ describe('scripts/deploy-indexes.mjs', () => {
     expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
   })
 
-  it.each([
-    ['is missing', ''],
-    ['does not answer', UNREACHABLE_URI],
-  ])('fails the production build when the database address %s', async (_, uri) => {
-    const { code } = await run(DEPLOY_SCRIPT, { VERCEL_ENV: 'production', MONGODB_URI: uri })
+  it('runs in the Vercel build, before next build', () => {
+    const config: unknown = JSON.parse(readFileSync('vercel.json', 'utf8'))
 
-    expect(code).toBe(1)
+    expect(config).toHaveProperty('buildCommand', 'node scripts/deploy-indexes.mjs && pnpm build')
+  })
+
+  it(
+    'lets the deploy go on with one warning when the database stays unreachable',
+    async () => {
+      const { code, output } = await deploy(UNREACHABLE_URI)
+
+      expect(code).toBe(0)
+      expect(output.match(/^Attempt \d of 3: /gm)).toEqual(['Attempt 1 of 3: ', 'Attempt 2 of 3: '])
+      expect(output.match(/^Warning: .*$/gm)).toEqual([
+        'Warning: production indexes not updated, the database is unreachable (attempt 3 of 3). ' +
+          'Failed to update indexes while connecting: MongoServerSelectionError (ECONNREFUSED). ' +
+          'The deploy goes on. The next daily sync (/api/cron/daily-ingest) creates missing ' +
+          'indexes; the next deploy or `just db-indexes` also drops superseded ones.',
+      ])
+      expect(output).not.toMatch(SECRETS)
+    },
+    RETRY_TEST_TIMEOUT_MS,
+  )
+
+  it('stops trying at its time limit', async () => {
+    const { code, output } = await deploy(await silentServer(), '1500')
+
+    expect(code).toBe(0)
+    expect(output).toMatch(
+      /^Warning: .* \(attempt 1 of 3\)\. .* while connecting: no answer within/,
+    )
+    expect(output).not.toMatch(SECRETS)
+  })
+
+  it(
+    'updates the indexes when the database comes back for a later attempt',
+    async () => {
+      const relay = await new SwitchableServer(
+        Number(new URL(process.env.MONGODB_URI!).port),
+      ).reserve()
+      cleanups.push(() => relay.down())
+      const pending = deploy(`mongodb://127.0.0.1:${relay.port}/?${FAST_SELECTION}`)
+      // Past the first attempt, inside the pause after it.
+      await new Promise((resolve) => setTimeout(resolve, 3_000))
+      await relay.up()
+
+      const { code, output } = await pending
+
+      expect(code).toBe(0)
+      expect(output).toContain('Attempt 1 of 3: ')
+      expect(output).not.toContain('Warning')
+      expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
+    },
+    RETRY_TEST_TIMEOUT_MS,
+  )
+
+  describe('fails the build at once on every other failure:', () => {
+    async function expectFailedBuild(uri: string, reason: string): Promise<void> {
+      const { code, output } = await deploy(uri)
+
+      expect(code).toBe(1)
+      expect(output).toContain(reason)
+      expect(output).not.toMatch(/Attempt|Warning/)
+      expect(output).not.toMatch(SECRETS)
+    }
+
+    it('no database address', () => expectFailedBuild('', 'MONGODB_URI is not set'))
+
+    it('a plain metricSnapshots', async () => {
+      await db.createCollection('metricSnapshots')
+
+      await expectFailedBuild(process.env.MONGODB_URI!, 'is a time-series collection: Error')
+    })
+
+    it('duplicate keys on a unique index', async () => {
+      await db.collection('creators').insertMany([{ userId: 'same' }, { userId: 'same' }])
+
+      await expectFailedBuild(process.env.MONGODB_URI!, 'MongoServerError 11000')
+    })
+
+    it.each([
+      ['an unknown value', 'tls=maybe', 'MongoParseError'],
+      ['the wrong server type', 'loadBalanced=true', 'MongoCompatibilityError'],
+      // The server answers, but the driver may not use it: not an outage.
+      ['a wrong replica set', `replicaSet=other&${FAST_SELECTION}`, 'MongoServerSelectionError'],
+    ])('an option with %s', async (_, options, reason) => {
+      await expectFailedBuild(`${process.env.MONGODB_URI}?${options}`, `connecting: ${reason}`)
+    })
+
+    it('a login or a right the server refuses', async () => {
+      const server = await MongoMemoryServer.create({
+        auth: {
+          enable: true,
+          extraUsers: [
+            {
+              createUser: 'someone',
+              pwd: 'hunter2',
+              roles: [{ role: 'read', db: db.databaseName }],
+              database: 'admin',
+            },
+          ],
+        },
+      })
+      cleanups.push(() => server.stop())
+      const address = `127.0.0.1:${server.instanceInfo!.port}/?authSource=admin`
+
+      await expectFailedBuild(`mongodb://someone:wrong@${address}`, 'MongoServerError 18')
+      await expectFailedBuild(`mongodb://${CREDENTIALS}@${address}`, 'MongoServerError 13')
+    })
   })
 
   it.each(['preview', 'development'])(

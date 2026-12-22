@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'crypto'
 import { reportError } from '@/lib/report-error'
-import { collections, type Platform, type PlatformAccountDoc } from '@/db'
+import { collections, ensureIndexes, type Platform, type PlatformAccountDoc } from '@/db'
+import { describeError } from '@/db/failure.mjs'
 import { twitchConnector } from '@/lib/connectors/twitch'
 import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
@@ -22,6 +23,14 @@ export interface AccountIngestResult {
 }
 
 export type IngestSummary = AccountIngestResult[]
+
+export interface IndexStepResult {
+  readonly step: 'indexes'
+  readonly ok: boolean
+  readonly error?: IngestErrorCode
+}
+
+export type DailyIngestSummary = readonly (IndexStepResult | AccountIngestResult)[]
 
 // Future platforms (tiktok/instagram) have no connector yet — an account on
 // one of them is skipped silently below, not treated as an error. Exported for
@@ -101,13 +110,30 @@ async function ingestAccount(
   await connector.syncMetrics(account, items)
 }
 
-export async function runDailyIngest(): Promise<IngestSummary> {
+/**
+ * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
+ * without them when the database is unreachable). A failure never stops the
+ * ingest. The report holds names and codes only: the driver's own error carries
+ * hosts and stored values.
+ */
+async function updateIndexes(): Promise<IndexStepResult> {
+  try {
+    await ensureIndexes()
+    return { step: 'indexes', ok: true }
+  } catch (error) {
+    reportError(new Error(`Database indexes not updated: ${describeError(error)}`))
+    return { step: 'indexes', ok: false, error: classifyIngestError(error) }
+  }
+}
+
+export async function runDailyIngest(): Promise<DailyIngestSummary> {
+  const indexes = await updateIndexes()
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 
   const routable = accounts.filter((account) => CONNECTORS[account.platform] !== undefined)
 
-  return runIsolated(
+  const accountResults = await runIsolated(
     routable,
     async (account) => {
       // CONNECTORS[account.platform] is guaranteed defined — `routable` was
@@ -117,4 +143,5 @@ export async function runDailyIngest(): Promise<IngestSummary> {
     },
     'runDailyIngest: account sync failed',
   )
+  return [indexes, ...accountResults]
 }

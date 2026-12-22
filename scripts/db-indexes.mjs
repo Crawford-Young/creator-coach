@@ -2,9 +2,12 @@
 // Standalone ops script — creates the production MongoDB indexes, then drops
 // the superseded ones. Safe to rerun.
 // Invoke via `just db-indexes` (node --env-file=.env scripts/db-indexes.mjs).
-// Production deploys can run it too (scripts/deploy-indexes.mjs), so it changes
+// Production deploys run it too (scripts/deploy-indexes.mjs), so it changes
 // indexes and creates missing collections, never documents, and its output
 // (a build log) holds no connection details or stored values.
+// Every failure exits non-zero; an unreachable database has its own exit code,
+// which only the deploy step treats differently.
+// An optional argument replaces the time limit, in ms (the deploy step sets it).
 // The index lists live in src/db/index-specs.mjs, shared with the app and tests.
 // Keep this script and that module free of @t3-oss/env-nextjs and Next.js.
 
@@ -16,13 +19,15 @@ import {
   METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
 } from '../src/db/index-specs.mjs'
+import { describeError, isUnreachable, UNREACHABLE_EXIT_CODE } from '../src/db/failure.mjs'
 
 // The server's "nothing to drop" verdicts: IndexNotFound, and NamespaceNotFound
 // for a missing collection.
 const NOTHING_TO_DROP_CODES = [27, 26]
 const NAMESPACE_EXISTS_CODE = 48
-const MS_PER_MINUTE = 60_000
-const TIME_LIMIT_MS = 10 * MS_PER_MINUTE
+const MS_PER_SECOND = 1_000
+const DEFAULT_TIME_LIMIT_MS = 600_000
+const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
  * Creates a time-series collection unless it is there. It creates first and
@@ -67,20 +72,9 @@ async function dropIndexIfPresent(collection, name) {
   }
 }
 
-/**
- * What went wrong, without the driver's message: that can name the hosts, or
- * hold the stored values that break a unique index.
- *
- * @param {unknown} error
- * @returns {string}
- */
-function describeError(error) {
-  if (!(error instanceof Error)) return 'unknown error'
-  const { code, codeName } = /** @type {{ code?: unknown, codeName?: unknown }} */ (error)
-  return [error.name, code, codeName].filter((part) => part !== undefined).join(' ')
-}
-
 let step = 'starting'
+/** @type {Set<string>} */
+const answered = new Set()
 
 /**
  * The one way out on failure, so the driver's own text never reaches the log.
@@ -90,7 +84,7 @@ let step = 'starting'
  */
 function fail(error) {
   console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
-  process.exit(1)
+  process.exit(isUnreachable(error, answered) ? UNREACHABLE_EXIT_CODE : 1)
 }
 
 // Node would print the raw message of anything the driver throws, rejects or
@@ -115,13 +109,15 @@ if (!uri) {
 
 // The driver waits forever on a server that accepts a command and never answers.
 setTimeout(() => {
-  console.error(`Gave up after ${TIME_LIMIT_MS / MS_PER_MINUTE} minutes while ${step}`)
-  process.exit(1)
-}, TIME_LIMIT_MS).unref()
+  const seconds = Math.round(timeLimitMs / MS_PER_SECOND)
+  console.error(`Failed to update indexes while ${step}: no answer within ${seconds} s`)
+  process.exit(UNREACHABLE_EXIT_CODE)
+}, timeLimitMs).unref()
 
 try {
   step = 'connecting'
   const client = new MongoClient(uri)
+  client.on('serverHeartbeatSucceeded', ({ connectionId }) => answered.add(connectionId))
   await client.connect()
   step = 'opening the database'
   const db = client.db(dbName)
