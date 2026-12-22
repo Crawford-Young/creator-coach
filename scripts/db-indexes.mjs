@@ -2,7 +2,7 @@
 // Standalone ops script — creates the production MongoDB indexes, then drops
 // the superseded ones. Safe to rerun.
 // Invoke via `just db-indexes` (node --env-file=.env scripts/db-indexes.mjs).
-// Production deploys run it too (scripts/deploy-indexes.mjs), so it changes
+// Production deploys can run it too (scripts/deploy-indexes.mjs), so it changes
 // indexes and creates missing collections, never documents, and its output
 // (a build log) holds no connection details or stored values.
 // The index lists live in src/db/index-specs.mjs, shared with the app and tests.
