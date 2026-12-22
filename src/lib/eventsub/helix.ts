@@ -16,7 +16,7 @@ export const RAID_SUBSCRIPTION_TYPE = 'channel.raid'
 const RAID_SUBSCRIPTION_VERSION = '1'
 // Ten thousand subscriptions at Twitch's 100 a page.
 const LIST_MAX_PAGES = 100
-// Covers the token, the call and its one retry: sign-in and the daily cron wait on this.
+// Covers the token, the call and its one retry: the daily cron waits on this.
 const REQUEST_TIMEOUT_MS = 10_000
 const LIVE_STATUSES = ['enabled', 'webhook_callback_verification_pending'] as const
 const HTTP_UNAUTHORIZED = 401

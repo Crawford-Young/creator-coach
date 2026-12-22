@@ -57,6 +57,16 @@ describe('classifyIngestError', () => {
     expect(classifyIngestError(realZodError())).toBe('envelope_invalid')
   })
 
+  it('maps a request that ran out of time to api_error', async () => {
+    const signal = AbortSignal.timeout(0)
+    await new Promise((resolve) => signal.addEventListener('abort', resolve))
+    expect(classifyIngestError(signal.reason)).toBe('api_error')
+  })
+
+  it('maps any other abort to internal_error', () => {
+    expect(classifyIngestError(AbortSignal.abort().reason)).toBe('internal_error')
+  })
+
   it('maps a plain Error to internal_error', () => {
     expect(classifyIngestError(new Error('secret detail'))).toBe('internal_error')
   })

@@ -20,6 +20,7 @@ import { reportError } from '@/lib/report-error'
 import { seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
 
 const ROUTE = '/eventsub/subscriptions'
+const SIXTY_DAYS_MS = 60 * 86_400_000
 const PENDING = 'webhook_callback_verification_pending'
 const FINGERPRINT = expect.stringMatching(/^[0-9a-f]{16}$/) as string
 
@@ -104,6 +105,7 @@ beforeEach(() => {
 afterEach(async () => {
   await collections().platformAccounts.deleteMany({ _id: { $in: seeded.splice(0) } })
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe('checkRaidSubscriptions', () => {
@@ -297,6 +299,8 @@ describe('checkRaidSubscriptions', () => {
   })
 
   it('puts one time limit on a call, its new app token and its retry', async () => {
+    // Past any app token an earlier test left in memory, so the first call needs a new one.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + SIXTY_DAYS_MS })
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     helix.on(`GET ${ROUTE}`, () => ({ status: 401, body: {} }))
     await checkRaidSubscriptions()
@@ -304,8 +308,8 @@ describe('checkRaidSubscriptions', () => {
     const limit = timeout.mock.results[0]!.value as AbortSignal
     timeout.mockRestore()
     const signals = vi.mocked(fetch).mock.calls.map(([, init]) => init?.signal)
-    // Up to four: the cached app token may have made the first token call needless.
-    expect(signals.length).toBeGreaterThanOrEqual(3)
+    // Token, call, new token, retry.
+    expect(signals).toHaveLength(4)
     expect(signals.every((signal) => signal === limit)).toBe(true)
   })
 
