@@ -59,7 +59,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just lint`                  | ESLint + Prettier check                                                                                                                                                                            |
 | `just typecheck`             | TypeScript type check                                                                                                                                                                              |
 | `just build-check`           | `next build` with placeholder env (no `.env` needed); CI gate                                                                                                                                      |
-| `just check`                 | Run all checks (lint, typecheck, test, e2e)                                                                                                                                                        |
+| `just check`                 | Run all checks (lint, typecheck, test, build-check, e2e)                                                                                                                                           |
 | `just db-indexes`            | Create MongoDB indexes (reads `.env`)                                                                                                                                                              |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
