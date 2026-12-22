@@ -1,5 +1,6 @@
 import { createEnv } from '@t3-oss/env-nextjs'
 import { z } from 'zod'
+import { DEFAULT_DB_NAME } from '@/db/indexes'
 
 export const env = createEnv({
   server: {
@@ -8,7 +9,7 @@ export const env = createEnv({
     MONGODB_URI: z
       .string()
       .regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI'),
-    MONGODB_DB: z.string().min(1).default('creator-coach'),
+    MONGODB_DB: z.string().min(1).default(DEFAULT_DB_NAME),
     AUTH_SECRET: z.string().min(1),
     AUTH_TWITCH_ID: z.string().min(1),
     AUTH_TWITCH_SECRET: z.string().min(1),

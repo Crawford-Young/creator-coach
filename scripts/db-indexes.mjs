@@ -2,12 +2,16 @@
 // Standalone ops script — creates the production MongoDB indexes, then drops
 // the superseded ones. Safe to rerun.
 // Invoke via `just db-indexes` (node --env-file=.env scripts/db-indexes.mjs).
+// Production deploys run it too (scripts/deploy-indexes.mjs), so it changes
+// indexes and creates missing collections, never documents, and its output
+// (a build log) holds no connection details or stored values.
 // The index lists live in src/db/index-specs.mjs, shared with the app and tests.
 // Keep this script and that module free of @t3-oss/env-nextjs and Next.js.
 
 import { MongoClient, MongoServerError } from 'mongodb'
 import {
   createIndexes,
+  DEFAULT_DB_NAME,
   METRIC_SNAPSHOTS_COLLECTION,
   METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
@@ -38,25 +42,38 @@ async function dropIndexIfPresent(collection, name) {
   }
 }
 
+/**
+ * What went wrong, without the driver's message: that can name the hosts, or
+ * hold the stored values that break a unique index.
+ *
+ * @param {unknown} error
+ * @returns {string}
+ */
+function describeError(error) {
+  if (!(error instanceof Error)) return 'unknown error'
+  const { code, codeName } = /** @type {{ code?: unknown, codeName?: unknown }} */ (error)
+  return [error.name, code, codeName].filter((part) => part !== undefined).join(' ')
+}
+
 const uri = process.env.MONGODB_URI
-const dbName = process.env.MONGODB_DB
+// Blank counts as unset, as in src/env.ts.
+const dbName = process.env.MONGODB_DB || DEFAULT_DB_NAME
 
 if (!uri) {
   console.error('MONGODB_URI is not set — aborting')
   process.exit(1)
 }
 
-if (!dbName) {
-  console.error('MONGODB_DB is not set — aborting')
-  process.exit(1)
-}
-
-const client = new MongoClient(uri)
+/** @type {MongoClient | undefined} */
+let client
+let step = 'connecting'
 
 try {
+  client = new MongoClient(uri)
   await client.connect()
   const db = client.db(dbName)
 
+  step = 'creating the time-series collection'
   // Native time-series collection, before any index: on a missing collection
   // the secondary index would auto-create it plain. createCollection throws on
   // an already existing collection, so this checks listCollections first.
@@ -71,16 +88,21 @@ try {
     console.log('metricSnapshots time-series collection already exists')
   }
 
-  await createIndexes(db, (name) => console.log(`${name} created`))
+  step = 'building indexes, before the first one'
+  await createIndexes(db, (name) => {
+    console.log(`${name} created`)
+    step = `building the index after ${name}`
+  })
   // Last, so the replacements already serve reads.
   for (const { collection, name } of SUPERSEDED_INDEXES) {
+    step = `dropping ${collection}.${name}`
     const dropped = await dropIndexIfPresent(db.collection(collection), name)
     const outcome = dropped ? 'dropped' : 'not present, nothing to drop'
     console.log(`${collection}.${name} ${outcome} (superseded)`)
   }
 } catch (error) {
-  console.error('Failed to update indexes:', error)
+  console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
   process.exitCode = 1
 } finally {
-  await client.close()
+  await client?.close()
 }
