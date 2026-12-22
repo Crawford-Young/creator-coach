@@ -19,7 +19,6 @@ export interface MetricView {
    * (watch time). `delta` is what tells the two apart.
    */
   readonly value: number
-  readonly unit?: string
   /**
    * Growth over the range for a point metric, or `null` when `value` is
    * already a range sum and no first-vs-last comparison is meaningful.
@@ -52,7 +51,6 @@ interface MetricSpec {
    */
   readonly key: MetricKey
   readonly label: string
-  readonly unit?: string
 }
 
 interface ChartSeriesSpec {
@@ -79,7 +77,7 @@ const CARD_METRICS: Readonly<Record<CardPlatform, readonly MetricSpec[]>> = {
   youtube: [
     { key: 'subscribers', label: 'Subscribers' },
     { key: 'views', label: 'Views' },
-    { key: 'watchTimeMin', label: 'Watch time', unit: 'min' },
+    { key: 'watchTimeMin', label: 'Watch minutes' },
   ],
 }
 
@@ -130,7 +128,6 @@ function toMetricViews(
     const base = {
       key: spec.key,
       label: spec.label,
-      unit: spec.unit,
       points: toChartPoints(series, platform, spec.key, rangeDays),
     }
     // The delta's own `kind` decides how to read it — no second lookup in

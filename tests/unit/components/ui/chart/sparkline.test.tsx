@@ -78,14 +78,21 @@ describe('Sparkline', () => {
     expect(Number(placeholder?.getAttribute('y1'))).toBe(12)
   })
 
-  it('a single-point segment renders a <circle> with numeric cx/cy', () => {
+  it('a lone reading is a round-capped dot, wider than a line', () => {
     const points = [point(0, null), point(DAY_MS, 10), point(2 * DAY_MS, null)]
     const { container } = render(<Sparkline points={points} color="red" />)
 
-    const circle = container.querySelector('circle')
-    expect(circle).toBeTruthy()
-    expect(Number.isFinite(Number(circle?.getAttribute('cx')))).toBe(true)
-    expect(Number.isFinite(Number(circle?.getAttribute('cy')))).toBe(true)
-    expect(container.querySelector('path')).toBeNull()
+    const dot = container.querySelector('path')
+    expect(dot).toHaveAttribute('stroke-linecap', 'round')
+    expect(dot).toHaveAttribute('stroke-width', '4')
+    expect(dot?.getAttribute('d')).not.toContain('NaN')
+  })
+
+  it('fills its column without thickening the line', () => {
+    const points = [point(0, 10), point(DAY_MS, 20)]
+    const { container } = render(<Sparkline points={points} color="red" />)
+
+    expect(container.querySelector('svg')).toHaveAttribute('preserveAspectRatio', 'none')
+    expect(container.querySelector('path')).toHaveAttribute('vector-effect', 'non-scaling-stroke')
   })
 })

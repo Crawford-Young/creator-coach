@@ -109,7 +109,7 @@ describe('makeScales', () => {
     expect(y.domain()[1]).toBeGreaterThan(y.domain()[0])
   })
 
-  it('an all-zero series pads around zero instead of producing a zero-height domain', () => {
+  it('an all-zero series pads upward only, since no metric is negative', () => {
     const segments: ChartPoint[][] = [
       [
         { t: 0, v: 0 },
@@ -119,7 +119,13 @@ describe('makeScales', () => {
 
     const { y } = makeScales(segments, 300, 150, 'extent')
 
-    expect(y.domain()).toEqual([-1, 1])
+    expect(y.domain()).toEqual([0, 1])
     expect(y.domain()[1]).toBeGreaterThan(y.domain()[0])
+  })
+
+  it('a flat negative series still pads both ways', () => {
+    const { y } = makeScales([[{ t: 0, v: -40 }]], 300, 150, 'extent')
+
+    expect(y.domain()).toEqual([-42, -38])
   })
 })
