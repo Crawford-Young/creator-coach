@@ -1,10 +1,11 @@
 // Preload for scripts/db-indexes.mjs (node --import): makes the MongoDB driver
 // fail with a fake address in its message, so a test can look for it in the output.
-import { Collection, MongoClient } from 'mongodb'
+import { Collection, Db, MongoClient } from 'mongodb'
 
 const MESSAGE = 'driver fault at mongodb+srv://someone:hunter2@db.example'
 const fault = process.env.DRIVER_FAULT
 const { close, connect } = MongoClient.prototype
+const { createCollection } = Db.prototype
 
 if (fault === 'close') {
   MongoClient.prototype.close = async function (...args) {
@@ -19,6 +20,12 @@ if (fault === 'close') {
   Collection.prototype.createIndex = () => new Promise(() => {})
 } else if (fault === 'kill') {
   if (process.argv[1]?.endsWith('db-indexes.mjs')) process.kill(process.pid, 'SIGKILL')
+} else if (fault === 'insert-first') {
+  // Another writer gets in between the script's check and its create.
+  Db.prototype.createCollection = async function (name, options) {
+    await this.collection(name).insertOne({ seenAt: new Date() })
+    return createCollection.call(this, name, options)
+  }
 } else {
   MongoClient.prototype.connect = async function (...args) {
     const client = await connect.apply(this, args)

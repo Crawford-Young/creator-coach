@@ -134,6 +134,11 @@ try {
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
     step = `creating ${name}`
     await createTimeseries(db, name, options)
+  }
+  step = 'checking the time-series collections again'
+  // An insert since the first check may have created one plain.
+  await assertTimeseriesCollections(db)
+  for (const { name } of TIMESERIES_COLLECTIONS) {
     console.log(`${name} time-series collection ready`)
   }
 

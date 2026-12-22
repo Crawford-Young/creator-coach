@@ -141,12 +141,15 @@ describe('scripts/db-indexes.mjs', () => {
     expect(output).not.toMatch(/private|mongodb:|127\.0\.0\.1/)
   })
 
-  it('creates metricSnapshots as a time-series collection, also when runs overlap', async () => {
-    await Promise.all([runScript(), runScript(), runScript()])
+  it.each(['metricSnapshots', 'channelSightings'])(
+    'creates %s as a time-series collection, also when runs overlap',
+    async (name) => {
+      await Promise.all([runScript(), runScript(), runScript()])
 
-    const [collection] = await db.listCollections({ name: 'metricSnapshots' }).toArray()
-    expect(collection).toHaveProperty('type', 'timeseries')
-  })
+      const [collection] = await db.listCollections({ name }).toArray()
+      expect(collection).toHaveProperty('type', 'timeseries')
+    },
+  )
 
   it('runs on an empty database, where there is nothing to drop', async () => {
     const output = await runScript()
@@ -180,6 +183,19 @@ describe('scripts/db-indexes.mjs', () => {
     expect(names.sort()).toEqual(['channelSightings:collection', 'contentItems:collection'])
     expect(await db.collection('channelSightings').countDocuments()).toBe(1)
     expect(await contentIndexNames()).toEqual(indexesBefore)
+  })
+
+  it('stops before any index when an insert makes a collection plain during the run', async () => {
+    const { code, output } = await run(SCRIPT, {
+      NODE_OPTIONS: `--import=${FAULTS}`,
+      DRIVER_FAULT: 'insert-first',
+    })
+
+    expect(code).toBe(1)
+    expect(output).toContain(
+      'while checking the time-series collections again: metricSnapshots, channelSightings: not a time-series collection',
+    )
+    expect(output).not.toMatch(/ready|created/)
   })
 })
 
