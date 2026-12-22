@@ -454,6 +454,13 @@ describe('what a failed read says', () => {
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 
+  it('does not ask for a new sign-in when Twitch cannot check the token', async () => {
+    const account = await seedReady()
+    helix.failValidation(503)
+    await expect(cancelRaidFor(account.creatorId)).resolves.toEqual(failure('failed'))
+    expect(helix.refreshes()).toBe(0)
+  })
+
   it('asks for a new sign-in when a read is refused after a refresh', async () => {
     const account = await seedReady()
     helix.on('GET /streams', () => REFUSED)

@@ -1,4 +1,5 @@
-const DIRECTION_MARKS = /\p{Bidi_Control}/gu
+// Direction marks, zero-width space, word joiner, and the invisible copies of ASCII ("tags").
+const HIDDEN = /[\p{Bidi_Control}\u{200B}\u{2060}\u{E0000}-\u{E007F}]/gu
 const CONTROLS_AND_SPACES = /[\p{Cc}\s]+/gu
 
 /**
@@ -6,5 +7,5 @@ const CONTROLS_AND_SPACES = /[\p{Cc}\s]+/gu
  * hide what is around it. Emoji joiners stay.
  */
 export function plainText(text: string): string {
-  return text.replace(DIRECTION_MARKS, '').replace(CONTROLS_AND_SPACES, ' ').trim()
+  return text.replace(HIDDEN, '').replace(CONTROLS_AND_SPACES, ' ').trim()
 }

@@ -3,7 +3,8 @@
 // Plain .mjs so plain node can import it (scripts/db-indexes.mjs,
 // tests/e2e/start-server.mjs) without TypeScript, @t3-oss/env or Next.
 // src/db/indexes.ts re-exports what the app and the test setup use:
-// TIMESERIES_COLLECTIONS, assertTimeseriesCollections and createIndexes.
+// DEFAULT_DB_NAME, TIMESERIES_COLLECTIONS, assertTimeseriesCollections and
+// createIndexes.
 
 /** @typedef {import('./indexes').IndexSpec} IndexSpec */
 

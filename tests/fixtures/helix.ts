@@ -40,6 +40,10 @@ export interface HelixStub {
   readonly on: (route: string, handler: HelixHandler) => void
   /** Token strings `/validate` rejects with 401. */
   readonly invalidTokens: Set<string>
+  /** Makes `/validate` answer every token with this status. */
+  readonly failValidation: (status: number) => void
+  /** The abort signal each `/validate` call carried, in order. */
+  readonly validationSignals: (AbortSignal | null)[]
   readonly refreshes: () => number
   /** The refresh token each refresh sent, in order. */
   readonly refreshTokensSent: string[]
@@ -50,6 +54,8 @@ export function stubHelix(): HelixStub {
   const calls: HelixCall[] = []
   const invalidTokens = new Set<string>()
   const refreshTokensSent: string[] = []
+  const validationSignals: (AbortSignal | null)[] = []
+  let validationStatus: number | undefined
   let refreshCount = 0
 
   vi.stubGlobal(
@@ -57,8 +63,10 @@ export function stubHelix(): HelixStub {
     vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
       const authorization = new Headers(init?.headers).get('Authorization')
       if (input === VALIDATE_URL) {
+        validationSignals.push(init?.signal ?? null)
         const token = authorization?.replace('OAuth ', '') ?? ''
-        return Response.json({}, { status: invalidTokens.has(token) ? HTTP_UNAUTHORIZED : HTTP_OK })
+        const status = invalidTokens.has(token) ? HTTP_UNAUTHORIZED : HTTP_OK
+        return Response.json({}, { status: validationStatus ?? status })
       }
       if (input === REFRESH_URL) {
         refreshCount += 1
@@ -96,6 +104,8 @@ export function stubHelix(): HelixStub {
     callsTo: (route) => calls.filter((call) => `${call.method} ${call.path}` === route),
     on: (route, handler) => void handlers.set(route, handler),
     invalidTokens,
+    failValidation: (status) => void (validationStatus = status),
+    validationSignals,
     refreshes: () => refreshCount,
     refreshTokensSent,
   }

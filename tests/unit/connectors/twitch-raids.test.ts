@@ -162,7 +162,7 @@ describe('getFollowedStreams', () => {
     expect(second!.query.get('after')).toBe('next')
   })
 
-  it('strips control and direction marks from the text a broadcaster wrote', async () => {
+  it('strips control, direction and invisible marks from the text a broadcaster wrote', async () => {
     const account = await seedTwitchAccount()
     helix.on('GET /streams/followed', () => ({
       body: {
@@ -170,7 +170,7 @@ describe('getFollowedStreams', () => {
           helixStream({
             user_name: '\u202EavoN\u202C',
             game_name: '\u2066Hades\u2069 II',
-            title: 'one\u0000\u001B two\nthree \u200Ffour\u061C',
+            title: 'one\u0000\u001B two\nthree \u200Ffo\u200Bur\u061C\u2060\u{E0068}\u{E0069}',
             tags: ['Eng\u200Elish', '\u202E'],
           }),
           // Emoji joiners are not direction marks.
@@ -366,6 +366,24 @@ describe('HelixSession', () => {
     expect(helix.refreshTokensSent).toEqual(['stored-refresh', 'next-refresh-1'])
   })
 
+  it.each([500, 503])(
+    'blames Twitch, not the token, when validation answers %i',
+    async (status) => {
+      const account = await seedTwitchAccount()
+      helix.failValidation(status)
+      await expect(queueRaid(account, '501')).rejects.toEqual(new TwitchApiError(status))
+      expect(helix.refreshes()).toBe(0)
+      expect(helix.calls).toHaveLength(0)
+    },
+  )
+
+  it('reads a 429 from validation as a rate limit', async () => {
+    const account = await seedTwitchAccount()
+    helix.failValidation(429)
+    await expect(queueRaid(account, '501')).rejects.toBeInstanceOf(TwitchRateLimitError)
+    expect(helix.refreshes()).toBe(0)
+  })
+
   it('shares one token across parallel calls, refreshing an expired one once', async () => {
     const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
     helix.on('GET /streams', () => ({ body: { data: [] } }))
@@ -410,6 +428,7 @@ describe('HelixSession', () => {
         name: 'TimeoutError',
       })
       expect(timeout).toHaveBeenCalledExactlyOnceWith(TIMEOUT_MS)
+      expect(helix.validationSignals).toEqual([controller.signal])
     })
 
     const limitedFor = (waitMs: number): void =>

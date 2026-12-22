@@ -200,6 +200,13 @@ describe('getFitSentences: the answer', () => {
     expect(result).toEqual({ s1: 'Good fit.' })
   })
 
+  it('strips the marks that can hide or reorder text', async () => {
+    const { getFitSentences } = await loadModule()
+    reply = () => sentences({ s1: 'Good\u202E fi\u200Bt.' })
+    const result = await getFitSentences(await seedCreator(), [candidate('s1')])
+    expect(result).toEqual({ s1: 'Good fit.' })
+  })
+
   it('flattens whitespace and truncates a long sentence', async () => {
     const { getFitSentences } = await loadModule()
     reply = () => sentences({ s1: `two\n lines ${'y'.repeat(500)}` })

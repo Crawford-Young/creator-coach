@@ -9,7 +9,7 @@
 ## Error reporting and hosting (GCP move)
 
 - **`reportError` (`src/lib/report-error.ts`) is the one seam for handled errors** (report, then skip). Sentry was dropped ahead of the GCP move; `reportError` logs at `error` through Pino, which Cloud Logging and Error Reporting read on Cloud Run. Wire a reporting client in there, never at call sites. Tests mock `@/lib/report-error`.
-- **Hosting:** production is still Vercel. `apphosting.yaml` prepares Firebase App Hosting (Cloud Run underneath). Vercel's cron (`vercel.json`) has no App Hosting equivalent: at cutover, create a Cloud Scheduler job that sends `GET /api/cron/daily-ingest` daily at 06:00 UTC with `Authorization: Bearer <CRON_SECRET>`, then delete `vercel.json`. Its `buildCommand` updates the production indexes, so give App Hosting an equivalent build step first. `engines.node` is `>=22.22.1`, the lint-staged floor; `@types/node` stays on the same major as that floor.
+- **Hosting:** production is still Vercel. `apphosting.yaml` prepares Firebase App Hosting (Cloud Run underneath). Vercel's cron (`vercel.json`) has no App Hosting equivalent: at cutover, create a Cloud Scheduler job that sends `GET /api/cron/daily-ingest` daily at 06:00 UTC with `Authorization: Bearer <CRON_SECRET>`, then delete `vercel.json`. Its `buildCommand` updates the production indexes, so give App Hosting an equivalent build step first. A rollout needs every secret `apphosting.yaml` names to exist, the optional `anthropic-api-key` included. `engines.node` is `>=22.22.1`, the lint-staged floor; `@types/node` stays on the same major as that floor.
 
 ## Data layer conventions
 

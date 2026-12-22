@@ -378,6 +378,14 @@ describe('loadRaidFinder: failures', () => {
     },
   )
 
+  it('is unavailable, not signed out, when Twitch cannot check the token', async () => {
+    const account = await seedTwitchAccount()
+    serve(account, { own: {} })
+    helix.failValidation(503)
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+    expect(reportError).toHaveBeenCalledTimes(1)
+  })
+
   it('does not report a dead refresh token a second time', async () => {
     const account = await seedTwitchAccount({
       tokenExpiresAt: new Date(0),

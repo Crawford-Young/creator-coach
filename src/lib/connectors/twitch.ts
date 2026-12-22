@@ -196,12 +196,16 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
   return response.json()
 }
 
+/** Only a 401 speaks about the token; any other failure is Twitch's, and thrown as such. */
 async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<boolean> {
   const response = await fetch(TWITCH_VALIDATE_URL, {
     headers: { Authorization: `OAuth ${accessToken}` },
     signal,
   })
-  return response.ok
+  if (response.status === HTTP_UNAUTHORIZED) return false
+  if (response.status === HTTP_TOO_MANY_REQUESTS) throw new TwitchRateLimitError()
+  if (!response.ok) throw new TwitchApiError(response.status)
+  return true
 }
 
 interface TokenLease {

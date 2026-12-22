@@ -27,7 +27,6 @@ import { reportError } from '@/lib/report-error'
 
 const HTTP_UNAUTHORIZED = 401
 const MAX_LISTED = 100
-// Twitch's countdown is 90 seconds; past this a queued raid has fired or lapsed.
 
 /** One listed row. Name, title, tags and category are untrusted text. */
 export interface RaidCandidate {
