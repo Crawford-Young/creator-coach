@@ -35,7 +35,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    - The production environment has `MONGODB_URI`, `AUTH_SECRET`, `AUTH_TWITCH_ID`, `AUTH_TWITCH_SECRET` and `TOKEN_ENC_KEY`.
    - `AUTH_URL` and `NEXTAUTH_URL` are absent: Auth.js reads the host from the request. An old value sends people back to a host that does not have their cookies. Outside Vercel, also set `AUTH_TRUST_HOST=true`.
 
-   A failed sign-in returns to `/signin` with a reason and writes one `sign-in step failed` log line, with the step and the error's name and code.
+   A failed sign-in returns to `/signin` with a reason and writes one `sign-in step failed` log line, with the step and the error's name and code. When Twitch refused the request the line ends with its HTTP status: 403 usually means a wrong `AUTH_TWITCH_SECRET`, 400 a redirect address or code Twitch did not accept.
 
    Blank lines in `.env` (`KEY=`) are treated as **unset**, not empty strings — env validation (`src/env.ts`) uses `emptyStringAsUndefined`, so optional vars can stay blank without failing startup.
 

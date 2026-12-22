@@ -35,6 +35,7 @@ const STEP_BY_TYPE: ReadonlyMap<string, AuthStep> = new Map([
 interface ErrorDetails {
   readonly type?: unknown
   readonly code?: unknown
+  readonly status?: unknown
   readonly cause?: unknown
 }
 
@@ -56,10 +57,23 @@ function chainOf(error: unknown): readonly Error[] {
   return chain
 }
 
+/**
+ * The HTTP status of a request that was refused. The OAuth library puts it on
+ * the error, or leaves the whole response as the cause when its body has no
+ * `error` field. Twitch: 403 is a wrong client secret, 400 a bad code or address.
+ */
+function statusOf(error: Error): number | null {
+  const { cause, status } = error as ErrorDetails
+  if (cause instanceof Response) return cause.status
+  return typeof status === 'number' ? status : null
+}
+
 function nameOf(error: Error): string {
   const { code } = error as ErrorDetails
   const isSafe = typeof code === 'number' || (typeof code === 'string' && SAFE_CODE.test(code))
-  return `${authType(error) ?? error.name}${isSafe ? ` ${code}` : ''}`
+  return [authType(error) ?? error.name, isSafe ? code : null, statusOf(error)]
+    .filter((part) => part !== null)
+    .join(' ')
 }
 
 /** Errors already written, so that Auth.js reporting one again adds no line. */
@@ -67,7 +81,8 @@ const written = new WeakSet<Error>()
 
 /**
  * Writes one line for a failed sign-in step: the step and the errors' names and
- * codes. Never a message, which can hold tokens, emails, ids or the database URI.
+ * codes, plus the HTTP status of a refused request. Never a message, which can
+ * hold tokens, emails, ids or the database URI.
  */
 export function logStepFailure(step: AuthStep, error: unknown): void {
   const chain = chainOf(error)
@@ -81,7 +96,7 @@ export function logAuthError(error: Error): void {
   // src/lib/auth-adapter.ts has already named its step.
   if (chainOf(error).some((link) => written.has(link))) return
   const type = authType(error)
-  // Auth.js throws only typed errors, except when reaching Twitch to start a sign-in.
+  // Untyped errors come from reaching Twitch to start a sign-in, or from a malformed request.
   logStepFailure(
     type === null ? 'start-sign-in' : (STEP_BY_TYPE.get(type) ?? 'configuration'),
     error,

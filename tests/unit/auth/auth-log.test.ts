@@ -28,6 +28,36 @@ describe('logStepFailure', () => {
     ])
   })
 
+  it.each([
+    ['a wrong client secret', 403, 'ResponseBodyError OAUTH_RESPONSE_BODY_ERROR 403'],
+    ['a refused redirect address', 400, 'ResponseBodyError OAUTH_RESPONSE_BODY_ERROR 400'],
+    ['text', '403 a@b.test', 'ResponseBodyError OAUTH_RESPONSE_BODY_ERROR'],
+  ])('adds the HTTP status Twitch answered with: %s', (_label, status, expected) => {
+    const error = Object.assign(new Error('secret message'), {
+      name: 'ResponseBodyError',
+      code: 'OAUTH_RESPONSE_BODY_ERROR',
+      status,
+    })
+
+    logStepFailure('oauth-callback', error)
+
+    expect(errorLog.mock.calls[0]?.[0]).toEqual({ step: 'oauth-callback', errors: [expected] })
+  })
+
+  it('reads the status off the response when that is all the error carries', () => {
+    const error = Object.assign(
+      new Error('secret message', { cause: new Response('secret', { status: 403 }) }),
+      { name: 'OperationProcessingError', code: 'OAUTH_RESPONSE_IS_NOT_CONFORM' },
+    )
+
+    logStepFailure('oauth-callback', error)
+
+    expect(errorLog.mock.calls[0]?.[0]).toEqual({
+      step: 'oauth-callback',
+      errors: ['OperationProcessingError OAUTH_RESPONSE_IS_NOT_CONFORM 403'],
+    })
+  })
+
   it('stops following causes that point back at themselves', () => {
     const error = new Error('loop')
     error.cause = error
