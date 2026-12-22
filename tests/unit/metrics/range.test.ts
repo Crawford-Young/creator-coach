@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_ITEM_RANGE,
   DEFAULT_RANGE,
+  MS_PER_DAY,
   parseRange,
   RANGE_PARAM,
   RANGE_PRESETS,
@@ -16,6 +17,12 @@ import {
 // wall-clock time N days back, so the boundary DAY is partially covered and
 // still belongs on the axis.
 const NOW = new Date('2026-08-11T13:45:00.000Z')
+
+describe('MS_PER_DAY', () => {
+  it('is one UTC day in milliseconds, the constant every day computation shares', () => {
+    expect(MS_PER_DAY).toBe(24 * 60 * 60 * 1000)
+  })
+})
 
 describe('rangeStart', () => {
   it('returns null for the all-time range, so no capturedAt filter is applied', () => {

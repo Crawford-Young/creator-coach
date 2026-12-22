@@ -1,11 +1,11 @@
 import { z } from 'zod'
+import { MS_PER_DAY } from '@/lib/metrics/range'
 import { reportError } from '@/lib/report-error'
 import { collections, type MetricSnapshotDoc, type PlatformAccountDoc } from '@/db'
 import { getFreshGoogleToken } from './token-refresh'
 
 const YOUTUBE_ANALYTICS_API_BASE = 'https://youtubeanalytics.googleapis.com/v2'
 const HTTP_UNAUTHORIZED = 401
-const MS_PER_DAY = 86400000
 
 // The Analytics API keeps revising the most recent days' figures for a few
 // days after each day closes (no exact number is documented). metricSnapshots

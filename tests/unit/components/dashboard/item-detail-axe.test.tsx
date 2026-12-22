@@ -11,7 +11,7 @@ import {
   YOUTUBE_ITEM_SERIES,
 } from '../../../fixtures/item-detail'
 
-vi.mock('next/navigation', () => ({ usePathname: () => `/content/${YOUTUBE_ITEM.id}` }))
+vi.mock('next/navigation', () => ({ usePathname: () => '/content/64b000000000000000000002' }))
 
 async function violationIds(container: HTMLElement): Promise<string[]> {
   const results = await axe(container)

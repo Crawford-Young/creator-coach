@@ -28,7 +28,8 @@ export const DEFAULT_ITEM_RANGE: RangePreset = '30d'
  */
 export const RANGE_PARAM = 'range'
 
-const MS_PER_DAY = 86400000
+/** One UTC day. Here because this module is pure: any surface can import it. */
+export const MS_PER_DAY = 86400000
 const DAY_KEY_LENGTH = 10 // 'YYYY-MM-DD'
 
 const RANGE_DAYS: Record<Exclude<RangePreset, 'all'>, number> = {

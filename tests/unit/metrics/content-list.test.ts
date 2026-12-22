@@ -382,6 +382,28 @@ describe('listContent', () => {
       expect(rows.map((row) => row.id)).not.toContain(oldest._id.toHexString())
     })
 
+    // Items sharing a publish time straddle the bound: without a unique
+    // tiebreak which of them the window keeps is up to the query plan.
+    it('breaks publish-time ties at the bound by id, highest first', async () => {
+      const creatorId = newCreatorId()
+      await insertMany(creatorId, CONTENT_LIST_LIMIT - 2)
+      const sharedInstant = new Date('2020-01-01T00:00:00Z')
+      const tied: ContentItemDoc[] = []
+      // Inserted in ascending id order, the opposite of the wanted order.
+      for (let index = 0; index < 4; index += 1) {
+        tied.push(await insertItem(creatorId, { publishedAt: sharedInstant }))
+      }
+      const [first, second, third, fourth] = tied.map((doc) => doc._id.toHexString())
+
+      const { rows, truncated } = await listContent(creatorId, NEWEST_FIRST)
+
+      expect(truncated).toBe(true)
+      expect(rows.slice(-2).map((row) => row.id)).toEqual([fourth, third])
+      const ids = rows.map((row) => row.id)
+      expect(ids).not.toContain(first)
+      expect(ids).not.toContain(second)
+    })
+
     // The filter runs in the database before the bound, so a narrow filter
     // reaches items older than the unfiltered window.
     it('applies the filters before the bound', async () => {

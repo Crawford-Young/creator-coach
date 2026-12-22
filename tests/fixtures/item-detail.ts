@@ -6,7 +6,6 @@ export const ITEM_NOW = Date.UTC(2026, 7, 10, 12)
 
 export function contentDetail(overrides: Partial<ContentDetail> = {}): ContentDetail {
   return {
-    id: '64b000000000000000000002',
     platform: 'youtube',
     type: 'video',
     externalId: 'abc',
@@ -22,7 +21,6 @@ export function contentDetail(overrides: Partial<ContentDetail> = {}): ContentDe
 export const YOUTUBE_ITEM: ContentDetail = contentDetail()
 
 export const TWITCH_ITEM: ContentDetail = contentDetail({
-  id: '64b000000000000000000001',
   platform: 'twitch',
   type: 'vod',
   externalId: '1',

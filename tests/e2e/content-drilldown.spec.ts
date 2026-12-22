@@ -15,6 +15,7 @@ const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 3
 // First navigation pays the dev-mode compile of the drill-down module graph.
 const FILE_TIMEOUT_MS = 60_000
+const OK_STATUS = 200
 const NOT_FOUND_STATUS = 404
 const ITEM_PATH = /\/content\/[0-9a-f]{24}$/
 
@@ -59,7 +60,10 @@ async function itemHref(page: Page, title: string): Promise<string> {
   return href
 }
 
-/** Another creator's item id, read through that creator's own session. */
+/**
+ * Another creator's item id, read through that creator's own session, where it
+ * must load: only then does a 404 for someone else prove tenant scoping.
+ */
 async function foreignItemHref(browser: Browser): Promise<string> {
   const context = await browser.newContext({ baseURL: BASE_URL })
   try {
@@ -73,7 +77,11 @@ async function foreignItemHref(browser: Browser): Promise<string> {
       publishedAt: new Date('2026-07-05T18:00:00.000Z'),
     })
     await authenticate(context, sessionToken)
-    return await itemHref(await context.newPage(), 'Someone else’s video')
+    const ownerPage = await context.newPage()
+    const href = await itemHref(ownerPage, 'Someone else’s video')
+    const response = await ownerPage.goto(href)
+    expect(response?.status(), 'the owner’s own item').toBe(OK_STATUS)
+    return href
   } finally {
     await context.close()
   }
@@ -117,7 +125,7 @@ test('opens a YouTube item from the content table with its detail and charts', a
     'page',
   )
   // The sidebar keeps the section lit.
-  await expect(page.getByRole('link', { name: 'Content' }).first()).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'Content', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   )
