@@ -33,6 +33,14 @@
 - **Multi-id request params are chunked at the provider's page size** (Twitch `HELIX_PAGE_SIZE` 100, YouTube `YT_VIDEOS_BATCH_SIZE` 50) — unchunked >limit requests silently truncate (T7 review Major).
 - **Cron surfaces**: `/api/cron/daily-ingest` (Vercel cron, `vercel.json`) and `/api/cron/live-poll` (no scheduler since 2026-08-21 — the GH Actions live-poll workflow was removed after failing on every run with `APP_URL` unset; the route stays for manual/future scheduling, and the LIVE badge is dormant until one exists). Both guarded by `Authorization: Bearer <CRON_SECRET>` with a constant-time compare (sha256 digests + `timingSafeEqual`). Routes stay thin — logic lives in `src/lib/ingest/`. Per-account failures, and a failed index step, surface in the cron JSON only as a closed `IngestErrorCode` (`src/lib/ingest/error-code.ts`, `classifyIngestError`); raw error messages never leave the process — new error classes get a classifier branch and a test.
 
+## Raid finder (#40)
+
+- **Score weights live in `src/lib/raids/score.ts`**, as named constants in a pure module that client code may import. Tune them there; `finder.ts` and `sentences.ts` reach server env, so client code takes only `import type` from them.
+- **Queued is not raided.** A 200 from `POST /helix/raids` means Twitch accepted the raid, not that it fired (only the Channel Raid EventSub event says that, #42). `raidLog.startedAt` is the queue time, and copy says "started a raid", never "raided". Canceled rows count for nothing.
+- **The raid endpoints never retry a 429**: their limit is 10 requests per 10 minutes, so a retry spends another of the ten. Every read shares one `HelixSession` per page open.
+- **`channelSightings` feeds the collab finder (#41)**: one row per listed channel per page open. A failed write is reported and the page still renders.
+- **Fit sentences degrade to chips**: `getFitSentences` never rejects, and a missing key, timeout or bad answer means no sentence, not an error state. Reports carry only a kind and a status. Channel names, titles and tags are strangers' text: they go to Claude as length-capped JSON, and the answer renders as plain text only.
+
 ## Test conventions
 
 - **Unit tests share one memory server, unique IDs per test**: suites connect to a shared `mongodb-memory-server` and isolate by generating fresh ObjectIds/userIds per test — never by wiping collections between tests (parallel files share the db).
