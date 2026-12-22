@@ -19,8 +19,8 @@ import ts from 'typescript'
 //   declaration or a `const`, local or imported from any module;
 // - a function, a variable or the default export declared in a module whose
 //   top-level banner is 'use server';
-// - `.bind(...)` on either, unless a bound argument holds a function that is
-//   not itself a Server Action: Flight serializes the arguments too;
+// - `.bind(...)` on either, when each bound argument is itself a Server Action
+//   or function-free data: Flight serializes the arguments too;
 // - a `const` alias of any of these (`const save = saveDraft`,
 //   `const b = act.bind(null, id)`), chained or imported.
 // Parentheses, `as`, `satisfies` and `!` around a value are looked through.
@@ -52,7 +52,9 @@ import ts from 'typescript'
 // - through a spread attribute (`<form {...{ action }} />`), inside an object
 //   prop, or as a JSX child;
 // - through a destructured binding, a property of an object, a `let` or `var`
-//   (either may be reassigned), or a conditional alias;
+//   declared outside a 'use server' module (either may be reassigned), or a
+//   conditional alias;
+// - inside an object or array bound as an argument (`act.bind(null, [other])`);
 // - as a default-exported arrow with its own directive (`export default async
 //   () => { 'use server' }`; a default-exported function declaration is fine);
 // - as an overloaded declaration: only the first signature, which has no body,
