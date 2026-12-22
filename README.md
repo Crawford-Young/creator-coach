@@ -32,6 +32,8 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 
    Blank lines in `.env` (`KEY=`) are treated as **unset**, not empty strings — env validation (`src/env.ts`) uses `emptyStringAsUndefined`, so optional vars can stay blank without failing startup.
 
+   On Atlas, **Network Access must allow the addresses the app connects from**. Vercel's change, so a deployment there needs `0.0.0.0/0` with a strong database password, unless the plan has static egress addresses. A blocked address shows in the log as `ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR` on the `Database unreachable` line.
+
 2. Install dependencies:
 
    ```bash

@@ -9,7 +9,7 @@ import { env } from '@/env'
 // @auth/mongodb-adapter declares `mongodb: ^6` as its peer, and this repo runs
 // driver 7. The adapter is what stands between a sign-in and a session, so every
 // method database-strategy Auth.js calls runs here against a real server.
-const adapter = MongoDBAdapter(getClient(), { databaseName: env.MONGODB_DB })
+const adapter = MongoDBAdapter(getClient, { databaseName: env.MONGODB_DB })
 
 const SESSION_LIFETIME_MS = 60_000
 

@@ -7,7 +7,7 @@ import { provisionCreator } from '@/lib/provision'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
 
 export const authConfig: NextAuthConfig = {
-  adapter: MongoDBAdapter(getClient(), { databaseName: env.MONGODB_DB }),
+  adapter: MongoDBAdapter(getClient, { databaseName: env.MONGODB_DB }),
   providers: [
     Twitch({
       clientId: env.AUTH_TWITCH_ID,
