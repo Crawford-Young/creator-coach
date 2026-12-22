@@ -13,7 +13,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 - **Platform connectors**: Twitch Helix + YouTube Data/Analytics ingestion (see below)
 - **Error monitoring**: `reportError` (`src/lib/report-error.ts`) logs via Pino; on GCP that is Cloud Logging / Error Reporting
 - **Testing**: Vitest + Playwright (E2E on `mongodb-memory-server`); Storybook for `src/components/ui/**`
-- **Deployment**: Vercel
+- **Deployment**: Vercel. Only `main` and `preview/**` branches deploy (`vercel.json`).
 
 ## Getting Started
 
@@ -30,7 +30,16 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    | `CRON_SECRET`                           | Bearer token guarding `/api/cron/*` — `openssl rand -base64 32`. Also a Vercel env var at deploy.                                                                                                                                                                                                                                                                                                                               |
    | `NEXT_PUBLIC_APP_URL`                   | Your app URL                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
+   **Twitch sign-in on a deployed site.** Three things have to match, and only the owner can check them:
+   - In the Twitch developer console, the app's OAuth Redirect URL is exactly `https://<host>/api/auth/callback/twitch`, with the host people open in the browser. A preview deployment has its own host, so its sign-in fails unless that URL is added too.
+   - The production environment has `MONGODB_URI`, `AUTH_SECRET`, `AUTH_TWITCH_ID`, `AUTH_TWITCH_SECRET` and `TOKEN_ENC_KEY`.
+   - `AUTH_URL` and `NEXTAUTH_URL` are absent: Auth.js reads the host from the request. An old value sends people back to a host that does not have their cookies. Outside Vercel, also set `AUTH_TRUST_HOST=true`.
+
+   A failed sign-in returns to `/signin` with a reason and writes one `sign-in step failed` log line, with the step and the error's name and code. When Twitch refused the request the line ends with its HTTP status: 403 usually means a wrong `AUTH_TWITCH_SECRET`, 400 a redirect address or code Twitch did not accept.
+
    Blank lines in `.env` (`KEY=`) are treated as **unset**, not empty strings — env validation (`src/env.ts`) uses `emptyStringAsUndefined`, so optional vars can stay blank without failing startup.
+
+   On Atlas, **Network Access must allow the addresses the app connects from**. Vercel's change, so a deployment there needs `0.0.0.0/0` with a strong database password, unless the plan has static egress addresses. A blocked address shows in the log as `ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR` on the `Database unreachable` line.
 
 2. Install dependencies:
 

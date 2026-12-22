@@ -11,7 +11,7 @@ import { collections, type CreatorDoc } from '@/db'
 
 const mockAuth = auth as unknown as ReturnType<typeof vi.fn>
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => vi.resetAllMocks())
 
 describe('requireCreator', () => {
   it('throws UnauthorizedError when auth() returns null (unauthenticated)', async () => {
@@ -22,13 +22,18 @@ describe('requireCreator', () => {
     await expect(rejection).rejects.toThrow('Not authenticated')
   })
 
-  it('throws UnauthorizedError when session exists but no creator doc found', async () => {
+  it.each([
+    ['Streamer', 'Streamer'],
+    [null, 'Creator'],
+  ])('creates the missing creator of a signed-in user named %s, once', async (name, saved) => {
     const userId = randomUUID()
-    mockAuth.mockResolvedValueOnce({ user: { id: userId } })
+    mockAuth.mockResolvedValue({ user: { id: userId, name } })
 
-    const rejection = requireCreator()
-    await expect(rejection).rejects.toThrow(UnauthorizedError)
-    await expect(rejection).rejects.toThrow('No creator tenant for user')
+    const creator = await requireCreator()
+
+    expect(creator).toMatchObject({ userId, displayName: saved })
+    expect(await requireCreator()).toEqual(creator)
+    expect(await collections().creators.countDocuments({ userId })).toBe(1)
   })
 
   it('returns the mapped creator when authenticated and creator doc exists', async () => {

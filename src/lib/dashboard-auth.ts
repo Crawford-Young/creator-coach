@@ -5,14 +5,10 @@ import { collections, toCreator, type Creator } from '@/db'
 // Dashboard-lane sibling of requireCreator (src/lib/tenant.ts): redirects
 // instead of throwing, since callers here are pages, not server actions.
 //
-// It does NOT compose requireCreator, and the reason is the failure taxonomy,
-// not redirect() mechanics: requireCreator throws the SAME UnauthorizedError
-// for "no session" and "no creator tenant", differing only in message. The
-// dashboard has to send those two to different places (/signin vs /onboarding),
-// so composing it would mean branching on an error message string — a contract
-// nothing enforces. Splitting the checks here keeps each destination tied to
-// the condition that earns it. Cost: the session + creator lookup is duplicated
-// from tenant.ts; keep the two in step by hand.
+// It does NOT compose requireCreator, which creates a missing creator: a page
+// view should not write. Someone without one goes to /onboarding, whose own
+// requireCreator call creates it. Cost: the session + creator lookup is
+// duplicated from tenant.ts; keep the two in step by hand.
 //
 // No try/catch anywhere in this function: redirect() signals by throwing
 // NEXT_REDIRECT, so a catch straddling it could swallow the redirect.

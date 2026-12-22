@@ -1,5 +1,12 @@
-import { MongoClient, MongoServerError, type Db, type Collection, type ObjectId } from 'mongodb'
+import {
+  MongoServerError,
+  type Collection,
+  type Db,
+  type MongoClient,
+  type ObjectId,
+} from 'mongodb'
 import { env } from '@/env'
+import { createClient } from '@/db/client'
 import { createIndexes, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
@@ -100,9 +107,18 @@ export interface MetricSnapshotDoc {
 
 const globalForMongo = globalThis as unknown as { mongoClient?: MongoClient }
 
+// The driver closes a client's topology for good when its first server
+// selection fails, and every later call on that client fails at once even with
+// the database back. A closed client therefore leaves the cache, and the next
+// call here gets a new one. Losing a server after a good connect closes nothing.
 export function getClient(): MongoClient {
-  globalForMongo.mongoClient ??= new MongoClient(env.MONGODB_URI)
-  return globalForMongo.mongoClient
+  if (globalForMongo.mongoClient) return globalForMongo.mongoClient
+  const client = createClient(env.MONGODB_URI)
+  client.once('topologyClosed', () => {
+    if (globalForMongo.mongoClient === client) globalForMongo.mongoClient = undefined
+  })
+  globalForMongo.mongoClient = client
+  return client
 }
 
 export function getDb(): Db {
