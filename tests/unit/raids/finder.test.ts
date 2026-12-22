@@ -290,14 +290,17 @@ describe('loadRaidFinder: rows', () => {
 
     afterEach(() => fresh.dropDatabase())
 
-    it('creates it as time-series before the first write', async () => {
+    // Being live writes a viewer count to metricSnapshots in the same page open.
+    it('creates both time-series collections before the first write', async () => {
       const account = await seedTwitchAccount()
       serve(account, { own: {}, followed: [stream('501')] })
       await loadReady(account)
-      expect(await fresh.listCollections({ name: 'channelSightings' }).toArray()).toMatchObject([
-        { type: 'timeseries' },
-      ])
-      expect(await fresh.collection('channelSightings').countDocuments()).toBe(1)
+      for (const name of ['metricSnapshots', 'channelSightings']) {
+        expect(await fresh.listCollections({ name }).toArray()).toMatchObject([
+          { type: 'timeseries' },
+        ])
+        expect(await fresh.collection(name).countDocuments()).toBe(1)
+      }
       expect(reportError).not.toHaveBeenCalled()
     })
 

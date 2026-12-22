@@ -163,14 +163,26 @@ function buildPool(
   return [...pool.values()]
 }
 
+/**
+ * Creates the time-series collections this page writes to, before its first
+ * write: an insert into a missing one would create it plain, for good.
+ */
+async function prepareStorage(): Promise<boolean> {
+  try {
+    await ensureTimeseries()
+    return true
+  } catch (error) {
+    reportError(error)
+    return false
+  }
+}
+
 async function recordSightings(
   creatorId: string,
   streams: readonly LiveStream[],
   now: Date,
 ): Promise<void> {
   if (streams.length === 0) return
-  // An insert into a missing collection would create it plain, for good.
-  await ensureTimeseries()
   await collections().channelSightings.insertMany(
     streams.map((stream) => ({
       seenAt: now,
@@ -208,6 +220,7 @@ function toCandidate(
 async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<ReadyRaidFinder> {
   const { creatorId } = account
   const session = createHelixSession(account)
+  const canRecord = await prepareStorage()
   const [own, followed, history, excludedIds] = await Promise.all([
     recordOwnStream(account, session),
     getFollowedStreams(account, session),
@@ -238,7 +251,7 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   const listedStreams = listed.map((row) => row.stream)
   const [labels] = await Promise.all([
     orNull(getContentLabels(account, listedIds, session)),
-    orNull(recordSightings(creatorId, listedStreams, now)),
+    canRecord ? orNull(recordSightings(creatorId, listedStreams, now)) : null,
   ])
 
   return {
