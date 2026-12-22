@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { requireDashboardCreator } from '@/lib/dashboard-auth'
 import { listPlatformAccounts } from '@/lib/platform-accounts'
 import { queryChannelSeries } from '@/lib/metrics/query'
@@ -5,6 +6,8 @@ import { getLiveStatuses } from '@/lib/metrics/live'
 import { parseRange, RANGE_PARAM } from '@/lib/metrics/range'
 import { toSearchParams, type RawSearchParams } from '@/lib/search-params'
 import { DashboardOverview } from '@/components/dashboard/overview'
+
+export const metadata: Metadata = { title: 'Overview' }
 
 interface OverviewPageProps {
   readonly searchParams: Promise<RawSearchParams>

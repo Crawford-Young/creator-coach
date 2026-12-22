@@ -41,9 +41,19 @@ describe('PlatformCard', () => {
   })
 
   it('formats large values with thousands separators', () => {
-    render(<PlatformCard card={card({ metrics: [metric({ value: 1204350 })] })} />)
+    render(<PlatformCard card={card({ metrics: [metric({ value: 204350 })] })} />)
 
-    expect(screen.getByText('1,204,350')).toBeInTheDocument()
+    expect(screen.getByText('204,350')).toBeInTheDocument()
+  })
+
+  it.each([
+    [999_999, '999,999'],
+    [1_000_000, '1M'],
+    [12_345_678, '12.35M'],
+  ])('shortens %i, once it is too wide for its column', (value, shown) => {
+    render(<PlatformCard card={card({ metrics: [metric({ value })] })} />)
+
+    expect(screen.getByText(shown)).toBeInTheDocument()
   })
 
   it('labels a point metric’s change as range growth', () => {
@@ -68,7 +78,7 @@ describe('PlatformCard', () => {
 
   // P-14's second half: a summed metric must never render an arrow or an
   // "in range" growth figure, because its value already IS the range.
-  it('describes a summed metric as a range total, with its unit and no arrow', () => {
+  it('describes a summed metric as a range total, with no arrow', () => {
     render(
       <PlatformCard
         card={card({
@@ -78,9 +88,8 @@ describe('PlatformCard', () => {
           metrics: [
             metric({
               key: 'watchTimeMin',
-              label: 'Watch time',
+              label: 'Watch minutes',
               value: 270,
-              unit: 'min',
               delta: null,
             }),
           ],
@@ -88,8 +97,8 @@ describe('PlatformCard', () => {
       />,
     )
 
-    expect(screen.getByText('270 min')).toBeInTheDocument()
-    expect(screen.getByText('summed over range')).toBeInTheDocument()
+    expect(screen.getByText('270')).toBeInTheDocument()
+    expect(screen.getByText('Total in range')).toBeInTheDocument()
     expect(screen.queryByTestId('metric-trend-watchTimeMin')).not.toBeInTheDocument()
   })
 
@@ -118,20 +127,19 @@ describe('PlatformCard', () => {
     render(<PlatformCard card={card()} />)
 
     const frame = screen.getByTestId('metric-sparkline-followers')
-    expect(frame.querySelectorAll('circle')).toHaveLength(2)
-    expect(frame.querySelector('path')).toBeNull()
+    expect(frame.querySelectorAll('path[stroke-linecap="round"]')).toHaveLength(2)
   })
 
   it('badges a live Twitch channel with its current viewer count', () => {
     render(<PlatformCard card={card({ live: { live: true, ccv: 342 } })} />)
 
-    expect(screen.getByText(/live/i)).toHaveTextContent('LIVE 342 watching')
+    expect(screen.getByText(/live/i)).toHaveTextContent('Live, 342 watching')
   })
 
   it('badges a live channel with no reported viewer count', () => {
     render(<PlatformCard card={card({ live: { live: true } })} />)
 
-    expect(screen.getByText(/live/i)).toHaveTextContent('LIVE')
+    expect(screen.getByText(/live/i)).toHaveTextContent(/^Live$/)
     expect(screen.queryByText(/watching/i)).not.toBeInTheDocument()
   })
 
