@@ -11,7 +11,7 @@ import type { LiveStatus } from '@/lib/metrics/live'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
 import type { Platform } from '@/db'
 
-const ONBOARDING_PATH = '/onboarding'
+const SETTINGS_PATH = '/settings'
 
 // grid-cols-1 lets a long channel name truncate; an implicit column would grow
 // to fit it. A last card with no neighbour takes the whole row.
@@ -105,7 +105,7 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
             body="Link your Twitch or YouTube account to start seeing your numbers here."
           >
             <Button asChild>
-              <Link href={ONBOARDING_PATH}>Link a platform</Link>
+              <Link href={SETTINGS_PATH}>Link a platform</Link>
             </Button>
           </EmptyDashboard>
         </Section>

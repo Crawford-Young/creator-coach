@@ -3,10 +3,9 @@
 import { useContext, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { signOut } from 'next-auth/react'
-import { LayoutDashboard, ListVideo, LogOut, RadioTower } from 'lucide-react'
-import { toast } from 'sonner'
+import { LayoutDashboard, ListVideo, LogOut, RadioTower, Settings } from 'lucide-react'
 import { BrandMark } from '@/components/shell/brand-mark'
+import { signOutToSignin } from '@/components/shell/sign-out'
 import {
   Sidebar,
   SidebarBrand,
@@ -30,7 +29,6 @@ export interface NavItem {
 // Design system: 16px is the dominant icon size, 24px the max.
 const NAV_ICON_SIZE = 16
 const BRAND_MARK_SIZE = 24
-const SIGNED_OUT_PATH = '/signin'
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/', label: 'Overview', icon: <LayoutDashboard size={NAV_ICON_SIZE} /> },
@@ -42,6 +40,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: <RadioTower size={NAV_ICON_SIZE} />,
   },
 ]
+
+// Apart from the sections: the sidebar keeps it in the footer.
+export const SETTINGS_ITEM: NavItem = {
+  href: '/settings',
+  label: 'Settings',
+  icon: <Settings size={NAV_ICON_SIZE} />,
+}
 
 // A section owns its nested pages (/content/[id] lights Content), matched by
 // whole path segment. '/' is exact-only, or it would own every route.
@@ -59,6 +64,8 @@ interface CollapsedTooltipProps {
 function CollapsedTooltip({ label, children }: CollapsedTooltipProps): React.JSX.Element {
   const { collapsed } = useContext(SidebarContext)
   const [open, setOpen] = useState(false)
+  // Expanding under a resting pointer sends no close either.
+  if (!collapsed && open) setOpen(false)
 
   return (
     // Hovering an expanded item must not be remembered: Radix sees a closed
@@ -87,14 +94,6 @@ function NavLink({ label, ...props }: NavLinkProps): React.JSX.Element {
   )
 }
 
-async function handleSignOut(): Promise<void> {
-  try {
-    await signOut({ redirectTo: SIGNED_OUT_PATH })
-  } catch {
-    toast.error('Could not sign out. Try again.')
-  }
-}
-
 function SignOutButton(): React.JSX.Element {
   const { collapsed } = useContext(SidebarContext)
 
@@ -102,7 +101,7 @@ function SignOutButton(): React.JSX.Element {
     <CollapsedTooltip label="Sign out">
       <button
         type="button"
-        onClick={handleSignOut}
+        onClick={signOutToSignin}
         className={cn(
           'flex w-full items-center rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground',
           COARSE_TARGET,
@@ -117,9 +116,31 @@ function SignOutButton(): React.JSX.Element {
   )
 }
 
-export function AppSidebar(): React.JSX.Element {
-  const pathname = usePathname()
+interface SidebarNavItemProps {
+  readonly item: NavItem
+}
 
+function SidebarNavItem({ item }: SidebarNavItemProps): React.JSX.Element {
+  const isActive = isActivePath(usePathname(), item.href)
+
+  return (
+    <SidebarItem
+      icon={item.icon}
+      label={item.label}
+      href={item.href}
+      isActive={isActive}
+      className={cn(COARSE_TARGET, isActive && 'bg-accent-subtle text-accent-subtle-foreground')}
+      asChild
+    >
+      {/* SidebarItem injects its own icon/label markup around this child when
+          asChild is set: the link owns navigation only, and text of its own
+          would render the label twice. */}
+      <NavLink href={item.href} label={item.label} />
+    </SidebarItem>
+  )
+}
+
+export function AppSidebar(): React.JSX.Element {
   return (
     <TooltipProvider>
       <Sidebar
@@ -133,30 +154,16 @@ export function AppSidebar(): React.JSX.Element {
             href="/"
           />
         }
-        footer={<SignOutButton />}
+        footer={
+          <>
+            <SidebarNavItem item={SETTINGS_ITEM} />
+            <SignOutButton />
+          </>
+        }
       >
-        {NAV_ITEMS.map((item) => {
-          const isActive = isActivePath(pathname, item.href)
-          return (
-            <SidebarItem
-              key={item.href}
-              icon={item.icon}
-              label={item.label}
-              href={item.href}
-              isActive={isActive}
-              className={cn(
-                COARSE_TARGET,
-                isActive && 'bg-accent-subtle text-accent-subtle-foreground',
-              )}
-              asChild
-            >
-              {/* SidebarItem injects its own icon/label markup around this
-                  child when asChild is set: the link owns navigation only, and
-                  text of its own would render the label twice. */}
-              <NavLink href={item.href} label={item.label} />
-            </SidebarItem>
-          )
-        })}
+        {NAV_ITEMS.map((item) => (
+          <SidebarNavItem key={item.href} item={item} />
+        ))}
       </Sidebar>
     </TooltipProvider>
   )

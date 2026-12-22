@@ -2,10 +2,10 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { NAV_ITEMS, isActivePath } from '@/components/shell/sidebar'
+import { NAV_ITEMS, SETTINGS_ITEM, isActivePath } from '@/components/shell/sidebar'
 import { cn } from '@/lib/utils'
 
-/** Section links for phones, where a sidebar would squeeze the page. */
+/** Navigation for phones, where a sidebar would squeeze the page. */
 export function BottomNav(): React.JSX.Element {
   const pathname = usePathname()
 
@@ -14,7 +14,7 @@ export function BottomNav(): React.JSX.Element {
       aria-label="Bottom navigation"
       className="flex shrink-0 border-t border-border bg-surface md:hidden"
     >
-      {NAV_ITEMS.map((item) => {
+      {[...NAV_ITEMS, SETTINGS_ITEM].map((item) => {
         const isActive = isActivePath(pathname, item.href)
         return (
           <Link

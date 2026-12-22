@@ -32,10 +32,12 @@ describe('SigninButton', () => {
     expect(mockSignIn).toHaveBeenCalledWith('twitch', { redirectTo: '/' })
   })
 
-  it('takes its own label', () => {
-    render(<SigninButton label="Reconnect Twitch" />)
+  it('takes its own label and place to return to', async () => {
+    render(<SigninButton label="Reconnect Twitch" redirectTo="/settings" />)
 
-    expect(screen.getByRole('button', { name: 'Reconnect Twitch' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect Twitch' }))
+
+    expect(mockSignIn).toHaveBeenCalledWith('twitch', { redirectTo: '/settings' })
   })
 
   it('says so and can be pressed again when the page never leaves', async () => {

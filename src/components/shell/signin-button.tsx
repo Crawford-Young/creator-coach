@@ -5,7 +5,6 @@ import { getProviders, signIn } from 'next-auth/react'
 import { Button, type ButtonProps } from '@/lib/ui'
 import { cn } from '@/lib/utils'
 
-const SIGNIN_REDIRECT = '/'
 // The page cannot see the visitor press Stop, so the button frees itself.
 const RETRY_AFTER_MS = 10_000
 
@@ -20,12 +19,15 @@ interface SigninButtonProps {
   readonly label?: string
   readonly variant?: ButtonProps['variant']
   readonly className?: string
+  /** Where Twitch sends the visitor back to. */
+  readonly redirectTo?: string
 }
 
 export function SigninButton({
   label = 'Continue with Twitch',
   variant,
   className,
+  redirectTo = '/',
 }: SigninButtonProps): React.JSX.Element {
   const [status, setStatus] = useState<SigninStatus>('idle')
   // State only updates on the next render; a double click is faster than that.
@@ -65,7 +67,7 @@ export function SigninButton({
       if (attempt !== latestAttempt.current) return
       if (!providers) throw new Error('Auth.js did not answer')
       // Resolves as the browser starts to leave, so the button stays pending.
-      await signIn('twitch', { redirectTo: SIGNIN_REDIRECT })
+      await signIn('twitch', { redirectTo })
     } catch {
       if (attempt === latestAttempt.current) finish('failed')
     }
