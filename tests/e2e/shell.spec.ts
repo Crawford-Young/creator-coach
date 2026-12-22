@@ -72,6 +72,21 @@ test('the page is set in Geist, and reduced motion stops the sidebar sliding', a
   )
 })
 
+for (const theme of THEMES) {
+  test(`a hovered range never looks like the selected one in ${theme}`, async ({ page }) => {
+    await preferTheme(page, theme)
+    await page.goto('/')
+    const ranges = page.getByRole('navigation', { name: 'Date range' })
+    const selected = ranges.locator('[aria-current="page"]')
+    const other = ranges.getByRole('link', { name: '7 days' })
+    await other.hover()
+
+    const fill = await selected.evaluate((node) => getComputedStyle(node).backgroundColor)
+    await expect(other).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    expect(fill).not.toBe('rgba(0, 0, 0, 0)')
+  })
+}
+
 test.describe('on a touch tablet', () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true })
 

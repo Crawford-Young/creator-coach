@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppSidebar } from '@/components/shell/sidebar'
 
@@ -87,6 +87,18 @@ describe('AppSidebar', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Content')
   })
 
+  // Focus stands in for the hover: both open the tooltip, focus without a delay.
+  it('does not spring a tooltip open for an item visited before collapsing', async () => {
+    pathname.current = '/'
+    const user = userEvent.setup()
+    render(<AppSidebar />)
+
+    act(() => screen.getByRole('link', { name: /content/i }).focus())
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
   it('signs out to the sign-in page', async () => {
     const user = userEvent.setup()
     render(<AppSidebar />)
@@ -103,8 +115,6 @@ describe('AppSidebar', () => {
 
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
 
-    expect(toastError).toHaveBeenCalledWith(
-      'Could not sign out. You are still signed in. Try again.',
-    )
+    expect(toastError).toHaveBeenCalledWith('Could not sign out. Try again.')
   })
 })

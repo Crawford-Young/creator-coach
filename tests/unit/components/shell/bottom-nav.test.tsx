@@ -8,7 +8,24 @@ vi.mock('next/navigation', () => ({
   usePathname: () => pathname.current,
 }))
 
+vi.mock('@/components/shell/sidebar', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/shell/sidebar')>()
+  return {
+    ...actual,
+    NAV_ITEMS: [
+      ...actual.NAV_ITEMS,
+      { href: '/long', label: 'A section with a long name', shortLabel: 'Long', icon: null },
+    ],
+  }
+})
+
 describe('BottomNav', () => {
+  it('shows the short label of a section that has one', () => {
+    render(<BottomNav />)
+
+    expect(screen.getByRole('link', { name: 'Long' })).toHaveAttribute('href', '/long')
+  })
+
   it('links to every section from a landmark of its own', () => {
     pathname.current = '/'
     render(<BottomNav />)

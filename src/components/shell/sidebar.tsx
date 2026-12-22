@@ -22,6 +22,8 @@ import { cn } from '@/lib/utils'
 export interface NavItem {
   readonly href: string
   readonly label: string
+  /** For the phone bar, where a long label would be cut off. */
+  readonly shortLabel?: string
   readonly icon: React.ReactNode
 }
 
@@ -59,7 +61,9 @@ function CollapsedTooltip({ label, children }: CollapsedTooltipProps): React.JSX
   const [open, setOpen] = useState(false)
 
   return (
-    <Tooltip open={collapsed && open} onOpenChange={setOpen}>
+    // Hovering an expanded item must not be remembered: Radix sees a closed
+    // tooltip, reports no close, and it would spring open on collapse.
+    <Tooltip open={collapsed && open} onOpenChange={(next) => setOpen(collapsed && next)}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
@@ -87,7 +91,7 @@ async function handleSignOut(): Promise<void> {
   try {
     await signOut({ redirectTo: SIGNED_OUT_PATH })
   } catch {
-    toast.error('Could not sign out. You are still signed in. Try again.')
+    toast.error('Could not sign out. Try again.')
   }
 }
 

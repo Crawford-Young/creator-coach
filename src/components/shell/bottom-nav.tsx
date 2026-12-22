@@ -27,7 +27,7 @@ export function BottomNav(): React.JSX.Element {
             )}
           >
             <span aria-hidden="true">{item.icon}</span>
-            <span className="max-w-full truncate px-1">{item.label}</span>
+            <span className="max-w-full truncate px-1">{item.shortLabel ?? item.label}</span>
           </Link>
         )
       })}
