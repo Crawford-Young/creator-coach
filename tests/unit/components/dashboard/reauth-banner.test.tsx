@@ -35,7 +35,7 @@ describe('ReauthBanner', () => {
   it('offers the Twitch sign-in button for a Twitch account', () => {
     render(<ReauthBanner accounts={[account()]} />)
 
-    expect(screen.getByRole('button', { name: /continue with twitch/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reconnect Twitch' })).toBeInTheDocument()
   })
 
   it('links a YouTube account to the Google re-link route', () => {

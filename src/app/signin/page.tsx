@@ -1,18 +1,17 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from '@/lib/ui'
-import { SigninButton } from '@/components/shell/signin-button'
-import { SignoutButton } from '@/components/shell/signout-button'
+import { redirect } from 'next/navigation'
 import { auth } from '@/lib/auth'
 import type { RawSearchParams } from '@/lib/search-params'
-import { isRefusal, signedInMessage, signinErrorMessage } from '@/lib/signin-error'
+import { signinErrorMessage } from '@/lib/signin-error'
+import { Alert, AlertDescription, Card, CardContent, CardDescription, CardHeader } from '@/lib/ui'
+import { AuthBackdrop } from '@/components/shell/auth-backdrop'
+import { BrandMark } from '@/components/shell/brand-mark'
+import { SigninButton } from '@/components/shell/signin-button'
+
+const MARK_SIZE = 40
+
+export const metadata: Metadata = { title: 'Sign in' }
 
 interface SigninPageProps {
   readonly searchParams: Promise<RawSearchParams>
@@ -25,47 +24,43 @@ interface SigninPageProps {
 export default async function SigninPage({
   searchParams,
 }: SigninPageProps): Promise<React.JSX.Element> {
-  const { error } = await searchParams
-  // Null when signed out, and when the session cannot be read.
-  const user = (await auth())?.user
-  const name = user?.name?.trim()
-  const message = user ? signedInMessage(error, name) : signinErrorMessage(error)
+  const message = signinErrorMessage((await searchParams).error)
+  const session = await auth()
+  // A failed reconnect lands here with the old session still valid. Stay, so
+  // the message is seen, and offer the way back.
+  if (session?.user && message === null) redirect('/')
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-8">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          {/* CardTitle is a fixed <h3>; this is the page's only heading, so it is
-              a real <h1> carrying CardTitle's classes. */}
-          <h1 className="leading-none font-semibold tracking-tight">
-            {user ? 'Creator Coach' : 'Sign in to Creator Coach'}
-          </h1>
-          {!user && <CardDescription>Connect your Twitch account to continue.</CardDescription>}
-          {/* A refusal names the person itself. */}
-          {user && !isRefusal(error) && (
-            <CardDescription className="break-words">
-              {name ? `You are signed in as ${name}` : 'You are signed in.'}
-            </CardDescription>
-          )}
-        </CardHeader>
-        <CardContent>
-          {message && (
-            <Alert variant="destructive" className="mb-4">
-              <AlertDescription className="break-words">{message}</AlertDescription>
-            </Alert>
-          )}
-          {user ? (
-            <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/">Continue</Link>
-              </Button>
-              <SignoutButton variant="ghost" />
-            </div>
-          ) : (
-            <SigninButton />
-          )}
-        </CardContent>
-      </Card>
+    <main className="flex min-h-dvh flex-col items-center justify-center p-4">
+      <AuthBackdrop />
+      <div className="flex w-full max-w-sm flex-col gap-8">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <BrandMark size={MARK_SIZE} />
+          <h1 className="text-2xl font-semibold tracking-tight">Sign in to Creator Coach</h1>
+        </div>
+        <Card className="relative overflow-hidden">
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-px bg-accent" />
+          <CardHeader className="text-center">
+            <CardDescription>Connect your Twitch account to continue.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {message !== null && (
+              <Alert variant="destructive">
+                <AlertDescription>{message}</AlertDescription>
+              </Alert>
+            )}
+            <SigninButton className="w-full" />
+          </CardContent>
+        </Card>
+        {session?.user && (
+          <Link
+            href="/"
+            className="text-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            Back to overview
+          </Link>
+        )}
+      </div>
     </main>
   )
 }

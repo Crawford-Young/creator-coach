@@ -4,24 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SigninPage from '@/app/signin/page'
 import { auth } from '@/lib/auth'
 
-vi.mock('next-auth/react', () => ({
-  getCsrfToken: vi.fn(),
-  getProviders: vi.fn(),
-  signIn: vi.fn(),
-  signOut: vi.fn(),
-}))
-vi.mock('@/lib/auth', () => ({ auth: vi.fn() }))
-
-const mockAuth = vi.mocked(auth as unknown as () => Promise<unknown>)
-
-const EMAIL = 'aria@example.test'
-const signedInAs = (name: string | null): void => {
-  mockAuth.mockResolvedValue({ user: { id: 'u1', name, email: EMAIL } })
-}
-
-beforeEach(() => {
-  mockAuth.mockReset().mockResolvedValue(null)
-})
+vi.mock('next-auth/react', () => ({ getProviders: vi.fn(), signIn: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ auth: vi.fn().mockResolvedValue(null) }))
 
 async function openPage(params: Record<string, string | string[]> = {}): Promise<Element> {
   const page = await SigninPage({ searchParams: Promise.resolve(params) })

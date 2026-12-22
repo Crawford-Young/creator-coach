@@ -10,7 +10,7 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'Creator Coach',
+  title: { default: 'Creator Coach', template: '%s | Creator Coach' },
   description: 'Your AI-powered creator coaching companion',
 }
 
