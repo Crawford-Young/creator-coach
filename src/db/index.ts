@@ -8,6 +8,7 @@ import {
 import { env } from '@/env'
 import { createClient } from '@/db/client'
 import { assertTimeseriesCollections, createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
+import type { WeeklySlot } from '@/lib/collab/overlap'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -19,12 +20,22 @@ export interface CreatorDoc {
   createdAt: Date
 }
 
+/** What Claude read from the persona's free-text schedule, and the text it read (#41). */
+export interface PersonaScheduleSlots {
+  readonly sourceText: string
+  readonly timeZone: string
+  /** Empty when the text states no hours. */
+  readonly slots: readonly WeeklySlot[]
+}
+
 export interface PersonaProfileDoc {
   _id: ObjectId
   creatorId: string
   archetype: string
   timezone: string
   data: PersonaProfile
+  /** A persona save leaves this alone: its source text says when it is out of date. */
+  scheduleSlots?: PersonaScheduleSlots
   createdAt: Date
   updatedAt: Date
 }

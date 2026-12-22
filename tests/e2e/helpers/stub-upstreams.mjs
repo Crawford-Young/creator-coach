@@ -2,12 +2,15 @@
 // Twitch or Claude. Everything is derived from the signed-in channel's Twitch id, which the
 // seeded access token carries (`e2e-<id>`); its first digit picks the scenario:
 //   1 live   2 offline   3 live, Twitch refuses raids with 429   4 live, Claude fails
+//   5 live, no Twitch schedule of your own
 const OFFLINE = '2'
 const RATE_LIMITED = '3'
 const CLAUDE_FAILS = '4'
+const NO_OWN_SCHEDULE = '5'
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const HOUR_MS = 60 * 60 * 1000
+const STREAM_ID_PREFIX = '9'
 const GAME_ID = '700'
 const LONG_TITLE = `Road to rank one ${'with every viewer on the squad '.repeat(6)}`.trim()
 
@@ -15,7 +18,7 @@ const realFetch = globalThis.fetch
 
 function stream(ownId, index, fields) {
   return {
-    id: `9${ownId}${index}`,
+    id: `${STREAM_ID_PREFIX}${ownId}${index}`,
     user_id: `${ownId}${index}`,
     game_id: GAME_ID,
     game_name: 'Hades II',
@@ -57,10 +60,52 @@ function streamsFor(params, ownId) {
   return all.filter((item) => params.getAll('user_id').includes(item.user_id))
 }
 
-function labelsFor(params, ownId) {
-  return params.getAll('broadcaster_id').map((id) => ({
-    broadcaster_id: id,
-    content_classification_labels: id === `${ownId}2` ? ['MatureGame'] : [],
+function channelsFor(params, ownId) {
+  const known = [ownOf(ownId), novaOf(ownId), orbitOf(ownId), pixelOf(ownId)]
+  return params.getAll('broadcaster_id').map((id) => {
+    const channel = known.find((item) => item.user_id === id)
+    return {
+      broadcaster_id: id,
+      broadcaster_login: channel?.user_login,
+      broadcaster_name: channel?.user_name,
+      broadcaster_language: channel?.language,
+      game_name: channel?.game_name,
+      title: channel?.title,
+      tags: channel?.tags,
+      content_classification_labels: id === `${ownId}2` ? ['MatureGame'] : [],
+    }
+  })
+}
+
+// Two days in the coming week, at these UTC hours.
+function segments(startHour, endHour) {
+  return [2, 4].map((days) => {
+    const at = (hour) => {
+      const date = new Date(Date.now() + days * 24 * HOUR_MS)
+      date.setUTCHours(hour, 0, 0, 0)
+      return date.toISOString()
+    }
+    return { start_time: at(startHour), end_time: at(endHour), canceled_until: null }
+  })
+}
+
+function schedule(params, ownId) {
+  const hours = {
+    ...(!ownId.startsWith(NO_OWN_SCHEDULE) && { [ownId]: [18, 22] }),
+    [`${ownId}1`]: [19, 23],
+    [`${ownId}3`]: [8, 10],
+  }[params.get('broadcaster_id')]
+  return hours
+    ? Response.json({ data: { segments: segments(...hours), vacation: null }, pagination: {} })
+    : Response.json({ status: 404 }, { status: 404 })
+}
+
+function followedChannels(ownId) {
+  return [novaOf(ownId), orbitOf(ownId)].map((channel) => ({
+    broadcaster_id: channel.user_id,
+    broadcaster_login: channel.user_login,
+    broadcaster_name: channel.user_name,
+    followed_at: '2026-01-01T00:00:00Z',
   }))
 }
 
@@ -72,7 +117,11 @@ function helix(request, { pathname, searchParams }) {
     case 'GET /helix/streams/followed':
       return Response.json({ data: [novaOf(ownId), orbitOf(ownId)], pagination: {} })
     case 'GET /helix/channels':
-      return Response.json({ data: labelsFor(searchParams, ownId) })
+      return Response.json({ data: channelsFor(searchParams, ownId) })
+    case 'GET /helix/channels/followed':
+      return Response.json({ data: followedChannels(ownId), pagination: {} })
+    case 'GET /helix/schedule':
+      return schedule(searchParams, ownId)
     case 'POST /helix/raids':
       return ownId.startsWith(RATE_LIMITED)
         ? Response.json({ status: 429 }, { status: 429 })
@@ -84,22 +133,41 @@ function helix(request, { pathname, searchParams }) {
   }
 }
 
-async function claude(request) {
-  const body = await request.json()
-  const { channels } = JSON.parse(body.messages[0].content)
-  if (channels.some(({ id }) => id.startsWith(`9${CLAUDE_FAILS}`))) {
-    return Response.json({ type: 'error', error: { type: 'api_error' } }, { status: 500 })
+const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+
+// Three questions reach Claude: your weekly hours, drafts for collabs (whose ids are
+// channel ids), and why raid channels fit (whose ids are stream ids).
+function answer({ weeklySchedule, channels }) {
+  if (weeklySchedule) return { slots: DAYS.map((day) => ({ day, start: '19:00', end: '22:00' })) }
+  if (channels.every(({ id }) => !id.startsWith(STREAM_ID_PREFIX))) {
+    const drafts = channels.map(({ id, name }) => ({
+      id,
+      sentence: `${name} would get on with your regulars.`,
+      intro: `Hey ${name}, squad night with us?`,
+    }))
+    return { drafts }
   }
   const sentences = channels.map(({ id, name }) => ({
     id,
     sentence: `${name} suits your regulars.`,
   }))
+  return { sentences }
+}
+
+async function claude(request) {
+  const body = await request.json()
+  const question = JSON.parse(body.messages[0].content)
+  if (
+    question.channels?.some(({ id }) => id.replace(STREAM_ID_PREFIX, '').startsWith(CLAUDE_FAILS))
+  ) {
+    return Response.json({ type: 'error', error: { type: 'api_error' } }, { status: 500 })
+  }
   return Response.json({
     id: 'msg_e2e',
     type: 'message',
     role: 'assistant',
     model: body.model,
-    content: [{ type: 'text', text: JSON.stringify({ sentences }) }],
+    content: [{ type: 'text', text: JSON.stringify(answer(question)) }],
     stop_reason: 'end_turn',
     stop_sequence: null,
     usage: { input_tokens: 1, output_tokens: 1 },

@@ -10,6 +10,7 @@ import { channelName, RaidRow } from '@/components/raids/raid-row'
 import { viewersText } from '@/components/raids/raid-text'
 import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
+import { RaidsTabs } from '@/components/raids/raids-tabs'
 import { usePendingRaid, type QueuedRaid } from '@/components/raids/use-pending-raid'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { RaidCandidate, RaidFinder, ReadyRaidFinder } from '@/lib/raids/finder'
@@ -229,6 +230,8 @@ export function RaidsView({
           {isRefreshing ? 'Refreshing' : 'Refresh'}
         </BlockableButton>
       </header>
+
+      <RaidsTabs active="raid" />
 
       <div className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground sm:min-h-8">
         <div

@@ -25,7 +25,11 @@ const TONE_MARK: Readonly<Record<ReasonTone, ToneMark | null>> = {
   neutral: null,
 }
 
-function ReasonBadge({ chip }: { readonly chip: ReasonChip }): React.JSX.Element {
+export function ReasonBadge({
+  chip,
+}: {
+  readonly chip: Pick<ReasonChip, 'tone' | 'label'>
+}): React.JSX.Element {
   const mark = TONE_MARK[chip.tone]
   return (
     <Badge variant="outline" className={`gap-1 ${CHIP}`}>

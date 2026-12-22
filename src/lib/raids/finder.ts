@@ -29,6 +29,8 @@ import { PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
 import { reportError } from '@/lib/report-error'
 
 const HTTP_UNAUTHORIZED = 401
+/** For all of a page's Twitch calls together. */
+export const FINDER_TIMEOUT_MS = 15_000
 const MAX_LISTED = 100
 
 /** One listed row. Name, title, tags and category are untrusted text. */
@@ -95,7 +97,7 @@ interface RankedStream extends CandidateScore {
  * Lets one optional read fail without losing the page. A dead sign-in is not
  * optional: every raid action would fail too, so it goes on to the caller.
  */
-async function orNull<T>(read: Promise<T>): Promise<T | null> {
+export async function orNull<T>(read: Promise<T>): Promise<T | null> {
   try {
     return await read
   } catch (error) {
@@ -145,7 +147,7 @@ async function readIncomingRaids(
   return new Map(raids.map((raid) => [raid.fromBroadcasterId, raid]))
 }
 
-async function readExcludedIds(creatorId: string): Promise<string[]> {
+export async function readExcludedIds(creatorId: string): Promise<string[]> {
   const exclusions = await collections().raidExclusions.find({ creatorId }).toArray()
   return exclusions.map((exclusion) => exclusion.broadcasterId)
 }
@@ -235,7 +237,7 @@ function toCandidate(
 
 async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<ReadyRaidFinder> {
   const { creatorId } = account
-  const session = createHelixSession(account)
+  const session = createHelixSession(account, { timeoutMs: FINDER_TIMEOUT_MS })
   const canRecord = await prepareStorage()
   const [own, followed, history, excludedIds, incomingRaids] = await Promise.all([
     canRecord ? recordOwnStream(account, session) : getOwnStream(account, session),
@@ -282,7 +284,8 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   }
 }
 
-function needsSignIn(error: unknown): boolean {
+/** Twitch refused the sign-in, even after a refresh, so only a new one can help. */
+export function needsSignIn(error: unknown): boolean {
   return (
     error instanceof ReauthRequiredError ||
     error instanceof TwitchValidationError ||

@@ -76,10 +76,11 @@ export const UNIQUE_INDEXES = [
 ]
 
 /**
- * Read-path indexes. `metricSnapshots` is a native time-series collection: it
- * takes secondary indexes on meta subfields and the time field, never a unique
- * one — so it must already exist as time-series before this list is built,
- * or createIndex would auto-create it as a plain collection.
+ * Read-path indexes. `metricSnapshots` and `channelSightings` are native
+ * time-series collections: they take secondary indexes on meta subfields and
+ * the time field, never a unique one — so they must already exist as
+ * time-series before this list is built, or createIndex would auto-create them
+ * as plain collections.
  *
  * @type {readonly IndexSpec[]}
  */
@@ -91,6 +92,8 @@ export const NON_UNIQUE_INDEXES = [
   { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
   // The raid finder's "raided you" read, newest first (#42).
   { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
+  // The collab finder's 30-day read of one creator's sightings (#41).
+  { collection: 'channelSightings', key: { 'meta.creatorId': 1, seenAt: -1 } },
   // Per-item snapshot reads: the latest-metrics phases and the item series.
   {
     collection: 'metricSnapshots',

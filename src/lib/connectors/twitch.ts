@@ -10,7 +10,7 @@ import type { PlatformConnector } from '@/lib/connectors/types'
 const TWITCH_PLATFORM = 'twitch'
 const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
-const HELIX_PAGE_SIZE = 100
+export const HELIX_PAGE_SIZE = 100
 const RATE_LIMIT_RESET_HEADER = 'Ratelimit-Reset'
 const HTTP_UNAUTHORIZED = 401
 const HTTP_NOT_FOUND = 404
@@ -117,7 +117,7 @@ export function buildHelixUrl(path: string, params: Record<string, string>): str
   return `${TWITCH_HELIX_BASE}${path}?${search.toString()}`
 }
 
-function buildHelixUrlMulti(path: string, key: string, values: readonly string[]): string {
+export function buildHelixUrlMulti(path: string, key: string, values: readonly string[]): string {
   const search = new URLSearchParams()
   for (const value of values) search.append(key, value)
   return `${TWITCH_HELIX_BASE}${path}?${search.toString()}`
@@ -129,7 +129,7 @@ function buildHelixUrlMulti(path: string, key: string, values: readonly string[]
  * same cap used for pagination's `first`), so a batch over that size must
  * be split into multiple requests, never sent as one oversized call.
  */
-function chunk<T>(items: readonly T[], size: number): T[][] {
+export function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = []
   for (let i = 0; i < items.length; i += size) {
     chunks.push(items.slice(i, i + size))
@@ -153,6 +153,8 @@ export interface HelixRequestOptions {
   readonly retryRateLimit?: boolean
   /** Sent as JSON. */
   readonly body?: unknown
+  /** Bounds this request alone, from when it is sent; the session's own limit still holds. */
+  readonly timeoutMs?: number
 }
 
 interface Deadline {
@@ -169,9 +171,13 @@ export function startDeadline(timeoutMs: number): Deadline {
 export async function fetchHelix(
   url: string,
   accessToken: string,
-  { method = 'GET', retryRateLimit = true, body }: HelixRequestOptions = {},
+  { method = 'GET', retryRateLimit = true, body, timeoutMs }: HelixRequestOptions = {},
   deadline?: Deadline,
 ): Promise<Response> {
+  const signal =
+    timeoutMs === undefined
+      ? deadline?.signal
+      : AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(deadline ? [deadline.signal] : [])])
   const doFetch = (): Promise<Response> =>
     fetch(url, {
       method,
@@ -180,7 +186,7 @@ export async function fetchHelix(
         'Client-Id': env.AUTH_TWITCH_ID,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      signal: deadline?.signal,
+      signal,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
 
@@ -312,7 +318,7 @@ interface ParsedListItem<T> {
  * Validates each item in a Twitch list response independently. A malformed
  * item is reported (reportError) and skipped — it never aborts the whole run.
  */
-function parseListItems<T>(
+export function parseListItems<T>(
   rawItems: unknown[],
   schema: z.ZodType<T>,
   creatorId: string,

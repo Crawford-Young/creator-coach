@@ -51,6 +51,7 @@ describe('index specs', () => {
       'contentItems.creatorId_1_publishedAt_-1__id_-1',
       'raidLog.creatorId_1_startedAt_-1',
       'incomingRaids.creatorId_1_receivedAt_-1',
+      'channelSightings.meta.creatorId_1_seenAt_-1',
       `metricSnapshots.${SNAPSHOT_ITEM_INDEX}`,
     ])
     await db.dropDatabase()

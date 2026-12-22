@@ -22,6 +22,7 @@ const EXPECTED_NON_UNIQUE_INDEXES = [
   { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
   { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
   { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
+  { collection: 'channelSightings', key: { 'meta.creatorId': 1, seenAt: -1 } },
   {
     collection: 'metricSnapshots',
     key: {

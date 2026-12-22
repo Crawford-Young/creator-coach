@@ -487,6 +487,23 @@ describe('loadRaidFinder: failures', () => {
     },
   )
 
+  it('is unavailable, not stuck, when Twitch does not answer within 15 seconds', async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => timeout(ms === 15_000 ? 1 : ms))
+    const account = await seedTwitchAccount()
+    serve(account, { own: {} })
+    helix.on(
+      'GET /streams/followed',
+      ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.throwIfAborted()
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+    expect(reportError).toHaveBeenCalledTimes(1)
+  })
+
   it('is unavailable, not signed out, when Twitch cannot check the token', async () => {
     const account = await seedTwitchAccount()
     serve(account, { own: {} })

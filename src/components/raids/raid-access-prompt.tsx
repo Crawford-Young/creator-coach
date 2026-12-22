@@ -28,17 +28,24 @@ export interface RaidAccessPromptProps {
   readonly status: BlockedStatus
 }
 
+/** The prompt alone, for a page that already has its heading. */
+export function RaidAccessMessage({ status }: RaidAccessPromptProps): React.JSX.Element {
+  const { heading, body } = PROMPT[status]
+  return (
+    <section className="flex max-w-prose flex-col items-start gap-3">
+      <h2 className="text-lg font-semibold text-foreground">{heading}</h2>
+      <p className="text-sm text-muted-foreground">{body}</p>
+      <RaidSigninButton />
+    </section>
+  )
+}
+
 /** What `/raids` shows until the Twitch account can be used for raids. */
 export function RaidAccessPrompt({ status }: RaidAccessPromptProps): React.JSX.Element {
-  const { heading, body } = PROMPT[status]
   return (
     <div className={RAIDS_FRAME}>
       <RaidsHeading />
-      <section className="flex max-w-prose flex-col items-start gap-3">
-        <h2 className="text-lg font-semibold text-foreground">{heading}</h2>
-        <p className="text-sm text-muted-foreground">{body}</p>
-        <RaidSigninButton />
-      </section>
+      <RaidAccessMessage status={status} />
     </div>
   )
 }

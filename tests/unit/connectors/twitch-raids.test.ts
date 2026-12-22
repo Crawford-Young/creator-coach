@@ -431,6 +431,30 @@ describe('HelixSession', () => {
       expect(helix.validationSignals).toEqual([controller.signal])
     })
 
+    it('ends one request at its own limit and leaves the session usable', async () => {
+      const [whole, own] = [new AbortController(), new AbortController()]
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+        ms === TIMEOUT_MS ? whole.signal : own.signal,
+      )
+      const account = await seedTwitchAccount()
+      const session = createHelixSession(account, { timeoutMs: TIMEOUT_MS })
+      const url = 'https://api.twitch.tv/helix/schedule'
+      helix.on('GET /schedule', ({ signal }) => {
+        own.abort(new DOMException('', 'TimeoutError'))
+        signal!.throwIfAborted()
+        return { body: {} }
+      })
+      await expect(session.request(url, { timeoutMs: 1_000 })).rejects.toMatchObject({
+        name: 'TimeoutError',
+      })
+      expect((await session.request(url)).ok).toBe(true)
+
+      whole.abort(new DOMException('', 'TimeoutError'))
+      await expect(session.request(url, { timeoutMs: 1_000 })).rejects.toMatchObject({
+        name: 'TimeoutError',
+      })
+    })
+
     const limitedFor = (waitMs: number): void =>
       helix.on('GET /streams', () => ({
         status: 429,

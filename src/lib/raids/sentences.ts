@@ -1,16 +1,12 @@
-import Anthropic, { AnthropicError, APIConnectionError, APIError } from '@anthropic-ai/sdk'
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import { collections } from '@/db'
 import { env } from '@/env'
+import { askClaude, ClaudeError, type ClaudeFailure } from '@/lib/claude'
 import { personaProfileSchema, type PersonaProfile } from '@/lib/persona/schema'
 import { plainText } from '@/lib/plain-text'
 import { FIT_SENTENCE_ROWS } from '@/lib/raids/limits'
 import { reportError } from '@/lib/report-error'
 
-// The fastest current model: this is one short line per row, read once at the
-// end of a stream. verified: 2026-12
-const FIT_MODEL = 'claude-haiku-5-5'
 // Thinking tokens count against this too, so it sits well above five sentences.
 const FIT_MAX_TOKENS = 2048
 const FIT_TIMEOUT_MS = 10_000
@@ -48,19 +44,9 @@ export interface FitCandidate {
   readonly tags: readonly string[]
 }
 
-export type FitFailureKind =
-  | 'missing_key'
-  | 'invalid_persona'
-  | 'timeout'
-  | 'connection'
-  | 'api'
-  | 'invalid_output'
-  | 'unexpected'
+export type FitFailureKind = 'missing_key' | 'invalid_persona' | ClaudeFailure
 
-/**
- * What a failure is reported as. The SDK's own errors are never passed on: they
- * can carry response headers and text quoted from the model or the prompt.
- */
+/** What a failure is reported as; never an error that quotes the model or the prompt. */
 export class FitSentencesError extends Error {
   readonly kind: FitFailureKind
   readonly status: number | null
@@ -104,7 +90,7 @@ function writeCache(creatorId: string, streamId: string, sentence: string): void
 }
 
 /** Cuts by code point: half an emoji is a lone surrogate, which is not valid text to send. */
-function truncate(text: string, maxLength: number): string {
+export function truncate(text: string, maxLength: number): string {
   const characters = Array.from(text)
   return characters.length <= maxLength ? text : `${characters.slice(0, maxLength - 1).join('')}…`
 }
@@ -113,8 +99,8 @@ function truncateItems(items: readonly string[]): string[] {
   return items.slice(0, MAX_PERSONA_ITEMS).map((item) => truncate(item, MAX_PERSONA_ITEM))
 }
 
-function buildPrompt(persona: PersonaProfile, candidates: readonly FitCandidate[]): string {
-  return JSON.stringify({
+function promptData(persona: PersonaProfile, candidates: readonly FitCandidate[]): unknown {
+  return {
     creator: {
       audience: truncate(persona.audience.description, MAX_PERSONA_TEXT),
       servesWho: truncate(persona.audience.servesWho, MAX_PERSONA_TEXT),
@@ -129,7 +115,7 @@ function buildPrompt(persona: PersonaProfile, candidates: readonly FitCandidate[
       title: truncate(candidate.title, MAX_TITLE),
       tags: candidate.tags.slice(0, MAX_TAGS).map((tag) => truncate(tag, MAX_TAG)),
     })),
-  })
+  }
 }
 
 async function readPersona(creatorId: string): Promise<PersonaProfile | null> {
@@ -140,38 +126,10 @@ async function readPersona(creatorId: string): Promise<PersonaProfile | null> {
   return parsed.data
 }
 
-function classifyFailure(error: unknown, signal: AbortSignal): FitSentencesError {
-  // Checked first: an abort surfaces as a different error at each stage of the call.
-  if (signal.aborted) return new FitSentencesError('timeout')
-  if (error instanceof APIConnectionError) return new FitSentencesError('connection')
-  if (error instanceof APIError) return new FitSentencesError('api', error.status ?? null)
-  if (error instanceof AnthropicError) return new FitSentencesError('invalid_output')
+function toFitError(error: unknown): FitSentencesError {
+  if (error instanceof FitSentencesError) return error
+  if (error instanceof ClaudeError) return new FitSentencesError(error.kind, error.status)
   return new FitSentencesError('unexpected')
-}
-
-async function requestSentences(
-  apiKey: string,
-  prompt: string,
-): Promise<z.infer<typeof fitResponseSchema>['sentences']> {
-  // A signal rather than the SDK's `timeout`, which stops counting once headers arrive.
-  const signal = AbortSignal.timeout(FIT_TIMEOUT_MS)
-  try {
-    const client = new Anthropic({ apiKey, maxRetries: 0, logLevel: 'off' })
-    const message = await client.messages.parse(
-      {
-        model: FIT_MODEL,
-        max_tokens: FIT_MAX_TOKENS,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: prompt }],
-        output_config: { effort: 'low', format: zodOutputFormat(fitResponseSchema) },
-      },
-      { signal },
-    )
-    if (!message.parsed_output) throw new FitSentencesError('invalid_output')
-    return message.parsed_output.sentences
-  } catch (error) {
-    throw error instanceof FitSentencesError ? error : classifyFailure(error, signal)
-  }
 }
 
 async function writeMissing(
@@ -191,7 +149,16 @@ async function writeMissing(
   if (!persona) return written
 
   const askedIds = new Set(missing.map((candidate) => candidate.streamId))
-  for (const { id, sentence } of await requestSentences(apiKey, buildPrompt(persona, missing))) {
+  const output = await askClaude({
+    task: 'raid fit sentences',
+    apiKey,
+    system: SYSTEM_PROMPT,
+    data: promptData(persona, missing),
+    schema: fitResponseSchema,
+    maxTokens: FIT_MAX_TOKENS,
+    timeoutMs: FIT_TIMEOUT_MS,
+  })
+  for (const { id, sentence } of output.sentences) {
     const text = truncate(plainText(sentence), MAX_SENTENCE)
     if (!askedIds.has(id) || text === '') continue
     written.set(id, text)
@@ -224,7 +191,7 @@ export async function getFitSentences(
         sentences.set(id, sentence)
       }
     } catch (error) {
-      reportError(error instanceof FitSentencesError ? error : new FitSentencesError('unexpected'))
+      reportError(toFitError(error))
     }
   }
   return Object.fromEntries(sentences)
