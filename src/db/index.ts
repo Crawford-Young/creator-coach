@@ -44,7 +44,10 @@ export type ContentType = 'video' | 'short' | 'vod' | 'clip' | 'stream'
 
 export interface RaidSubscriptionState {
   id: string
-  status: 'active' | 'revoked'
+  // Twitch's own word for a live one, or revoked once Twitch says so.
+  status: 'enabled' | 'webhook_callback_verification_pending' | 'revoked'
+  // Tells whether the subscription was made with the current EVENTSUB_SECRET.
+  secretFingerprint: string
 }
 
 export interface PlatformAccountDoc {
@@ -127,7 +130,7 @@ export interface RaidLogDoc {
   canceledAt?: Date
 }
 
-// One "don't suggest" choice: one row per creator and channel.
+// One raid Twitch told us about; written only by /api/eventsub/twitch.
 export interface IncomingRaidDoc {
   _id: ObjectId
   creatorId: string
@@ -138,6 +141,7 @@ export interface IncomingRaidDoc {
   receivedAt: Date
 }
 
+// One "don't suggest" choice: one row per creator and channel.
 export interface RaidExclusionDoc {
   _id: ObjectId
   creatorId: string

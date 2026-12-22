@@ -163,13 +163,18 @@ describe('runDailyIngest', () => {
     )
   })
 
-  it('adds the raid subscription rows after the account rows', async () => {
+  it('checks raid subscriptions before any account syncs, and lists those rows after the indexes', async () => {
     await seedAccount()
     const row = { platform: 'twitch', task: 'raid_subscription', ok: true } as const
-    vi.mocked(checkRaidSubscriptions).mockResolvedValueOnce([row])
+    vi.mocked(twitchConnector.syncChannel).mockClear()
+    vi.mocked(checkRaidSubscriptions).mockImplementationOnce(async () => {
+      expect(twitchConnector.syncChannel).not.toHaveBeenCalled()
+      return [row]
+    })
     const summary = await runDailyIngest()
-    expect(summary.length).toBeGreaterThan(1)
-    expect(summary.at(-1)).toEqual(row)
+    expect(twitchConnector.syncChannel).toHaveBeenCalled()
+    expect(summary.length).toBeGreaterThan(2)
+    expect(summary.slice(0, 2)).toEqual([{ step: 'indexes', ok: true }, row])
   })
 
   it('ignores accounts that are not status: active', async () => {

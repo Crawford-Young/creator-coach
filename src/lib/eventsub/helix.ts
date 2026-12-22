@@ -13,20 +13,39 @@ import { reportError } from '@/lib/report-error'
 const SUBSCRIPTIONS_PATH = '/eventsub/subscriptions'
 export const RAID_SUBSCRIPTION_TYPE = 'channel.raid'
 const RAID_SUBSCRIPTION_VERSION = '1'
+// Ten thousand subscriptions at Twitch's 100 a page.
+const LIST_MAX_PAGES = 100
+const LIVE_STATUSES = ['enabled', 'webhook_callback_verification_pending'] as const
 const HTTP_UNAUTHORIZED = 401
 const HTTP_NOT_FOUND = 404
-const HTTP_CONFLICT = 409
+const liveStatusSchema = z.enum(LIVE_STATUSES)
+
+const otherTypeSchema = z.object({
+  type: z.string().refine((type) => type !== RAID_SUBSCRIPTION_TYPE),
+})
 
 const raidSubscriptionSchema = z.object({
   id: z.string(),
+  type: z.literal(RAID_SUBSCRIPTION_TYPE),
   status: z.string(),
   condition: z.object({ to_broadcaster_user_id: z.string().optional() }),
   transport: z.object({ callback: z.string().optional() }),
 })
 
-const createdSchema = z.object({ data: z.tuple([z.object({ id: z.string() })]) })
+const createdSchema = z.object({
+  data: z.tuple([z.object({ id: z.string(), status: liveStatusSchema })]),
+})
 
 export type RaidSubscription = z.infer<typeof raidSubscriptionSchema>
+
+export interface LiveSubscription {
+  readonly id: string
+  readonly status: z.infer<typeof liveStatusSchema>
+}
+
+export function isLiveStatus(status: string): status is LiveSubscription['status'] {
+  return liveStatusSchema.safeParse(status).success
+}
 
 function hasStatus(error: unknown, status: number): boolean {
   return error instanceof TwitchApiError && error.status === status
@@ -45,41 +64,41 @@ async function request(
   }
 }
 
-/** Every raid subscription this Twitch app holds, in any state and for any callback. */
+/**
+ * Every raid subscription this Twitch app holds, in any state and for any
+ * callback. Throws rather than return part of the list: a missing entry would
+ * read as a missing subscription.
+ */
 export async function listRaidSubscriptions(): Promise<RaidSubscription[]> {
   const subscriptions: RaidSubscription[] = []
   let cursor: string | undefined
-  do {
+  for (let page = 0; page < LIST_MAX_PAGES; page += 1) {
     const params = { type: RAID_SUBSCRIPTION_TYPE, ...(cursor ? { after: cursor } : {}) }
-    const page = listEnvelopeSchema.parse(await (await request(params)).json())
-    for (const item of page.data) {
+    const envelope = listEnvelopeSchema.parse(await (await request(params)).json())
+    for (const item of envelope.data) {
+      if (otherTypeSchema.safeParse(item).success) continue
       const parsed = raidSubscriptionSchema.safeParse(item)
       if (parsed.success) subscriptions.push(parsed.data)
       else reportError(new Error('Twitch raid subscription item failed schema validation'))
     }
-    cursor = page.pagination?.cursor
-  } while (cursor)
-  return subscriptions
+    cursor = envelope.pagination?.cursor
+    if (!cursor) return subscriptions
+  }
+  throw new Error('Twitch raid subscription list is longer than the page cap')
 }
 
-/** The new subscription's id, or null when Twitch says there already is one. */
 export async function createRaidSubscription(
   broadcasterId: string,
   { callback, secret }: RaidSubscriptionConfig,
-): Promise<string | null> {
+): Promise<LiveSubscription> {
   const body = {
     type: RAID_SUBSCRIPTION_TYPE,
     version: RAID_SUBSCRIPTION_VERSION,
     condition: { to_broadcaster_user_id: broadcasterId },
     transport: { method: 'webhook', callback, secret },
   }
-  try {
-    const response = await request({}, { method: 'POST', body })
-    return createdSchema.parse(await response.json()).data[0].id
-  } catch (error) {
-    if (hasStatus(error, HTTP_CONFLICT)) return null
-    throw error
-  }
+  const response = await request({}, { method: 'POST', body })
+  return createdSchema.parse(await response.json()).data[0]
 }
 
 export async function deleteSubscription(id: string): Promise<void> {

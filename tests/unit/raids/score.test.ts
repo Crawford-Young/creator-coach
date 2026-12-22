@@ -178,9 +178,9 @@ describe('scoreCandidate: chips', () => {
   })
 
   it.each([
-    [0, 12, 'Raided you today (12 viewers)'],
-    [-1000, 0, 'Raided you today (0 viewers)'],
-    [DAY_MS - 1, 1, 'Raided you today (1 viewer)'],
+    [0, 12, 'Raided you less than a day ago (12 viewers)'],
+    [-1000, 0, 'Raided you less than a day ago (0 viewers)'],
+    [DAY_MS - 1, 1, 'Raided you less than a day ago (1 viewer)'],
     [DAY_MS, 1, 'Raided you 1 day ago (1 viewer)'],
     [2 * DAY_MS, 1234, 'Raided you 2 days ago (1,234 viewers)'],
   ])('dates a raid from them %i ms ago with %i viewers: %s', (age, viewers, label) => {

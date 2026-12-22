@@ -20,6 +20,8 @@ import { reportError } from '@/lib/report-error'
 import { seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
 
 const ROUTE = '/eventsub/subscriptions'
+const PENDING = 'webhook_callback_verification_pending'
+const FINGERPRINT = expect.stringMatching(/^[0-9a-f]{16}$/) as string
 
 let helix: HelixStub
 const seeded: ObjectId[] = []
@@ -68,13 +70,34 @@ async function stateOf(
   return (await collections().platformAccounts.findOne({ _id: account._id }))?.raidSubscription
 }
 
+/** An account whose subscription was made with the current secret, as a first cron run leaves it. */
+async function seedSubscribed(): Promise<PlatformAccountDoc> {
+  const account = await seed()
+  const id = `sub-${account.externalId}`
+  helix.on(`POST ${ROUTE}`, () => ({ status: 202, body: { data: [{ id, status: 'enabled' }] } }))
+  await checkRaidSubscriptions()
+  helix.on(`POST ${ROUTE}`, () => ({
+    status: 202,
+    body: { data: [{ id: 'new-sub', status: PENDING }] },
+  }))
+  helix.calls.length = 0
+  return account
+}
+
+function useSecret(secret: string): void {
+  vi.mocked(getRaidSubscriptionConfig).mockReturnValue({ callback: CALLBACK, secret })
+}
+
 beforeEach(() => {
   helix = stubHelix()
   vi.mocked(reportError).mockClear()
   vi.mocked(after).mockReset()
   vi.mocked(getRaidSubscriptionConfig).mockReturnValue({ callback: CALLBACK, secret: SECRET })
   serveList()
-  helix.on(`POST ${ROUTE}`, () => ({ status: 202, body: { data: [{ id: 'new-sub' }] } }))
+  helix.on(`POST ${ROUTE}`, () => ({
+    status: 202,
+    body: { data: [{ id: 'new-sub', status: PENDING }] },
+  }))
   helix.on(`DELETE ${ROUTE}`, () => ({ status: 204 }))
 })
 
@@ -103,13 +126,17 @@ describe('checkRaidSubscriptions', () => {
       },
     ])
     expect(helix.callsTo(`POST ${ROUTE}`)[0]!.authorization).toMatch(/^Bearer app-/)
-    expect(await stateOf(account)).toEqual({ id: 'new-sub', status: 'active' })
+    expect(await stateOf(account)).toEqual({
+      id: 'new-sub',
+      status: PENDING,
+      secretFingerprint: FINGERPRINT,
+    })
   })
 
-  it.each(['enabled', 'webhook_callback_verification_pending'])(
+  it.each(['enabled', PENDING])(
     'leaves a subscription that is %s alone, wherever it is in the pages',
     async (status) => {
-      const account = await seed()
+      const account = await seedSubscribed()
       helix.on(`GET ${ROUTE}`, ({ query }) => ({
         body:
           query.get('after') === 'next'
@@ -119,7 +146,11 @@ describe('checkRaidSubscriptions', () => {
       await checkRaidSubscriptions()
       expect(creates(account)).toEqual([])
       expect(deletedIds()).toEqual([])
-      expect(await stateOf(account)).toEqual({ id: `sub-${account.externalId}`, status: 'active' })
+      expect(await stateOf(account)).toEqual({
+        id: `sub-${account.externalId}`,
+        status,
+        secretFingerprint: FINGERPRINT,
+      })
     },
   )
 
@@ -157,30 +188,121 @@ describe('checkRaidSubscriptions', () => {
   })
 
   it('skips and reports a malformed list item', async () => {
-    const account = await seed()
+    const account = await seedSubscribed()
     serveList({ id: 7 }, listed(account.externalId))
     await checkRaidSubscriptions()
     expect(creates(account)).toEqual([])
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 
-  it('reads a 409 as already subscribed', async () => {
+  it('replaces a live subscription made with another secret, once', async () => {
+    const account = await seedSubscribed()
+    const before = (await stateOf(account))!
+    serveList(listed(account.externalId))
+    useSecret('a-different-eventsub-secret')
+
+    await checkRaidSubscriptions()
+
+    expect(deletedIds()).toEqual([`sub-${account.externalId}`])
+    expect(creates(account)).toHaveLength(1)
+    const stored = (await stateOf(account))!
+    expect(stored).toEqual({ id: 'new-sub', status: PENDING, secretFingerprint: FINGERPRINT })
+    expect(stored.secretFingerprint).not.toBe(before.secretFingerprint)
+
+    helix.calls.length = 0
+    serveList(listed(account.externalId, { id: 'new-sub' }))
+    await checkRaidSubscriptions()
+    expect(deletedIds()).toEqual([])
+    expect(creates(account)).toEqual([])
+    expect(await stateOf(account)).toEqual({ ...stored, status: 'enabled' })
+  })
+
+  it('replaces a live subscription whose secret is unknown', async () => {
     const account = await seed()
-    helix.on(`POST ${ROUTE}`, () => ({ status: 409, body: {} }))
+    serveList(listed(account.externalId))
+    await checkRaidSubscriptions()
+    expect(deletedIds()).toEqual([`sub-${account.externalId}`])
+    expect(creates(account)).toHaveLength(1)
+  })
+
+  it('on a 409, lists again and stores the subscription that got there first', async () => {
+    const account = await seed()
+    helix.on(`POST ${ROUTE}`, ({ body }) => {
+      // Parallel suites' accounts share this database.
+      if (!JSON.stringify(body).includes(account.externalId)) {
+        return { status: 202, body: { data: [{ id: 'other', status: PENDING }] } }
+      }
+      serveList(listed(account.externalId))
+      return { status: 409, body: {} }
+    })
     await checkRaidSubscriptions()
     expect(reportError).not.toHaveBeenCalled()
+    expect(await stateOf(account)).toEqual({
+      id: `sub-${account.externalId}`,
+      status: 'enabled',
+      secretFingerprint: FINGERPRINT,
+    })
+  })
+
+  it('fails the account on a 409 when no live subscription turns up', async () => {
+    const account = await seed()
+    helix.on(`POST ${ROUTE}`, () => ({ status: 409, body: {} }))
+    expect(await checkRaidSubscriptions()).toContainEqual(
+      expect.objectContaining({ ok: false, error: 'api_error' }),
+    )
     expect(await stateOf(account)).toBeUndefined()
   })
 
-  it('gets one new app token on a 401, and gives up on a second', async () => {
+  it('asks for raid subscriptions only, and passes over any other type', async () => {
+    const account = await seed()
+    serveList({
+      ...listed(account.externalId, { status: 'user_removed' }),
+      type: 'channel.follow',
+    })
+    await checkRaidSubscriptions()
+    expect(helix.callsTo(`GET ${ROUTE}`)[0]!.query.get('type')).toBe('channel.raid')
+    expect(deletedIds()).toEqual([])
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('changes nothing when the list never ends', async () => {
+    const account = await seed()
+    helix.on(`GET ${ROUTE}`, () => ({
+      body: {
+        data: [listed(account.externalId, { status: 'user_removed' })],
+        pagination: { cursor: 'again' },
+      },
+    }))
+    await expect(checkRaidSubscriptions()).resolves.toEqual([
+      { platform: 'twitch', task: 'raid_subscription', ok: false, error: 'internal_error' },
+    ])
+    expect(deletedIds()).toEqual([])
+    expect(creates(account)).toEqual([])
+    expect(reportError).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a 401 with a new app token', async () => {
+    const account = await seedSubscribed()
+    let refused = false
+    helix.on(`GET ${ROUTE}`, () => {
+      if (refused) return { body: { data: [listed(account.externalId)] } }
+      refused = true
+      return { status: 401, body: {} }
+    })
+    const rows = await checkRaidSubscriptions()
+    expect(rows.every((row) => row.ok)).toBe(true)
+    const [first, second] = helix.callsTo(`GET ${ROUTE}`).map((call) => call.authorization)
+    expect(second).toMatch(/^Bearer app-/)
+    expect(second).not.toBe(first)
+  })
+
+  it('gives up on a second 401', async () => {
     helix.on(`GET ${ROUTE}`, () => ({ status: 401, body: {} }))
     await seed()
-    const before = helix.appTokens()
     await expect(checkRaidSubscriptions()).resolves.toEqual([
       { platform: 'twitch', task: 'raid_subscription', ok: false, error: 'api_error' },
     ])
     expect(helix.callsTo(`GET ${ROUTE}`)).toHaveLength(2)
-    expect(helix.appTokens() - before).toBeLessThanOrEqual(2)
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 
@@ -191,14 +313,18 @@ describe('checkRaidSubscriptions', () => {
     helix.on(`POST ${ROUTE}`, ({ body }) =>
       JSON.stringify(body).includes(failing.externalId)
         ? { status: 400, body: { message: 'private detail' } }
-        : { status: 202, body: { data: [{ id: 'new-sub' }] } },
+        : { status: 202, body: { data: [{ id: 'new-sub', status: PENDING }] } },
     )
     const rows = await checkRaidSubscriptions()
     expect(rows.filter((row) => !row.ok)).toEqual([
       { platform: 'twitch', task: 'raid_subscription', ok: false, error: 'api_error' },
     ])
     expect(rows).toContainEqual({ platform: 'twitch', task: 'raid_subscription', ok: true })
-    expect(await stateOf(fine)).toEqual({ id: 'new-sub', status: 'active' })
+    expect(await stateOf(fine)).toEqual({
+      id: 'new-sub',
+      status: PENDING,
+      secretFingerprint: FINGERPRINT,
+    })
     expect(creates(gone)).toEqual([])
   })
 })
@@ -215,20 +341,46 @@ describe('subscribeAfterSignIn', () => {
     expect(after).not.toHaveBeenCalled()
   })
 
-  it.each([undefined, { id: 'old', status: 'revoked' as const }])(
-    'creates one after the response when the stored state is %o',
-    async (raidSubscription) => {
-      const account = await seed({ raidSubscription })
+  it('creates one after the response for a new account', async () => {
+    const account = await seed()
+    subscribeAfterSignIn(account.creatorId)
+    expect(fetch).not.toHaveBeenCalled()
+    await runScheduled()
+    expect(creates(account)).toHaveLength(1)
+    expect(await stateOf(account)).toEqual({
+      id: 'new-sub',
+      status: PENDING,
+      secretFingerprint: FINGERPRINT,
+    })
+  })
+
+  it.each(['revoked', PENDING] as const)(
+    'checks with Twitch when the state is %s',
+    async (status) => {
+      const account = await seedSubscribed()
+      const raidSubscription = { ...(await stateOf(account))!, status }
+      await collections().platformAccounts.updateOne(
+        { _id: account._id },
+        { $set: { raidSubscription } },
+      )
       subscribeAfterSignIn(account.creatorId)
-      expect(fetch).not.toHaveBeenCalled()
       await runScheduled()
-      expect(creates(account)).toHaveLength(1)
-      expect(await stateOf(account)).toEqual({ id: 'new-sub', status: 'active' })
+      expect(helix.callsTo(`GET ${ROUTE}`)).toHaveLength(1)
     },
   )
 
-  it('leaves an active subscription, or a missing account, alone', async () => {
-    const account = await seed({ raidSubscription: { id: 'x', status: 'active' } })
+  it('replaces an enabled one made with another secret', async () => {
+    const account = await seedSubscribed()
+    serveList(listed(account.externalId))
+    useSecret('a-different-eventsub-secret')
+    subscribeAfterSignIn(account.creatorId)
+    await runScheduled()
+    expect(deletedIds()).toEqual([`sub-${account.externalId}`])
+    expect(creates(account)).toHaveLength(1)
+  })
+
+  it('leaves an enabled subscription, or a missing account, alone', async () => {
+    const account = await seedSubscribed()
     subscribeAfterSignIn(account.creatorId)
     await runScheduled()
     vi.mocked(after).mockReset()

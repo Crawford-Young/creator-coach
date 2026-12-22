@@ -117,7 +117,7 @@ function raidLabel(ageMs: number): string {
 
 function incomingRaidLabel(ageMs: number, viewers: number): string {
   const days = Math.floor(ageMs / DAY_MS)
-  const when = days === 0 ? 'today' : `${days} ${days === 1 ? 'day' : 'days'} ago`
+  const when = days === 0 ? 'less than a day ago' : `${days} ${days === 1 ? 'day' : 'days'} ago`
   const audience = `${viewers.toLocaleString('en-US')} ${viewers === 1 ? 'viewer' : 'viewers'}`
   return `Raided you ${when} (${audience})`
 }

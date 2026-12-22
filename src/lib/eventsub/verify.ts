@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { logger } from '@/lib/logger'
 
 const HEADER_PREFIX = 'Twitch-Eventsub-Message-'
 const SIGNATURE_PREFIX = 'sha256='
 const MAX_CLOCK_SKEW_MS = 10 * 60_000
 export const MAX_BODY_BYTES = 64 * 1024
 
+const HTTP_BAD_REQUEST = 400
 const HTTP_FORBIDDEN = 403
 const HTTP_PAYLOAD_TOO_LARGE = 413
 
@@ -17,7 +19,7 @@ export interface VerifiedMessage {
 
 export interface RejectedMessage {
   readonly ok: false
-  readonly status: typeof HTTP_FORBIDDEN | typeof HTTP_PAYLOAD_TOO_LARGE
+  readonly status: typeof HTTP_BAD_REQUEST | typeof HTTP_FORBIDDEN | typeof HTTP_PAYLOAD_TOO_LARGE
 }
 
 const FORBIDDEN: RejectedMessage = { ok: false, status: HTTP_FORBIDDEN }
@@ -63,10 +65,20 @@ export async function verifyMessage(
   if (!id || !timestamp || !signature || !type) return FORBIDDEN
   if (!isRecent(timestamp, now)) return FORBIDDEN
 
-  const raw = await readCapped(request)
+  let raw: Buffer | null
+  try {
+    raw = await readCapped(request)
+  } catch {
+    // The sender went away mid-body.
+    return { ok: false, status: HTTP_BAD_REQUEST }
+  }
   if (raw === null) return { ok: false, status: HTTP_PAYLOAD_TOO_LARGE }
 
   const digest = createHmac('sha256', secret).update(id).update(timestamp).update(raw).digest('hex')
-  if (!isSameText(signature, `${SIGNATURE_PREFIX}${digest}`)) return FORBIDDEN
+  if (!isSameText(signature, `${SIGNATURE_PREFIX}${digest}`)) {
+    // Anyone can cause this, so it is a fixed line in the log and not a report.
+    logger.warn('eventsub: signature mismatch')
+    return FORBIDDEN
+  }
   return { ok: true, id, type, body: raw.toString('utf8') }
 }

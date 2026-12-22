@@ -168,6 +168,9 @@ async function updateIndexes(): Promise<IndexStepResult> {
 
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
+  // Before the accounts, so slow or failing syncs cannot use up the run first. Never rejects.
+  const raidSubscriptions = await checkRaidSubscriptions()
+
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 
@@ -183,5 +186,5 @@ export async function runDailyIngest(): Promise<DailyIngestSummary> {
     },
     'runDailyIngest: account sync failed',
   )
-  return [indexes, ...accountResults, ...(await checkRaidSubscriptions())]
+  return [indexes, ...raidSubscriptions, ...accountResults]
 }

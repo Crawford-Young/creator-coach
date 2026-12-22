@@ -138,7 +138,7 @@ test('shows who raided you, once their signed EventSub message arrives', async (
 
   await page.goto('/raids')
   const orbit = page.getByRole('listitem').filter({ has: raidButton(page, 'Orbit') })
-  await expect(orbit.getByText('Raided you today (12 viewers)')).toBeVisible()
+  await expect(orbit.getByText('Raided you less than a day ago (12 viewers)')).toBeVisible()
   await expect(page.getByText(/^Raided you/)).toHaveCount(1)
 })
 

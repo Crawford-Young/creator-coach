@@ -1,9 +1,10 @@
-import { MongoServerError, ObjectId } from 'mongodb'
+import { MongoServerError } from 'mongodb'
 import { z } from 'zod'
 import { collections } from '@/db'
 import { env } from '@/env'
-import { RAID_SUBSCRIPTION_TYPE } from '@/lib/eventsub/helix'
+import { isLiveStatus, RAID_SUBSCRIPTION_TYPE } from '@/lib/eventsub/helix'
 import { verifyMessage, type VerifiedMessage } from '@/lib/eventsub/verify'
+import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/report-error'
 
 const HTTP_NO_CONTENT = 204
@@ -13,7 +14,13 @@ const HTTP_SERVER_ERROR = 500
 const DUPLICATE_KEY_ERROR_CODE = 11000
 
 const challengeSchema = z.object({ challenge: z.string().min(1) })
-const revocationSchema = z.object({ subscription: z.object({ id: z.string() }) })
+// The message type is an unsigned header, so the signed status must agree with it.
+const revocationSchema = z.object({
+  subscription: z.object({
+    id: z.string(),
+    status: z.string().refine((status) => !isLiveStatus(status)),
+  }),
+})
 const notificationSchema = z.object({
   subscription: z.object({ type: z.string() }),
   event: z.unknown(),
@@ -53,34 +60,44 @@ function parseBody<T>(schema: z.ZodType<T>, body: string): T {
 
 async function logRaid(messageId: string, event: RaidEvent, now: Date): Promise<void> {
   const { platformAccounts, incomingRaids } = collections()
-  const account = await platformAccounts.findOne({
-    platform: 'twitch',
-    externalId: event.to_broadcaster_user_id,
-    status: { $ne: 'disconnected' },
-  })
+  const account = await platformAccounts.findOne(
+    {
+      platform: 'twitch',
+      externalId: event.to_broadcaster_user_id,
+      status: { $ne: 'disconnected' },
+    },
+    // Two creators can hold one Twitch id. 'active' sorts before 'reauth_required'.
+    { sort: { status: 1, linkedAt: -1 } },
+  )
   if (!account) return
   try {
-    await incomingRaids.insertOne({
-      _id: new ObjectId(),
-      creatorId: account.creatorId,
-      messageId,
-      fromBroadcasterId: event.from_broadcaster_user_id,
-      fromLogin: event.from_broadcaster_user_login,
-      viewers: event.viewers,
-      receivedAt: now,
-    })
+    // A redelivery matches and changes nothing.
+    await incomingRaids.updateOne(
+      { messageId },
+      {
+        $setOnInsert: {
+          creatorId: account.creatorId,
+          fromBroadcasterId: event.from_broadcaster_user_id,
+          fromLogin: event.from_broadcaster_user_login,
+          viewers: event.viewers,
+          receivedAt: now,
+        },
+      },
+      { upsert: true },
+    )
   } catch (error) {
-    // Twitch sent this message before; the first copy is already logged.
+    // Two copies at once can both try to insert; the unique index lets one through.
     const isDuplicate = error instanceof MongoServerError && error.code === DUPLICATE_KEY_ERROR_CODE
     if (!isDuplicate) throw error
   }
 }
 
 async function markRevoked(subscriptionId: string): Promise<void> {
-  const { modifiedCount } = await collections().platformAccounts.updateOne(
-    { 'raidSubscription.id': subscriptionId, 'raidSubscription.status': 'active' },
+  const { matchedCount, modifiedCount } = await collections().platformAccounts.updateMany(
+    { 'raidSubscription.id': subscriptionId },
     { $set: { 'raidSubscription.status': 'revoked' } },
   )
+  if (matchedCount === 0) logger.warn('eventsub: revoked subscription matches no account')
   if (modifiedCount > 0) reportError(new Error('Twitch revoked a raid subscription'))
 }
 

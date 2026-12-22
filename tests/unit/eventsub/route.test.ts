@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Collection, ObjectId } from 'mongodb'
+import { Collection, MongoServerError, ObjectId } from 'mongodb'
 
 vi.hoisted(() => {
   process.env.EVENTSUB_SECRET = 'placeholder-eventsub-secret'
@@ -10,11 +10,13 @@ vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 import { POST } from '@/app/api/eventsub/twitch/route'
 import { collections, type IncomingRaidDoc, type PlatformAccountDoc } from '@/db'
 import { MAX_BODY_BYTES } from '@/lib/eventsub/verify'
+import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/report-error'
 import { raidBody, signMessage, type SignedMessage } from '../../fixtures/eventsub'
 import { seedTwitchAccount } from '../../fixtures/helix'
 
 const MINUTE_MS = 60_000
+const SECOND_MS = 1000
 
 function post({ body, headers }: SignedMessage): Promise<Response> {
   const request = new Request('https://coach.example/api/eventsub/twitch', {
@@ -37,10 +39,12 @@ function reported(): string {
 }
 
 let account: PlatformAccountDoc
+let warn: ReturnType<typeof vi.spyOn>
 
 beforeEach(async () => {
   vi.restoreAllMocks()
   vi.mocked(reportError).mockClear()
+  warn = vi.spyOn(logger, 'warn')
   // The fixture's numeric ids repeat across parallel files; the handler looks up by this id.
   account = await seedTwitchAccount({ externalId: new ObjectId().toHexString() })
 })
@@ -56,10 +60,12 @@ describe('POST /api/eventsub/twitch: rejections write nothing', () => {
     expect(await raidsFor(account)).toEqual([])
   })
 
-  it('403 for a wrong secret', async () => {
+  it('403 for a wrong secret, logged as a fixed warning only', async () => {
     const message = signMessage(raidBody(account.externalId), { secret: 'some-other-secret' })
     expect((await post(message)).status).toBe(403)
     expect(await raidsFor(account)).toEqual([])
+    expect(warn.mock.calls).toEqual([['eventsub: signature mismatch']])
+    expect(reportError).not.toHaveBeenCalled()
   })
 
   it('403 for a signature of another length', async () => {
@@ -78,13 +84,36 @@ describe('POST /api/eventsub/twitch: rejections write nothing', () => {
   })
 
   it.each([
-    ['stale', new Date(Date.now() - 11 * MINUTE_MS).toISOString()],
+    ['stale', new Date(Date.now() - 10 * MINUTE_MS - SECOND_MS).toISOString()],
     ['future', new Date(Date.now() + 11 * MINUTE_MS).toISOString()],
     ['unreadable', 'yesterday'],
   ])('403 for a %s timestamp, even when signed', async (_label, timestamp) => {
     const message = signMessage(raidBody(account.externalId), { timestamp })
     expect((await post(message)).status).toBe(403)
     expect(await raidsFor(account)).toEqual([])
+  })
+
+  it.each([-1, 1])('accepts a timestamp just inside ten minutes (%i)', async (side) => {
+    const timestamp = new Date(Date.now() + side * (10 * MINUTE_MS - 5 * SECOND_MS)).toISOString()
+    expect((await post(signMessage(raidBody(account.externalId), { timestamp }))).status).toBe(204)
+  })
+
+  it.each([
+    [MAX_BODY_BYTES, 204],
+    [MAX_BODY_BYTES + 1, 413],
+  ])('a signed body of %i bytes answers %i', async (bytes, status) => {
+    const message = signMessage(raidBody(account.externalId).padEnd(bytes, ' '))
+    expect((await post(message)).status).toBe(status)
+  })
+
+  it('400 when the sender goes away mid-body, and nothing is thrown or reported', async () => {
+    const body = new ReadableStream({
+      pull: (controller) => controller.error(new Error('client went away')),
+    })
+    const init = { method: 'POST', headers: signMessage('').headers, body, duplex: 'half' }
+    const response = await POST(new Request('https://coach.example/x', init))
+    expect(response.status).toBe(400)
+    expect(reportError).not.toHaveBeenCalled()
   })
 
   it('403 for no body at all', async () => {
@@ -157,6 +186,24 @@ describe('POST /api/eventsub/twitch: messages', () => {
     expect(await collections().incomingRaids.findOne({ messageId })).toBeNull()
   })
 
+  it('gives the raid to the active, most recently linked Twitch account', async () => {
+    const externalId = new ObjectId().toHexString()
+    const linkedAt = (day: number): Date => new Date(Date.UTC(2026, 11, day))
+    const rows = [
+      { status: 'reauth_required', linkedAt: linkedAt(4) },
+      { status: 'active', linkedAt: linkedAt(1) },
+      { status: 'active', linkedAt: linkedAt(2) },
+      { status: 'active', linkedAt: linkedAt(3), platform: 'youtube' },
+    ] as const
+    const seeded = []
+    for (const row of rows) seeded.push(await seedTwitchAccount({ externalId, ...row }))
+
+    await post(signMessage(raidBody(externalId)))
+
+    const counts = await Promise.all(seeded.map(async (row) => (await raidsFor(row)).length))
+    expect(counts).toEqual([0, 0, 1, 0])
+  })
+
   it('writes nothing for a disconnected account', async () => {
     const gone = await seedTwitchAccount({
       externalId: new ObjectId().toHexString(),
@@ -166,9 +213,16 @@ describe('POST /api/eventsub/twitch: messages', () => {
     expect(await raidsFor(gone)).toEqual([])
   })
 
+  it('reads a duplicate key from a racing delivery as already logged', async () => {
+    const race = new MongoServerError({ message: 'E11000 duplicate key', code: 11000 })
+    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(race)
+    expect((await post(signMessage(raidBody(account.externalId)))).status).toBe(204)
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
   it('answers 500 when the write fails, so Twitch sends it again', async () => {
     const failure = new Error('write refused')
-    vi.spyOn(Collection.prototype, 'insertOne').mockRejectedValue(failure)
+    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(failure)
     expect((await post(signMessage(raidBody(account.externalId)))).status).toBe(500)
     expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
   })
@@ -184,15 +238,38 @@ describe('POST /api/eventsub/twitch: messages', () => {
 
   it('marks a revoked subscription once, and reports it once', async () => {
     const id = `sub-${new ObjectId().toHexString()}`
-    const mine = await seedTwitchAccount({ raidSubscription: { id, status: 'active' } })
+    const state = { id, status: 'enabled', secretFingerprint: 'abc' } as const
+    const mine = await seedTwitchAccount({ raidSubscription: state })
     const body = JSON.stringify({ subscription: { id, status: 'user_removed' } })
     for (let delivery = 0; delivery < 2; delivery += 1) {
       expect((await post(signMessage(body, { type: 'revocation' }))).status).toBe(204)
     }
     const stored = await collections().platformAccounts.findOne({ _id: mine._id })
-    expect(stored!.raidSubscription).toEqual({ id, status: 'revoked' })
+    expect(stored!.raidSubscription).toEqual({ ...state, status: 'revoked' })
     expect(reportError).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
   })
+
+  it('warns, and reports nothing, for a revocation no account matches', async () => {
+    const body = JSON.stringify({ subscription: { id: 'nobody', status: 'user_removed' } })
+    expect((await post(signMessage(body, { type: 'revocation' }))).status).toBe(204)
+    expect(warn.mock.calls).toEqual([['eventsub: revoked subscription matches no account']])
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  // The type header is outside the signature, so a captured raid could be replayed as this.
+  it.each(['enabled', 'webhook_callback_verification_pending', undefined])(
+    '400 for a revocation whose signed status is %s',
+    async (status) => {
+      const id = `sub-${new ObjectId().toHexString()}`
+      const state = { id, status: 'enabled', secretFingerprint: 'abc' } as const
+      const mine = await seedTwitchAccount({ raidSubscription: state })
+      const body = JSON.stringify({ subscription: { id, status } })
+      expect((await post(signMessage(body, { type: 'revocation' }))).status).toBe(400)
+      const stored = await collections().platformAccounts.findOne({ _id: mine._id })
+      expect(stored!.raidSubscription).toEqual(state)
+    },
+  )
 
   it.each([
     ['a message type', 'something_new', '{}'],

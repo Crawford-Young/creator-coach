@@ -49,9 +49,10 @@ export interface HelixStub {
   readonly refreshes: () => number
   /** The refresh token each refresh sent, in order. */
   readonly refreshTokensSent: string[]
-  /** App access tokens handed out: `app-1`, `app-2`, ... */
-  readonly appTokens: () => number
 }
+
+// The app token is cached across tests, so its numbers must not restart with each stub.
+let appTokenCount = 0
 
 export function stubHelix(): HelixStub {
   const handlers = new Map<string, HelixHandler>()
@@ -61,7 +62,6 @@ export function stubHelix(): HelixStub {
   const validationSignals: (AbortSignal | null)[] = []
   let validationStatus: number | undefined
   let refreshCount = 0
-  let appTokenCount = 0
 
   vi.stubGlobal(
     'fetch',
@@ -118,7 +118,6 @@ export function stubHelix(): HelixStub {
     validationSignals,
     refreshes: () => refreshCount,
     refreshTokensSent,
-    appTokens: () => appTokenCount,
   }
 }
 

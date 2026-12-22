@@ -9,7 +9,7 @@
 ## Error reporting and hosting (GCP move)
 
 - **`reportError` (`src/lib/report-error.ts`) is the one seam for handled errors** (report, then skip). Sentry was dropped ahead of the GCP move; `reportError` logs at `error` through Pino, which Cloud Logging and Error Reporting read on Cloud Run. Wire a reporting client in there, never at call sites. Tests mock `@/lib/report-error`.
-- **Hosting:** production is still Vercel. `apphosting.yaml` prepares Firebase App Hosting (Cloud Run underneath). Vercel's cron (`vercel.json`) has no App Hosting equivalent: at cutover, create a Cloud Scheduler job that sends `GET /api/cron/daily-ingest` daily at 06:00 UTC with `Authorization: Bearer <CRON_SECRET>`, then delete `vercel.json`. Its `buildCommand` updates the production indexes, so give App Hosting an equivalent build step first. A rollout needs every secret `apphosting.yaml` names to exist, the optional `anthropic-api-key` included. `engines.node` is `>=22.22.1`, the lint-staged floor; `@types/node` stays on the same major as that floor.
+- **Hosting:** production is still Vercel. `apphosting.yaml` prepares Firebase App Hosting (Cloud Run underneath). Vercel's cron (`vercel.json`) has no App Hosting equivalent: at cutover, create a Cloud Scheduler job that sends `GET /api/cron/daily-ingest` daily at 06:00 UTC with `Authorization: Bearer <CRON_SECRET>`, then delete `vercel.json`. Its `buildCommand` updates the production indexes, so give App Hosting an equivalent build step first. A rollout needs every secret `apphosting.yaml` names to exist, the optional `anthropic-api-key` and `eventsub-secret` included. If the public URL changes, also delete the old callback's raid subscriptions on Twitch (see Incoming raids). `engines.node` is `>=22.22.1`, the lint-staged floor; `@types/node` stays on the same major as that floor.
 
 ## Data layer conventions
 
@@ -47,10 +47,12 @@
 ## Incoming raids (EventSub, #42)
 
 - **`/api/eventsub/twitch` is public and unauthenticated.** `src/lib/eventsub/verify.ts` checks headers, the 10-minute window, the 64 KiB cap and the HMAC over the raw bytes before anything parses the body. Keep that order, and never log or report the body, the signature or the secret (a `JSON.parse` error quotes the body, so it is replaced, not reported).
-- **Off unless `getRaidSubscriptionConfig()` returns a config**: secret set, https and not localhost, and `VERCEL_ENV` unset or `production`. The route itself needs only the secret and answers 404 without it.
-- **Only touch subscriptions with this broadcaster and this exact callback**: every deployment of the Twitch app shares one list. The stored `platformAccounts.raidSubscription` is a hint for sign-in; the daily cron corrects it from Twitch's list.
+- **Off unless `getRaidSubscriptionConfig()` returns a config**: secret set, https and not localhost, and `VERCEL_ENV` unset or `production`. The route itself needs only the secret and answers 404 without it. The `VERCEL_ENV` check works only while the Vercel project exposes its system variables; setting the secret on Production only is the real guard against previews.
+- **Only touch subscriptions with this broadcaster and this exact callback**: every deployment of the Twitch app shares one list. The stored `platformAccounts.raidSubscription` lets sign-in skip Twitch when it is `enabled` and made with the current secret; the daily cron corrects it from Twitch's list.
+- **Cron rows**: `task: 'raid_subscription'`, listed first. One per Twitch account, none for a disconnected one; a single failed row when the accounts or Twitch's list could not be read.
 - **Status codes steer Twitch's retries**: 2XX for duplicates, unknown broadcasters and unused types; 5XX only when a retry could work.
-- **Changing `EVENTSUB_SECRET` or the public URL** leaves the old subscriptions behind. With a new secret, deliveries fail (403) until Twitch marks them failed and the next cron run replaces them; delete them on Twitch to skip the wait.
+- **Changing `EVENTSUB_SECRET` fixes itself**: each account stores a fingerprint of the secret its subscription was made with (never the secret). The next cron run, or that creator's next sign-in, replaces a subscription whose fingerprint differs, even one Twitch lists as `enabled`. Until then its deliveries get 403 and those raids can be lost, so call the cron route right after the change.
+- **Changing the public URL does not**: the old callback's subscriptions are never touched, so they stay live beside the new ones. Delete them on Twitch as part of the move (`DELETE /helix/eventsub/subscriptions?id=...` with an app token).
 
 ## Test conventions
 
