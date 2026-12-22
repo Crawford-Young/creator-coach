@@ -53,8 +53,13 @@ function FilterNav({ label, filter, options, active, params }: FilterNavProps): 
             asChild
             size="sm"
             variant={current ? 'secondary' : 'ghost'}
-            // The ghost hover is solid emerald, louder than the selected option.
-            className={current ? undefined : 'hover:bg-item-hover hover:text-foreground'}
+            // The ghost hover is solid emerald, louder than the selected option, and
+            // the gray hover fill is the selected one's in dark. Only the text moves.
+            className={
+              current
+                ? undefined
+                : 'text-muted-foreground hover:bg-transparent hover:text-foreground'
+            }
           >
             <Link
               href={filterHref(filter, option.value, params)}
