@@ -1,217 +1,64 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Button, FormControl, FormField, FormLabel, FormMessage, Input, toast } from '@/lib/ui'
-import { personaProfileSchema, type PersonaProfile } from '@/lib/persona/schema'
+import { Button, Card, CardContent, CardFooter, CardHeader, toast } from '@/lib/ui'
+import { cn } from '@/lib/utils'
+import { personaProfileSchema } from '@/lib/persona/schema'
 import { savePersonaProfile } from '@/lib/actions/persona'
+import { PersonaField } from './persona-field'
+import { PersonaSpecCard } from './persona-spec-card'
+import {
+  assembleProfile,
+  CHAPTERS,
+  chapterFields,
+  INITIAL_STATE,
+  validateChapter,
+  type FieldErrors,
+  type FieldKey,
+  type PersonaFormState,
+} from './persona-fields'
 
-const WILDCARD_MIN = 0
-const WILDCARD_MAX = 10
-const WILDCARD_DEFAULT = '5'
-
-type FieldType = 'text' | 'number' | 'list'
-
-interface FieldDef {
-  readonly key: string
-  readonly label: string
-  readonly type: FieldType
-  readonly required?: boolean
-}
-
-interface StepDef {
-  readonly title: string
-  readonly fields: readonly FieldDef[]
-}
-
-const STEPS: readonly StepDef[] = [
-  {
-    title: 'Identity',
-    fields: [
-      { key: 'mainDraw', label: 'Main draw', type: 'text', required: true },
-      { key: 'archetype', label: 'Archetype', type: 'text', required: true },
-    ],
-  },
-  {
-    title: 'Content pillars',
-    fields: [
-      { key: 'anchorName', label: 'Anchor name', type: 'text', required: true },
-      { key: 'anchorMode', label: 'Anchor mode', type: 'text', required: true },
-      { key: 'rotation', label: 'Rotation', type: 'list' },
-    ],
-  },
-  {
-    title: 'Voice',
-    fields: [
-      { key: 'toneWords', label: 'Tone words', type: 'list' },
-      { key: 'sampleLines', label: 'Sample lines', type: 'list' },
-      { key: 'dos', label: 'Dos', type: 'list' },
-      { key: 'donts', label: "Don'ts", type: 'list' },
-      { key: 'wildcardDial', label: 'Wildcard dial', type: 'number', required: true },
-    ],
-  },
-  {
-    title: 'Philosophy',
-    fields: [
-      { key: 'values', label: 'Values', type: 'list' },
-      { key: 'statement', label: 'Statement', type: 'text', required: true },
-    ],
-  },
-  {
-    title: 'Audience',
-    fields: [
-      { key: 'description', label: 'Description', type: 'text', required: true },
-      { key: 'servesWho', label: 'Serves who', type: 'text', required: true },
-    ],
-  },
-  {
-    title: 'Constraints',
-    fields: [
-      { key: 'timezone', label: 'Timezone', type: 'text', required: true },
-      { key: 'weeklySchedule', label: 'Weekly schedule', type: 'text', required: true },
-      { key: 'collabAvailability', label: 'Collab availability', type: 'text', required: true },
-    ],
-  },
-  {
-    title: 'Sustainability',
-    fields: [
-      { key: 'energyPatterns', label: 'Energy patterns', type: 'text', required: true },
-      { key: 'burnoutTriggers', label: 'Burnout triggers', type: 'list' },
-      { key: 'restNeeds', label: 'Rest needs', type: 'text', required: true },
-    ],
-  },
-  {
-    title: 'Platforms',
-    fields: [
-      { key: 'platformType', label: 'Platform type', type: 'text', required: true },
-      { key: 'handle', label: 'Handle', type: 'text', required: true },
-      { key: 'clipTargets', label: 'Clip targets', type: 'list' },
-    ],
-  },
-]
-
-type WizardState = Record<string, string>
-
-const INITIAL_STATE: WizardState = {
-  mainDraw: '',
-  archetype: '',
-  anchorName: '',
-  anchorMode: '',
-  rotation: '',
-  toneWords: '',
-  sampleLines: '',
-  dos: '',
-  donts: '',
-  wildcardDial: WILDCARD_DEFAULT,
-  values: '',
-  statement: '',
-  description: '',
-  servesWho: '',
-  timezone: '',
-  weeklySchedule: '',
-  collabAvailability: '',
-  energyPatterns: '',
-  burnoutTriggers: '',
-  restNeeds: '',
-  platformType: '',
-  handle: '',
-  clipTargets: '',
-}
-
-function toArray(value: string): string[] {
-  return value
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
-
-function validateStep(step: StepDef, state: WizardState): string[] {
-  const errors: string[] = []
-  for (const field of step.fields) {
-    if (field.type === 'number') {
-      const parsed = Number(state[field.key])
-      if (!Number.isInteger(parsed) || parsed < WILDCARD_MIN || parsed > WILDCARD_MAX) {
-        errors.push(`${field.label} must be a whole number from ${WILDCARD_MIN} to ${WILDCARD_MAX}`)
-      }
-    } else if (field.required && !state[field.key].trim()) {
-      errors.push(`${field.label} is required`)
-    }
-  }
-  return errors
-}
-
-function assembleProfile(state: WizardState): PersonaProfile {
-  return {
-    identity: { mainDraw: state.mainDraw, archetype: state.archetype },
-    contentPillars: {
-      anchor: { name: state.anchorName, mode: state.anchorMode },
-      rotation: toArray(state.rotation),
-    },
-    voice: {
-      toneWords: toArray(state.toneWords),
-      sampleLines: toArray(state.sampleLines),
-      dos: toArray(state.dos),
-      donts: toArray(state.donts),
-      wildcardDial: Number(state.wildcardDial),
-    },
-    philosophy: { values: toArray(state.values), statement: state.statement },
-    audience: { description: state.description, servesWho: state.servesWho },
-    constraints: {
-      timezone: state.timezone,
-      weeklySchedule: state.weeklySchedule,
-      collabAvailability: state.collabAvailability,
-    },
-    sustainability: {
-      energyPatterns: state.energyPatterns,
-      burnoutTriggers: toArray(state.burnoutTriggers),
-      restNeeds: state.restNeeds,
-    },
-    platforms: {
-      primary: { type: state.platformType, handle: state.handle },
-      clipTargets: toArray(state.clipTargets),
-    },
-  }
+function browserTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
 export function PersonaWizard(): React.JSX.Element {
   const router = useRouter()
-  const [stepIndex, setStepIndex] = useState(0)
-  const [state, setState] = useState<WizardState>(INITIAL_STATE)
-  const [errors, setErrors] = useState<string[]>([])
+  const idPrefix = useId()
+  const formRef = useRef<HTMLFormElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const shownChapter = useRef(0)
+  const [chapterIndex, setChapterIndex] = useState(0)
+  const [state, setState] = useState<PersonaFormState>(INITIAL_STATE)
+  const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
 
-  const step = STEPS[stepIndex]
-  const isLastStep = stepIndex === STEPS.length - 1
+  const chapter = CHAPTERS[chapterIndex]
+  const isLastChapter = chapterIndex === CHAPTERS.length - 1
 
-  function setField(key: string, value: string): void {
+  // The buttons sit under the fields, so a new chapter would open scrolled past
+  // its first question. Its heading takes focus, never on first render.
+  useEffect(() => {
+    if (shownChapter.current === chapterIndex) return
+    shownChapter.current = chapterIndex
+    headingRef.current?.focus()
+  }, [chapterIndex])
+
+  function setField(key: FieldKey, value: string): void {
     setState((prev) => ({ ...prev, [key]: value }))
+    setErrors((prev) => ({ ...prev, [key]: undefined }))
   }
 
-  function handleNext(): void {
-    const stepErrors = validateStep(step, state)
-    if (stepErrors.length > 0) {
-      setErrors(stepErrors)
-      return
-    }
-    setErrors([])
-    setStepIndex((prev) => prev + 1)
+  function showChapter(index: number): void {
+    setErrors({})
+    setChapterIndex(index)
   }
 
-  function handleBack(): void {
-    setErrors([])
-    setStepIndex((prev) => prev - 1)
-  }
-
-  async function handleSubmit(): Promise<void> {
-    const stepErrors = validateStep(step, state)
-    if (stepErrors.length > 0) {
-      setErrors(stepErrors)
-      return
-    }
-    const profile = personaProfileSchema.parse(assembleProfile(state))
+  async function save(): Promise<void> {
     setSubmitting(true)
     try {
-      await savePersonaProfile(profile)
+      await savePersonaProfile(personaProfileSchema.parse(assembleProfile(state)))
       toast.success('Persona profile saved')
       router.push('/')
     } catch {
@@ -220,46 +67,95 @@ export function PersonaWizard(): React.JSX.Element {
     }
   }
 
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    const found = validateChapter(chapter, state)
+    const firstInvalid = chapterFields(chapter).find((field) => found[field.key])
+    if (firstInvalid) {
+      setErrors(found)
+      formRef.current?.querySelector<HTMLElement>(`[name="${firstInvalid.key}"]`)?.focus()
+      return
+    }
+    if (isLastChapter) {
+      await save()
+      return
+    }
+    const nextIndex = chapterIndex + 1
+    if (chapterFields(CHAPTERS[nextIndex]).some(({ key }) => key === 'timezone')) {
+      setState((prev) => ({ ...prev, timezone: prev.timezone || browserTimezone() }))
+    }
+    showChapter(nextIndex)
+  }
+
   return (
-    <div>
-      <p>
-        Step {stepIndex + 1} of {STEPS.length}: {step.title}
-      </p>
-
-      {errors.map((error) => (
-        <FormMessage key={error} role="alert">
-          {error}
-        </FormMessage>
-      ))}
-
-      {step.fields.map((field) => (
-        <FormField key={field.key}>
-          <FormLabel>{field.label}</FormLabel>
-          <FormControl>
-            <Input
-              type={field.type === 'number' ? 'number' : 'text'}
-              value={state[field.key]}
-              onChange={(event) => setField(field.key, event.target.value)}
-            />
-          </FormControl>
-        </FormField>
-      ))}
-
-      <div>
-        {stepIndex > 0 && (
-          <Button type="button" variant="outline" onClick={handleBack}>
-            Back
-          </Button>
-        )}
-        {isLastStep ? (
-          <Button type="button" onClick={handleSubmit} disabled={submitting}>
-            Submit
-          </Button>
-        ) : (
-          <Button type="button" onClick={handleNext}>
-            Next
-          </Button>
-        )}
+    <div className="grid items-start gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+      <form ref={formRef} noValidate onSubmit={handleSubmit}>
+        <Card>
+          <CardHeader className="gap-4 p-4 md:p-6">
+            <div aria-hidden="true" className="flex gap-1">
+              {CHAPTERS.map(({ title }, index) => (
+                <div
+                  key={title}
+                  className={cn(
+                    'h-1 flex-1 rounded-full',
+                    index <= chapterIndex ? 'bg-accent' : 'bg-muted',
+                  )}
+                />
+              ))}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">
+                Chapter {chapterIndex + 1} of {CHAPTERS.length}
+              </p>
+              <h2
+                ref={headingRef}
+                tabIndex={-1}
+                className="scroll-mt-24 text-lg font-semibold outline-none"
+              >
+                {chapter.title}
+              </h2>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-8 p-4 pt-0 md:p-6 md:pt-0">
+            {chapter.sections.map((section) => (
+              <fieldset key={section.title} className="space-y-4">
+                <legend className="text-sm font-medium text-muted-foreground">
+                  {section.title}
+                </legend>
+                <div className="grid items-start gap-4 sm:grid-cols-2">
+                  {section.fields.map((field) => (
+                    <PersonaField
+                      key={field.key}
+                      field={field}
+                      idPrefix={idPrefix}
+                      value={state[field.key]}
+                      error={errors[field.key]}
+                      onChange={setField}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </CardContent>
+          <CardFooter className="justify-between gap-2 p-4 pt-0 md:p-6 md:pt-0">
+            {chapterIndex > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => showChapter(chapterIndex - 1)}
+              >
+                Back
+              </Button>
+            )}
+            <Button type="submit" disabled={submitting} className="ml-auto">
+              {isLastChapter ? (submitting ? 'Saving…' : 'Save profile') : 'Next'}
+            </Button>
+          </CardFooter>
+        </Card>
+      </form>
+      <div className="lg:sticky lg:top-8">
+        <PersonaSpecCard state={state} />
       </div>
     </div>
   )

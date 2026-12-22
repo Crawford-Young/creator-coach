@@ -75,52 +75,39 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
 
   await page.goto('/onboarding')
 
-  // Step 1: Identity
+  // Chapter 1: Identity and draw
   await page.getByLabel('Main draw').fill('community heart')
   await page.getByLabel('Archetype').fill('community-heart')
+  await page.getByLabel('Audience description').fill('the campfire')
+  await page.getByLabel('Who it serves').fill('regulars')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 
-  // Step 2: Content pillars
+  // Chapter 2: Voice and pillars
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).toBeInViewport()
   await page.getByLabel('Anchor name').fill('CS2')
   await page.getByLabel('Anchor mode').fill('ranked + squad nights')
   await page.getByLabel('Rotation').fill('Valorant')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 3: Voice
   await page.getByLabel('Tone words').fill('calm')
-  await page.getByLabel('Sample lines').fill('gg')
+  await page.getByLabel('Sample lines').fill('gg, well played')
   await page.getByLabel('Dos').fill('uplift')
   await page.getByLabel("Don'ts").fill('rage')
   await page.getByLabel('Wildcard dial').fill('6')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 4: Philosophy
   await page.getByLabel('Values').fill('care')
-  await page.getByLabel('Statement').fill('people first')
+  await page.getByLabel('Philosophy statement').fill('people first')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 
-  // Step 5: Audience
-  await page.getByLabel('Description').fill('the campfire')
-  await page.getByLabel('Serves who').fill('regulars')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 6: Constraints
+  // Chapter 3: Rhythm and platforms. The browser's own timezone is filled in.
+  await expect(page.getByLabel('Timezone')).toHaveValue('America/New_York')
   await page.getByLabel('Timezone').fill('Europe/London')
   await page.getByLabel('Weekly schedule').fill('eves')
   await page.getByLabel('Collab availability').fill('weekends')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 7: Sustainability
   await page.getByLabel('Energy patterns').fill('morning low')
   await page.getByLabel('Burnout triggers').fill('over-streaming')
   await page.getByLabel('Rest needs').fill('1 day/wk')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 8: Platforms
-  await page.getByLabel('Platform type').fill('twitch')
+  await page.getByLabel('Primary platform').fill('twitch')
   await page.getByLabel('Handle').fill('x')
   await page.getByLabel('Clip targets').fill('tiktok')
-  await page.getByRole('button', { name: 'Submit' }).click()
+  await page.getByRole('button', { name: 'Save profile' }).click()
 
   await expect(page).toHaveURL(`${BASE_URL}/`)
 
@@ -152,6 +139,11 @@ for (const theme of THEMES) {
 
     await page.goto('/onboarding')
     await expect(page.getByLabel('Main draw')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+
+    // Again with every field in its error state.
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByText('Main draw is required')).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })
 }
