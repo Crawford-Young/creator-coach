@@ -1,3 +1,4 @@
+// @ts-check
 // The one source of the MongoDB index lists and the metricSnapshots
 // time-series options. Plain .mjs so plain node can import it
 // (scripts/db-indexes.mjs, tests/e2e/start-server.mjs) without TypeScript,

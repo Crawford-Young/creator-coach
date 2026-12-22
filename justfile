@@ -34,6 +34,7 @@ migrate-youtube-types:
 migrate-shorts: migrate-youtube-types
 
 # next build with the placeholder env tests/e2e/start-server.mjs also reads, so env validation
-# passes without a .env and is never skipped. Sourced values beat the shell's and .env's.
+# passes without a .env. Sourced values beat the shell's and .env's, and so does the empty
+# SKIP_ENV_VALIDATION, so validation always runs (unset would let .env turn it off).
 build-check:
-    set -a && . ./tests/placeholder.env && set +a && unset SKIP_ENV_VALIDATION && MONGODB_DB=creator-coach-build pnpm build
+    set -a && . ./tests/placeholder.env && set +a && SKIP_ENV_VALIDATION= MONGODB_DB=creator-coach-build pnpm build

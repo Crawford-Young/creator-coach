@@ -11,6 +11,4 @@ export {
   createIndexes,
   METRIC_SNAPSHOTS_COLLECTION,
   METRIC_SNAPSHOTS_OPTIONS,
-  NON_UNIQUE_INDEXES,
-  UNIQUE_INDEXES,
 } from './index-specs.mjs'
