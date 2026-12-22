@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { Collection, MongoServerSelectionError } from 'mongodb'
+import { Collection, MongoServerSelectionError, ObjectId, type Document } from 'mongodb'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { collections } from '@/db'
+import { collections, getDb } from '@/db'
 import { logger } from '@/lib/logger'
 import { encryptToken } from '@/lib/token-crypto'
 import { Browser, fakeTwitch, type FakePerson } from '../../helpers/fake-twitch'
@@ -24,7 +24,10 @@ function newPerson(): FakePerson {
 }
 
 /** Makes one driver method fail as an unreachable server does, on one collection. */
-function breakDatabase(method: 'findOne' | 'findOneAndUpdate' | 'insertOne', name: string): void {
+function breakDatabase(
+  method: 'find' | 'findOne' | 'findOneAndUpdate' | 'insertOne',
+  name: string,
+): void {
   const real = Collection.prototype[method] as (...args: unknown[]) => unknown
   vi.spyOn(Collection.prototype, method).mockImplementation(function (
     this: Collection,
@@ -33,6 +36,22 @@ function breakDatabase(method: 'findOne' | 'findOneAndUpdate' | 'insertOne', nam
     if (this.collectionName !== name) return real.apply(this, args)
     throw new MongoServerSelectionError(`no server at ${SECRET_URI}`, {} as never)
   } as never)
+}
+
+const usersWith = (email: string): Promise<Document[]> =>
+  getDb().collection('users').find({ email }).toArray()
+
+/** An id made `minutes` ago; its random part keeps parallel tests apart. */
+function idFrom(minutes: number): ObjectId {
+  const seconds = Math.floor(Date.now() / 1000) - minutes * 60
+  return new ObjectId(seconds.toString(16) + randomUUID().replaceAll('-', '').slice(0, 16))
+}
+
+/** What a sign-in that broke off before linking leaves behind: a user and nothing else. */
+async function leaveUnlinkedUser(email: string, minutesAgo: number): Promise<ObjectId> {
+  const _id = idFrom(minutesAgo)
+  await getDb().collection('users').insertOne({ _id, email, name: 'Leftover' })
+  return _id
 }
 
 function loggedLines(): readonly unknown[] {
@@ -91,7 +110,7 @@ describe('Twitch sign-in through the real handler', () => {
   })
 
   it.each([
-    ['load-user', 'findOne', 'accounts'],
+    ['load-user', 'find', 'accounts'],
     ['create-user', 'insertOne', 'users'],
     ['link-account', 'insertOne', 'accounts'],
     ['create-session', 'insertOne', 'sessions'],
@@ -146,5 +165,113 @@ describe('Twitch sign-in through the real handler', () => {
     expect(loggedLines()).toEqual([
       { step: 'provision-creator', errors: ['MongoServerSelectionError'] },
     ])
+  })
+})
+
+describe('sign-ins that used to be locked out', () => {
+  const NOT_LINKED = '/signin?error=OAuthAccountNotLinked'
+
+  it('makes a new user past an old unlinked one, which stays as it was', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    const leftover = await leaveUnlinkedUser(person.email, 6)
+    const browser = new Browser()
+
+    expect(await browser.signIn()).toBe('/')
+    expect(await browser.signIn()).toBe('/')
+
+    expect(await browser.userId()).not.toBe(leftover.toHexString())
+    const users = await usersWith(person.email)
+    expect(users).toHaveLength(2)
+    expect(users).toContainEqual({ _id: leftover, email: person.email, name: 'Leftover' })
+  })
+
+  it('refuses while the unlinked user is young enough to be a sign-in still running', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    await leaveUnlinkedUser(person.email, 4)
+
+    expect(await new Browser().signIn()).toBe(NOT_LINKED)
+
+    expect(await usersWith(person.email)).toHaveLength(1)
+  })
+
+  it('makes one user when a second first sign-in overtakes the first', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    const first = new Browser()
+    const second = new Browser()
+    const real = Collection.prototype.insertOne
+    let overtaker: Promise<string> | undefined
+    vi.spyOn(Collection.prototype, 'insertOne').mockImplementation(async function (
+      this: Collection,
+      doc,
+    ) {
+      // The first sign-in has made its user and is about to link it.
+      if (this.collectionName === 'accounts' && !overtaker) {
+        overtaker = second.signIn()
+        await overtaker
+      }
+      return real.call(this, doc)
+    })
+
+    expect(await first.signIn()).toBe('/')
+    expect(await overtaker).toBe(NOT_LINKED)
+
+    expect(await second.signIn()).toBe('/')
+    expect(await second.userId()).toBe(await first.userId())
+    expect(await usersWith(person.email)).toHaveLength(1)
+  })
+
+  it.each([
+    [
+      'a linked account',
+      (userId: ObjectId) =>
+        getDb()
+          .collection('accounts')
+          .insertOne({ userId, provider: 'twitch', providerAccountId: randomUUID() }),
+    ],
+    [
+      'a creator',
+      (userId: ObjectId) =>
+        collections().creators.insertOne({
+          _id: new ObjectId(),
+          userId: userId.toHexString(),
+          displayName: 'Owner',
+          timezone: 'UTC',
+          platforms: [],
+          createdAt: new Date(),
+        }),
+    ],
+  ])('never signs a stranger in over a user with %s, by email', async (_label, own) => {
+    const stranger = newPerson()
+    fakeTwitch(stranger)
+    // An older leftover must not hide the real user behind it.
+    await leaveUnlinkedUser(stranger.email, 120)
+    await own(await leaveUnlinkedUser(stranger.email, 60))
+    const browser = new Browser()
+
+    expect(await browser.signIn()).toBe(NOT_LINKED)
+
+    expect(await browser.session()).toBeNull()
+    expect(await usersWith(stranger.email)).toHaveLength(2)
+  })
+
+  it('finds the living user behind an account row whose user is gone', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    const key = { provider: 'twitch', providerAccountId: person.id }
+    const orphan = { _id: idFrom(60), userId: idFrom(60), ...key }
+    await getDb().collection('accounts').insertOne(orphan)
+    const browser = new Browser()
+
+    expect(await browser.signIn()).toBe('/')
+    const userId = await browser.userId()
+    expect(await browser.signIn()).toBe('/')
+
+    expect(await browser.userId()).toBe(userId)
+    const rows = await getDb().collection('accounts').find(key).toArray()
+    expect(rows).toHaveLength(2)
+    expect(rows).toContainEqual(orphan)
   })
 })

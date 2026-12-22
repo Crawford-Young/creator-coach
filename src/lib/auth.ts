@@ -4,13 +4,13 @@ import type { Adapter } from 'next-auth/adapters'
 import { MongoDBAdapter } from '@auth/mongodb-adapter'
 import { getClient } from '@/db'
 import { env } from '@/env'
-import { withStepLogs } from '@/lib/auth-adapter'
+import { signInAdapter } from '@/lib/auth-adapter'
 import { logAuthError, logStepFailure } from '@/lib/auth-log'
 import { provisionCreator } from '@/lib/provision'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
 
 export const authConfig: NextAuthConfig = {
-  adapter: withStepLogs(
+  adapter: signInAdapter(
     MongoDBAdapter(getClient, { databaseName: env.MONGODB_DB }) as Required<Adapter>,
   ),
   providers: [
