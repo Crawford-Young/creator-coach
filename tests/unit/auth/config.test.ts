@@ -34,7 +34,7 @@ describe('auth config', () => {
   it('uses an adapter', () => {
     expect(authConfig.adapter).toBeDefined()
   })
-  it('requests the broadcast + email scopes', () => {
+  it('requests only the scopes the app uses', () => {
     const twitch = authConfig.providers.find(
       (p) => (typeof p === 'function' ? p().id : p.id) === 'twitch',
     )
@@ -45,13 +45,15 @@ describe('auth config', () => {
     const options = (provider as { options?: { authorization?: { params?: { scope?: string } } } })
       ?.options
     const scope = options?.authorization?.params?.scope ?? ''
-    expect(scope).toContain('channel:manage:broadcast')
-    expect(scope).toContain('user:read:email')
-    expect(scope).toContain('channel:read:subscriptions')
     // The provider is OIDC: dropping the default `openid` scope makes Twitch
     // omit id_token and the callback dies "id_token property must be a string".
-    expect(scope).toContain('openid')
-    expect(scope).toContain('moderator:read:followers')
+    expect(scope.split(' ').toSorted()).toEqual([
+      'channel:read:subscriptions',
+      'moderator:read:followers',
+      'openid',
+      'user:read:email',
+    ])
+    expect(scope).not.toContain('channel:manage:broadcast')
   })
   it('signIn event provisions the creator then syncs the twitch account with the event account', async () => {
     const callOrder: string[] = []

@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { collections, getDb } from '@/db'
 import { logger } from '@/lib/logger'
-import { encryptToken } from '@/lib/token-crypto'
+import { decryptToken, encryptToken } from '@/lib/token-crypto'
 import { Browser, fakeTwitch, type FakePerson } from '../../helpers/fake-twitch'
 import { server } from '../../mocks/server'
 
@@ -85,6 +85,35 @@ describe('Twitch sign-in through the real handler', () => {
       .toArray()
     expect(linked.map((row) => row.externalId)).toEqual([person.id])
     expect(errorLog).not.toHaveBeenCalled()
+  })
+
+  it('stores no token on the account row, and encrypted ones on the platform account', async () => {
+    const person = newPerson()
+    const tokens = fakeTwitch(person)
+    const browser = new Browser()
+
+    await browser.signIn()
+    expect(await browser.signIn()).toBe('/')
+
+    const userId = await browser.userId()
+    const rows = await getDb()
+      .collection('accounts')
+      .find({ providerAccountId: person.id })
+      .toArray()
+    expect(rows).toEqual([
+      {
+        _id: expect.any(ObjectId),
+        userId: new ObjectId(userId),
+        type: 'oidc',
+        provider: 'twitch',
+        providerAccountId: person.id,
+      },
+    ])
+    for (const token of Object.values(tokens)) expect(JSON.stringify(rows)).not.toContain(token)
+    const linked = await collections().platformAccounts.findOne({ externalId: person.id })
+    expect(decryptToken(linked?.accessToken ?? '')).toBe(tokens.access)
+    expect(decryptToken(linked?.refreshToken ?? '')).toBe(tokens.refresh)
+    expect(linked?.accessToken).not.toContain(tokens.access)
   })
 
   it('returns to /signin with a code when Twitch reports a refusal', async () => {

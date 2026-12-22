@@ -65,7 +65,8 @@ async function findUserByEmail(
 
 /**
  * The MongoDB adapter as sign-in uses it: every call it makes is named in the
- * log when it fails, and leftovers of broken sign-ins do not lock anyone out.
+ * log when it fails, leftovers of broken sign-ins do not lock anyone out, and no
+ * token reaches the account row.
  * `users` and `accounts` belong to the adapter, hence no `collections()` entry.
  */
 export function signInAdapter(base: Required<Adapter>): Adapter {
@@ -74,9 +75,11 @@ export function signInAdapter(base: Required<Adapter>): Adapter {
     getUserByAccount: (key) => logged('load-user', () => findUserByAccount(base, key)),
     getUserByEmail: (email) => logged('load-user', () => findUserByEmail(base, email)),
     createUser: (user) => logged('create-user', () => base.createUser(user)),
-    linkAccount: (account) =>
+    // Only the fields Auth.js reads back. An allow-list: the tokens live encrypted
+    // in `platformAccounts`, and nothing reads a copy here.
+    linkAccount: ({ userId, type, provider, providerAccountId }) =>
       logged('link-account', async () => {
-        await base.linkAccount(account)
+        await base.linkAccount({ userId, type, provider, providerAccountId })
       }),
     createSession: (session) => logged('create-session', () => base.createSession(session)),
     getSessionAndUser: (token) => logged('load-session', () => base.getSessionAndUser(token)),
