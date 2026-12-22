@@ -24,8 +24,7 @@ export async function generateMetadata({
   params,
 }: Pick<ItemPageProps, 'params'>): Promise<Metadata> {
   const { item } = await loadItem((await params).id)
-  // The not-found page brings its own title.
-  return item === null ? {} : { title: contentTitle(item.title, item.type) }
+  return { title: item === null ? 'Item not found' : contentTitle(item.title, item.type) }
 }
 
 // Fetch and compose only — src/app/** is coverage-excluded, so the id guard
