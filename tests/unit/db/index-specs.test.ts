@@ -31,9 +31,23 @@ describe('index specs', () => {
       'personaProfiles.creatorId_1',
       'platformAccounts.creatorId_1_platform_1',
       'contentItems.platform_1_externalId_1',
-      'contentItems.creatorId_1_publishedAt_-1',
+      'contentItems.creatorId_1_publishedAt_-1__id_-1',
       `metricSnapshots.${SNAPSHOT_ITEM_INDEX}`,
     ])
+    await db.dropDatabase()
+  })
+
+  // The app and the tests share createIndexes: only the ops script may drop.
+  it('createIndexes leaves a superseded index in place', async () => {
+    const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
+    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
+    const superseded = await db
+      .collection('contentItems')
+      .createIndex({ creatorId: 1, publishedAt: -1 })
+
+    await createIndexes(db)
+
+    expect(await db.collection('contentItems').indexExists(superseded)).toBe(true)
     await db.dropDatabase()
   })
 })

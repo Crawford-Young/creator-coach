@@ -11,6 +11,9 @@ import DefaultWidget, {
 import * as barrel from './reexports'
 import { PlainWidget, ClientWidget as TwiceRemoved } from './reexports-star'
 import { Button } from './reexports-ui'
+import AssertedWidget from './default-exports/asserted'
+import MemberWidget from './default-exports/namespace-member'
+import ParenthesizedWidget from './default-exports/parenthesized'
 
 function handle(): void {
   return undefined
@@ -58,4 +61,16 @@ export function StarThenNamed(): React.JSX.Element {
 
 export function StarredUi(): React.JSX.Element {
   return <Button onClick={handle}>Go</Button>
+}
+
+export function DefaultNamespaceMember(): React.JSX.Element {
+  return <MemberWidget label="h" onSelect={handle} />
+}
+
+export function DefaultParenthesized(): React.JSX.Element {
+  return <ParenthesizedWidget label="i" onSelect={handle} />
+}
+
+export function DefaultAsserted(): React.JSX.Element {
+  return <AssertedWidget label="j" onSelect={handle} />
 }

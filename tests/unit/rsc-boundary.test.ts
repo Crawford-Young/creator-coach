@@ -73,6 +73,12 @@ describe('RSC boundary guard — fixtures', () => {
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
       'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
+      'function-prop: <ClientWidget onSelect>',
     ])
   })
 
@@ -88,7 +94,14 @@ describe('RSC boundary guard — fixtures', () => {
       'function-prop: <PlainWidget onSelect>',
       'function-prop: <TwiceRemoved onSelect>',
       'function-prop: <Button onClick>',
+      'function-prop: <MemberWidget onSelect>',
+      'function-prop: <ParenthesizedWidget onSelect>',
+      'function-prop: <AssertedWidget onSelect>',
     ])
+  })
+
+  it('does not follow a default import through `export *`, which never passes it on', () => {
+    expect(findings('server-star-default.tsx')).toEqual([])
   })
 
   it('flags functions nested in plain object, array and record props', () => {

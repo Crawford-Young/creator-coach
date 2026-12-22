@@ -5,7 +5,8 @@ import type { ButtonProps } from '@/lib/ui'
 import { Badge, Button, Card, CardContent } from '@/lib/ui'
 import { ClientWidget } from './client-widget'
 import * as actions from './actions'
-import { saveDraft, saveDraftFor, selectItem } from './actions'
+import { saveDraft, saveDraftFor, selectItem, selectThen, selectWith } from './actions'
+import selectByDefault from './default-action'
 import { createPost, pickPost } from './inline-actions'
 import { choose, persist } from './action-aliases'
 import { ServerWidget } from './reexports'
@@ -198,6 +199,31 @@ export function ImportedAlias(): React.JSX.Element {
 
 export function ConstHeldBind(): React.JSX.Element {
   const save = saveDraftFor.bind(null, 'draft-2')
+  return (
+    <form action={save}>
+      <button type="submit">Save</button>
+    </form>
+  )
+}
+
+// Data and other Server Actions are legal bound arguments.
+export function BoundArguments(): React.JSX.Element {
+  const select = selectItem
+  return (
+    <>
+      <ClientWidget label="j" onSelect={selectWith.bind(null, { id: 'one' })} />
+      <ClientWidget label="k" onSelect={selectThen.bind(null, select)} />
+    </>
+  )
+}
+
+export function DefaultArrowAction(): React.JSX.Element {
+  return <ClientWidget label="l" onSelect={selectByDefault} />
+}
+
+// A type annotation is not part of the value.
+export function AnnotatedServerAction(): React.JSX.Element {
+  const save = saveDraft satisfies (formData: FormData) => Promise<void>
   return (
     <form action={save}>
       <button type="submit">Save</button>
