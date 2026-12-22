@@ -1,7 +1,7 @@
 import { resolve } from 'path'
 import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
-import { createIndexes } from '@/db/indexes'
+import { createIndexes, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
 
 let mongod: MongoMemoryServer | undefined
 
@@ -62,13 +62,7 @@ export async function setup(): Promise<void> {
   const client = new MongoClient(process.env.MONGODB_URI)
   try {
     const db = client.db(process.env.MONGODB_DB)
-    await db.createCollection('metricSnapshots', {
-      timeseries: {
-        timeField: 'capturedAt',
-        metaField: 'meta',
-        granularity: 'hours',
-      },
-    })
+    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
     await createIndexes(db)
   } finally {
     await client.close()

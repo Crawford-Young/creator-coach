@@ -221,8 +221,8 @@ function utcDayStart(instant: Date): Date {
 /**
  * Phase 1: each listed item's last capture instant. A $group on meta fields
  * with $max of the time field runs on bucket summaries without unpacking a
- * measurement, and the metricSnapshots item index (src/db/indexes.ts) limits
- * it to the listed items' buckets. Exported so tests can explain() the plan.
+ * measurement, and the metricSnapshots item index (src/db/index-specs.mjs)
+ * limits it to the listed items' buckets. Exported so tests can explain() the plan.
  */
 export function lastCaptureStages(creatorId: string, items: readonly ItemRef[]): Document[] {
   const idsByPlatform = new Map<Platform, string[]>()

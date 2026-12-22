@@ -1,0 +1,66 @@
+// @ts-check
+// The one source of the MongoDB index lists and the metricSnapshots
+// time-series options. Plain .mjs so plain node can import it
+// (scripts/db-indexes.mjs, tests/e2e/start-server.mjs) without TypeScript,
+// @t3-oss/env or Next; src/db/indexes.ts re-exports it for the app and tests.
+
+/** @typedef {import('./indexes').IndexSpec} IndexSpec */
+
+export const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'
+
+/** @type {import('mongodb').CreateCollectionOptions} */
+export const METRIC_SNAPSHOTS_OPTIONS = {
+  timeseries: { timeField: 'capturedAt', metaField: 'meta', granularity: 'hours' },
+}
+
+/** @type {readonly IndexSpec[]} */
+export const UNIQUE_INDEXES = [
+  { collection: 'creators', key: { userId: 1 } },
+  { collection: 'personaProfiles', key: { creatorId: 1 } },
+  { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
+  { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
+]
+
+/**
+ * Read-path indexes. `metricSnapshots` is a native time-series collection: it
+ * takes secondary indexes on meta subfields and the time field, never a unique
+ * one — so it must already exist as time-series before this list is built,
+ * or createIndex would auto-create it as a plain collection.
+ *
+ * @type {readonly IndexSpec[]}
+ */
+export const NON_UNIQUE_INDEXES = [
+  // /content's creator-scoped, newest-first bounded find (and the daily
+  // ingest's recent-items read).
+  { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1 } },
+  // Per-item snapshot reads: the latest-metrics phases and the item series.
+  {
+    collection: METRIC_SNAPSHOTS_COLLECTION,
+    key: {
+      'meta.creatorId': 1,
+      'meta.scope': 1,
+      'meta.platform': 1,
+      'meta.itemExternalId': 1,
+      capturedAt: -1,
+    },
+  },
+]
+
+/**
+ * Builds every index above. The metricSnapshots time-series collection must
+ * already exist (see NON_UNIQUE_INDEXES).
+ *
+ * @param {import('mongodb').Db} db
+ * @param {(name: string) => void} [onCreated] called with `collection.indexName`
+ * @returns {Promise<void>}
+ */
+export async function createIndexes(db, onCreated) {
+  for (const { collection, key } of UNIQUE_INDEXES) {
+    const name = await db.collection(collection).createIndex(key, { unique: true })
+    onCreated?.(`${collection}.${name}`)
+  }
+  for (const { collection, key } of NON_UNIQUE_INDEXES) {
+    const name = await db.collection(collection).createIndex(key)
+    onCreated?.(`${collection}.${name}`)
+  }
+}

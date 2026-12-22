@@ -1,11 +1,26 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ObjectId } from 'mongodb'
 import { collections, type CreatorDoc } from '@/db'
 import { provisionCreator } from '@/lib/provision'
 
+// Enough parallel reads to leave several idle connections in the pool.
+const WARM_POOL_READS = 10
+// One pair can still miss the race while the process is young, so repeat it.
+const RACE_ROUNDS = 25
+
 describe('provisionCreator', () => {
+  // On a cold pool the second upsert waits for a new connection, so a
+  // "concurrent" pair would run one after the other and pass without the
+  // creators.userId unique index.
+  beforeAll(async () => {
+    const { creators } = collections()
+    await Promise.all(
+      Array.from({ length: WARM_POOL_READS }, () => creators.findOne({ userId: randomUUID() })),
+    )
+  })
+
   it('creates a creator document for a new user and returns the mapped creator', async () => {
     const userId = randomUUID()
 
@@ -50,23 +65,22 @@ describe('provisionCreator', () => {
   })
 
   it('resolves both concurrent calls for the same user without a duplicate-key throw', async () => {
-    const userId = randomUUID()
+    for (let round = 0; round < RACE_ROUNDS; round++) {
+      const userId = randomUUID()
 
-    const [first, second] = await Promise.all([
-      provisionCreator(userId, 'ConcurrentA'),
-      provisionCreator(userId, 'ConcurrentB'),
-    ])
+      const [first, second] = await Promise.all([
+        provisionCreator(userId, 'ConcurrentA'),
+        provisionCreator(userId, 'ConcurrentB'),
+      ])
 
-    expect(first.id).toBe(second.id)
-    await expect(collections().creators.countDocuments({ userId })).resolves.toBe(1)
+      expect(first.id).toBe(second.id)
+      await expect(collections().creators.countDocuments({ userId })).resolves.toBe(1)
+    }
   })
 
-  // The memory-server test environment serializes ops over a single
-  // connection tightly enough that a real concurrent findOne+insertOne race
-  // does not reproduce deterministically (verified: the behavioral test
-  // above passes even against the old check-then-insert implementation).
-  // This test asserts the atomicity fix directly: provisionCreator must use
-  // a single findOneAndUpdate upsert, never a separate findOne+insertOne.
+  // The race above is guarded by the unique index, which even a check-then-insert
+  // implementation would trip. This asserts the atomicity itself: a single
+  // findOneAndUpdate upsert, never a separate findOne+insertOne.
   it('provisions via a single atomic findOneAndUpdate upsert, not check-then-insert', async () => {
     const userId = randomUUID()
     const { creators } = collections()

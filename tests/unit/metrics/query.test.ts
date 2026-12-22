@@ -540,7 +540,7 @@ describe('queryLatestItemMetrics', () => {
 
 // Issue #73: the latest-metrics read used to unpack every item snapshot the
 // creator ever had. Each phase must now walk the metricSnapshots secondary
-// index (src/db/indexes.ts) over the listed items only, and the second phase
+// index (src/db/index-specs.mjs) over the listed items only, and the second phase
 // must fetch only the bucket holding each item's last day.
 describe('queryLatestItemMetrics — query plan on a long history (#73)', () => {
   const ITEM_COUNT = 30
