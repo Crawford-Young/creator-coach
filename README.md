@@ -13,7 +13,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 - **Platform connectors**: Twitch Helix + YouTube Data/Analytics ingestion (see below)
 - **Error monitoring**: `reportError` (`src/lib/report-error.ts`) logs via Pino; on GCP that is Cloud Logging / Error Reporting
 - **Testing**: Vitest + Playwright (E2E on `mongodb-memory-server`); Storybook for `src/components/ui/**`
-- **Deployment**: Vercel
+- **Deployment**: Vercel. Only `main` and `preview/**` branches deploy (`vercel.json`).
 
 ## Getting Started
 
