@@ -98,7 +98,7 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
 
   // Chapter 3: Rhythm and platforms. The browser's own timezone is filled in.
   await expect(page.getByLabel('Timezone')).toHaveValue('America/New_York')
-  await page.getByLabel('Timezone').fill('Europe/London')
+  await page.getByLabel('Timezone').selectOption('Europe/London')
   await page.getByLabel('Weekly schedule').fill('eves')
   await page.getByLabel('Collab availability').fill('weekends')
   await page.getByLabel('Energy patterns').fill('morning low')
