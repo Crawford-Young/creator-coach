@@ -48,10 +48,12 @@ describe('auth config', () => {
     // The provider is OIDC: dropping the default `openid` scope makes Twitch
     // omit id_token and the callback dies "id_token property must be a string".
     expect(scope.split(' ').toSorted()).toEqual([
+      'channel:manage:raids',
       'channel:read:subscriptions',
       'moderator:read:followers',
       'openid',
       'user:read:email',
+      'user:read:follows',
     ])
     expect(scope).not.toContain('channel:manage:broadcast')
   })
