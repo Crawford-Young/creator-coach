@@ -4,7 +4,7 @@
 
 ## Stack deviation: MongoDB, not Neon/Drizzle
 
-**User decision 2026-08-08** (spec: `~/code/docs/web/creator-coach/specs/2026-08-08-multiplatform-stats-dashboard-design.md`): this repo runs MongoDB Atlas with the native `mongodb` driver v6 — no Drizzle, no Neon, no Mongoose. Zod validates documents at boundaries. The web-domain "Neon + Drizzle" default does NOT apply here.
+**User decision 2026-08-08** (spec: `~/code/docs/web/creator-coach/specs/2026-08-08-multiplatform-stats-dashboard-design.md`): this repo runs MongoDB Atlas with the native `mongodb` driver v7 — no Drizzle, no Neon, no Mongoose. Zod validates documents at boundaries. The web-domain "Neon + Drizzle" default does NOT apply here.
 
 ## Error reporting and hosting (GCP move)
 
@@ -52,7 +52,7 @@
 
 ## Scaffold status
 
-- **Storybook 10** (`@storybook/nextjs-vite`) returned in W2 with the chart stories; `pnpm build-storybook` is a gate, and every `src/components/ui/**` component gets a story.
+- **Storybook 11** (`@storybook/nextjs-vite`) returned in W2 with the chart stories; `pnpm build-storybook` is a gate, and every `src/components/ui/**` component gets a story.
 
 ## UI boundary and layout
 

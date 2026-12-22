@@ -8,7 +8,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 - **Language**: TypeScript (strict)
 - **Styling**: Tailwind CSS + dark mode (next-themes)
 - **UI**: `@crawfordyoung/ui` via `@/lib/ui`
-- **Database**: MongoDB Atlas + native `mongodb` driver v6 (no ODM — Zod validates documents)
+- **Database**: MongoDB Atlas + native `mongodb` driver v7 (no ODM — Zod validates documents)
 - **Auth**: Auth.js v5 with Twitch OAuth (`@auth/mongodb-adapter`, database sessions)
 - **Platform connectors**: Twitch Helix + YouTube Data/Analytics ingestion (see below)
 - **Error monitoring**: `reportError` (`src/lib/report-error.ts`) logs via Pino; on GCP that is Cloud Logging / Error Reporting
