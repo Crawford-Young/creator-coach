@@ -81,7 +81,9 @@ test('lists live channels with their reasons and a sentence each', async ({ page
     'aria-current',
     'page',
   )
-  await expect(page.getByRole('status')).toHaveText("You're live with 40 viewers.")
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(
+    "You're live with 40 viewers.",
+  )
   await expect(page.getByRole('listitem')).toHaveCount(3)
   const nova = page.getByRole('listitem').first()
   await expect(nova.getByRole('link')).toHaveAttribute('href', 'https://www.twitch.tv/nova_plays')
@@ -100,11 +102,11 @@ test('queues a raid after a confirm, keeps it over a reload, and cancels it', as
   await page.goto('/raids')
 
   await confirmRaid(page, 'Nova')
-  await expect(page.getByRole('status')).toHaveText(QUEUED_NOVA)
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(QUEUED_NOVA)
   await expect(raidButton(page, 'Orbit')).toBeDisabled()
 
   await page.reload()
-  await expect(page.getByRole('status')).toHaveText(QUEUED_NOVA)
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(QUEUED_NOVA)
   await expect(raidButton(page, 'Orbit')).toBeDisabled()
 
   await page.getByRole('button', { name: 'Cancel raid' }).click()
@@ -131,7 +133,7 @@ test('offline, lists followed channels and blocks raids', async ({ page, context
 
   await page.goto('/raids')
 
-  await expect(page.getByRole('status')).toHaveText('Go live to raid.')
+  await expect(page.getByRole('main').getByRole('status')).toHaveText('Go live to raid.')
   await expect(page.getByRole('listitem')).toHaveCount(2)
   await expect(raidButton(page, 'Nova')).toBeDisabled()
   await expect(raidButton(page, 'Nova')).toHaveAccessibleDescription('Go live to raid.')
@@ -174,7 +176,9 @@ test('keeps the reasons and shows no error when Claude fails', async ({ page, co
   await expect(page.getByRole('listitem')).toHaveCount(3)
   await expect(page.getByText('Same category').first()).toBeVisible()
   await expect(page.getByTestId('fit-sentence')).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText("You're live with 40 viewers.")
+  await expect(page.getByRole('main').getByRole('status')).toHaveText(
+    "You're live with 40 viewers.",
+  )
 })
 
 test('fits a phone without sideways scroll, with buttons big enough to tap', async ({
@@ -219,7 +223,7 @@ for (const theme of THEMES) {
     await expectNoAxeViolations(page, theme)
 
     await page.getByRole('button', { name: 'Queue raid' }).click()
-    await expect(page.getByRole('status')).toHaveText(QUEUED_NOVA)
+    await expect(page.getByRole('main').getByRole('status')).toHaveText(QUEUED_NOVA)
     await expectNoAxeViolations(page, theme)
   })
 }
