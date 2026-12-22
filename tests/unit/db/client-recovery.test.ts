@@ -20,6 +20,10 @@ let server: SwitchableServer
 let db: typeof import('@/db')
 let readSession: () => Promise<unknown>
 
+// A failed session read also logs its own sign-in line; this suite counts the client's.
+const databaseLines = (): readonly unknown[][] =>
+  vi.mocked(logger.error).mock.calls.filter(([, message]) => message === 'Database unreachable')
+
 const readCreator = (): Promise<unknown> => db.collections().creators.findOne({ userId: 'nobody' })
 
 beforeAll(async () => {
@@ -52,7 +56,7 @@ describe('getClient while the database comes and goes', () => {
       const down = await Promise.allSettled([readCreator(), readSession(), readCreator()])
       expect(performance.now() - started).toBeLessThan(SELECTION_LIMIT_MS + SLACK_MS)
       expect(down.map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected'])
-      expect(logger.error).toHaveBeenCalledOnce()
+      expect(databaseLines()).toHaveLength(1)
       await expect(stale.db().command({ ping: 1 })).rejects.toThrow('Topology is closed')
 
       await server.up()
@@ -105,21 +109,22 @@ describe('getClient while the database comes and goes', () => {
       await server.down()
       await expect(readCreator()).rejects.toThrow(MongoServerSelectionError)
       await expect(readSession()).rejects.toThrow(MongoServerSelectionError)
-      expect(logger.error).toHaveBeenCalledOnce()
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({
-          step: 'outage',
-          failures: { 'MongoNetworkError:ECONNREFUSED': 1 },
-        }),
-        expect.any(String),
-      )
+      expect(databaseLines()).toEqual([
+        [
+          expect.objectContaining({
+            step: 'outage',
+            failures: { 'MongoNetworkError:ECONNREFUSED': 1 },
+          }),
+          'Database unreachable',
+        ],
+      ])
 
       await server.up()
       await expect(readCreator()).resolves.toBeNull()
 
       await server.down()
       await expect(readCreator()).rejects.toThrow(MongoServerSelectionError)
-      expect(logger.error).toHaveBeenCalledTimes(2)
+      expect(databaseLines()).toHaveLength(2)
 
       await server.up()
       await expect(readCreator()).resolves.toBeNull()

@@ -16,6 +16,10 @@ export default defineConfig({
     // Multi-step form walks drive ~24 fields through userEvent; the default
     // 5s budget is tight under happy-dom on CI, so allow extra headroom.
     testTimeout: 15000,
+    // next-auth imports `next/server` without its .js extension, which plain
+    // Node ESM cannot resolve; inlined, Vite resolves it, so the sign-in tests
+    // can drive the real handler.
+    server: { deps: { inline: ['next-auth'] } },
     env: {
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
     },
