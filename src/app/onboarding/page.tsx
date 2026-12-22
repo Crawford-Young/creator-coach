@@ -1,7 +1,13 @@
+import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { auth } from '@/lib/auth'
 import { getPersonaProfile } from '@/lib/persona/get'
+import { BrandMark } from '@/components/shell/brand-mark'
 import { PersonaWizard } from '@/components/onboarding/persona-wizard'
+
+const MARK_SIZE = 32
+
+export const metadata: Metadata = { title: 'Set up your profile' }
 
 export default async function OnboardingPage(): Promise<React.JSX.Element> {
   const session = await auth()
@@ -10,8 +16,16 @@ export default async function OnboardingPage(): Promise<React.JSX.Element> {
   if (profile) redirect('/')
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-8 p-8">
-      <h1 className="text-4xl font-bold">Set up your creator profile</h1>
+    <main className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col gap-8 p-4 md:p-8">
+      <div className="flex flex-col gap-4">
+        <BrandMark size={MARK_SIZE} />
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Set up your creator profile</h1>
+          <p className="text-sm text-muted-foreground">
+            Three short chapters. The preview fills in as you go.
+          </p>
+        </div>
+      </div>
       <PersonaWizard />
     </main>
   )
