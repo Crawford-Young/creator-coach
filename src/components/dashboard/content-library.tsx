@@ -74,6 +74,17 @@ function FilterNav({ label, filter, options, active, params }: FilterNavProps): 
   )
 }
 
+// With both filters set there is nothing left to narrow by, so nothing is offered.
+function truncatedNotice({ platform, type }: ContentQuery): string {
+  const shown = `Showing the ${CONTENT_LIST_LIMIT} most recently published`
+  if (platform !== undefined && type !== undefined) {
+    return `${shown} matches. Sorting ranks only these.`
+  }
+  const narrower =
+    platform !== undefined ? 'type' : type !== undefined ? 'platform' : 'platform or type'
+  return `${shown} items. Sorting ranks only these; filter by ${narrower} to reach older ones.`
+}
+
 export interface ContentLibraryProps {
   readonly rows: readonly ContentRow[]
   readonly query: ContentQuery
@@ -96,10 +107,10 @@ export function ContentLibrary({
 }: ContentLibraryProps): React.JSX.Element {
   const filtered = hasFilters(query)
   return (
-    <div className="flex flex-col gap-6 p-6">
-      <header className="flex flex-col gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground">Content</h1>
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
+    <div className="flex flex-col gap-4 p-4 md:p-6">
+      <header className="flex flex-col gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Content</h1>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
           <FilterNav
             label="Filter by platform"
             filter="platform"
@@ -115,12 +126,7 @@ export function ContentLibrary({
             params={params}
           />
         </div>
-        {truncated && (
-          <p className="text-sm text-muted-foreground">
-            Showing the {CONTENT_LIST_LIMIT} most recently published items. Sorting ranks only
-            these; filter by platform or type to reach older ones.
-          </p>
-        )}
+        {truncated && <p className="text-sm text-muted-foreground">{truncatedNotice(query)}</p>}
       </header>
 
       {rows.length > 0 ? (

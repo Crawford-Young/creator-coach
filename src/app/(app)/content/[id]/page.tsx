@@ -1,5 +1,8 @@
+import { cache } from 'react'
+import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { requireDashboardCreator } from '@/lib/dashboard-auth'
+import { contentTitle } from '@/lib/content-labels'
 import { getContentItem } from '@/lib/metrics/content-item'
 import { queryItemSeries } from '@/lib/metrics/query'
 import { DEFAULT_ITEM_RANGE, parseRange, RANGE_PARAM } from '@/lib/metrics/range'
@@ -11,6 +14,20 @@ interface ItemPageProps {
   readonly searchParams: Promise<RawSearchParams>
 }
 
+// The title and the page both need the item; cache() makes that one read per request.
+const loadItem = cache(async (id: string) => {
+  const creator = await requireDashboardCreator()
+  return { creator, item: await getContentItem(creator.id, id) }
+})
+
+export async function generateMetadata({
+  params,
+}: Pick<ItemPageProps, 'params'>): Promise<Metadata> {
+  const { item } = await loadItem((await params).id)
+  // The not-found page brings its own title.
+  return item === null ? {} : { title: contentTitle(item.title, item.type) }
+}
+
 // Fetch and compose only — src/app/** is coverage-excluded, so the id guard
 // and tenant scoping live in getContentItem and every rendering decision in
 // ItemDetail. A malformed id, a missing item and another creator's item all
@@ -19,9 +36,7 @@ export default async function ItemPage({
   params,
   searchParams,
 }: ItemPageProps): Promise<React.JSX.Element> {
-  const creator = await requireDashboardCreator()
-  const { id } = await params
-  const item = await getContentItem(creator.id, id)
+  const { creator, item } = await loadItem((await params).id)
   if (item === null) notFound()
 
   const query = toSearchParams(await searchParams)
