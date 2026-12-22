@@ -1,0 +1,30 @@
+// Preload for scripts/db-indexes.mjs (node --import): makes the MongoDB driver
+// fail with a fake address in its message, so a test can look for it in the output.
+import { Collection, MongoClient } from 'mongodb'
+
+const MESSAGE = 'driver fault at mongodb+srv://someone:hunter2@db.example'
+const fault = process.env.DRIVER_FAULT
+const { close, connect } = MongoClient.prototype
+
+if (fault === 'close') {
+  MongoClient.prototype.close = async function (...args) {
+    await close.apply(this, args)
+    throw new Error(MESSAGE)
+  }
+} else if (fault === 'drop') {
+  Collection.prototype.dropIndex = async () => {
+    throw new Error(MESSAGE)
+  }
+} else {
+  MongoClient.prototype.connect = async function (...args) {
+    const client = await connect.apply(this, args)
+    if (fault === 'throw') {
+      setImmediate(() => {
+        throw new Error(MESSAGE)
+      })
+    }
+    if (fault === 'reject') void Promise.reject(new Error(MESSAGE))
+    if (fault === 'warn') process.emitWarning(MESSAGE)
+    return client
+  }
+}

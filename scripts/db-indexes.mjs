@@ -20,6 +20,31 @@ import {
 // The server's "nothing to drop" verdicts: IndexNotFound, and NamespaceNotFound
 // for a missing collection.
 const NOTHING_TO_DROP_CODES = [27, 26]
+const NAMESPACE_EXISTS_CODE = 48
+const MS_PER_MINUTE = 60_000
+const TIME_LIMIT_MS = 10 * MS_PER_MINUTE
+
+/**
+ * Creates a time-series collection unless it is there. It creates first and
+ * looks second, so two runs at once cannot both find it missing and one fail.
+ *
+ * @param {import('mongodb').Db} db
+ * @param {string} name
+ * @param {import('mongodb').CreateCollectionOptions} options
+ * @returns {Promise<void>}
+ */
+async function createTimeseries(db, name, options) {
+  try {
+    await db.createCollection(name, options)
+  } catch (error) {
+    if (!(error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_CODE)) throw error
+  }
+  const [collection] = await db.listCollections({ name }).toArray()
+  if (collection?.type !== 'timeseries') {
+    step = `checking that ${name} is a time-series collection`
+    throw new Error('plain collection')
+  }
+}
 
 /**
  * Whether there was an index to drop. It looks first because MongoDB 8.3
@@ -55,6 +80,30 @@ function describeError(error) {
   return [error.name, code, codeName].filter((part) => part !== undefined).join(' ')
 }
 
+let step = 'starting'
+
+/**
+ * The one way out on failure, so the driver's own text never reaches the log.
+ *
+ * @param {unknown} error
+ * @returns {never}
+ */
+function fail(error) {
+  console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
+  process.exit(1)
+}
+
+// Node would print the raw message of anything the driver throws, rejects or
+// warns about outside the `try` below. This also gets unhandled rejections.
+process.on('uncaughtException', fail)
+process.removeAllListeners('warning')
+process.on('warning', (warning) => console.warn(`Warning: ${describeError(warning)}`))
+
+// These make the driver log hosts and commands.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith('MONGODB_LOG_')) delete process.env[name]
+}
+
 const uri = process.env.MONGODB_URI
 // Blank counts as unset, as in src/env.ts.
 const dbName = process.env.MONGODB_DB || DEFAULT_DB_NAME
@@ -64,29 +113,24 @@ if (!uri) {
   process.exit(1)
 }
 
-/** @type {MongoClient | undefined} */
-let client
-let step = 'connecting'
+// The driver waits forever on a server that accepts a command and never answers.
+setTimeout(() => {
+  console.error(`Gave up after ${TIME_LIMIT_MS / MS_PER_MINUTE} minutes while ${step}`)
+  process.exit(1)
+}, TIME_LIMIT_MS).unref()
 
 try {
-  client = new MongoClient(uri)
+  step = 'connecting'
+  const client = new MongoClient(uri)
   await client.connect()
+  step = 'opening the database'
   const db = client.db(dbName)
 
-  step = 'creating the time-series collection'
-  // Native time-series collection, before any index: on a missing collection
-  // the secondary index would auto-create it plain. createCollection throws on
-  // an already existing collection, so this checks listCollections first.
-  // Guards every second run of `just db-indexes` against crashing in prod ops.
-  const metricSnapshotsExists = await db
-    .listCollections({ name: METRIC_SNAPSHOTS_COLLECTION })
-    .toArray()
-  if (metricSnapshotsExists.length === 0) {
-    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-    console.log('metricSnapshots time-series collection created')
-  } else {
-    console.log('metricSnapshots time-series collection already exists')
-  }
+  // Before any index: on a missing collection the secondary index would
+  // auto-create it plain.
+  step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
+  await createTimeseries(db, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
+  console.log(`${METRIC_SNAPSHOTS_COLLECTION} time-series collection ready`)
 
   step = 'building indexes, before the first one'
   await createIndexes(db, (name) => {
@@ -100,9 +144,9 @@ try {
     const outcome = dropped ? 'dropped' : 'not present, nothing to drop'
     console.log(`${collection}.${name} ${outcome} (superseded)`)
   }
+
+  step = 'closing the connection'
+  await client.close()
 } catch (error) {
-  console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
-  process.exitCode = 1
-} finally {
-  await client?.close()
+  fail(error)
 }
