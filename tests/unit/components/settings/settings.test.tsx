@@ -66,6 +66,14 @@ describe('Settings', () => {
     expect(assembleProfile(toFormState(PROFILE))).toEqual(PROFILE)
   })
 
+  it('links to the legal pages', () => {
+    renderSettings()
+    const legal = within(screen.getByRole('navigation', { name: 'Legal' }))
+
+    expect(legal.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
+    expect(legal.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms')
+  })
+
   it('shows every chapter of the saved persona at once', () => {
     renderSettings()
 

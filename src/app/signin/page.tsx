@@ -10,6 +10,8 @@ import { BrandMark } from '@/components/shell/brand-mark'
 import { SigninButton } from '@/components/shell/signin-button'
 
 const MARK_SIZE = 40
+const LINK_CLASS =
+  'self-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground'
 
 export const metadata: Metadata = { title: 'Sign in' }
 
@@ -52,11 +54,11 @@ export default async function SigninPage({
             <SigninButton className="w-full" />
           </CardContent>
         </Card>
+        <Link href="/privacy" className={LINK_CLASS}>
+          Privacy
+        </Link>
         {session?.user && (
-          <Link
-            href="/"
-            className="text-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-          >
+          <Link href="/" className={LINK_CLASS}>
             Back to overview
           </Link>
         )}

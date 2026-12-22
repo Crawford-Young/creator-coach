@@ -21,6 +21,9 @@ test('a failed sign-in ends on /signin, not on an Auth.js page or in a loop', as
   await expect(page.getByText(/failed on our side/i)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeEnabled()
   await expect(page).toHaveTitle('Sign in | Creator Coach')
+
+  await page.getByRole('link', { name: 'Privacy' }).click()
+  await expect(page).toHaveURL('/privacy')
 })
 
 // Auth.js keeps the session when saving the creator fails, so this visitor is

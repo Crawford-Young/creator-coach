@@ -1,8 +1,12 @@
+import Link from 'next/link'
 import { ConnectionsCard } from '@/components/settings/connections-card'
 import { PersonaForm } from '@/components/settings/persona-form'
 import { SignOutButton } from '@/components/settings/sign-out-button'
 import type { PersonaProfile } from '@/lib/persona/schema'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
+
+const LINK_CLASS =
+  'text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground'
 
 interface SectionProps {
   readonly id: string
@@ -44,6 +48,14 @@ export function Settings({
       <Section id="account-heading" heading="Account">
         <SignOutButton />
       </Section>
+      <nav aria-label="Legal" className="flex gap-4 border-t border-border pt-4">
+        <Link href="/privacy" className={LINK_CLASS}>
+          Privacy
+        </Link>
+        <Link href="/terms" className={LINK_CLASS}>
+          Terms
+        </Link>
+      </nav>
     </div>
   )
 }
