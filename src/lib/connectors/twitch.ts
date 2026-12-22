@@ -161,6 +161,11 @@ interface Deadline {
   readonly at: number
 }
 
+/** One time limit to share between the calls that make up a request. */
+export function startDeadline(timeoutMs: number): Deadline {
+  return { signal: AbortSignal.timeout(timeoutMs), at: Date.now() + timeoutMs }
+}
+
 export async function fetchHelix(
   url: string,
   accessToken: string,
@@ -273,10 +278,7 @@ export function createHelixSession(
   account: PlatformAccountDoc,
   { timeoutMs }: HelixSessionOptions = {},
 ): HelixSession {
-  const deadline: Deadline | undefined =
-    timeoutMs === undefined
-      ? undefined
-      : { signal: AbortSignal.timeout(timeoutMs), at: Date.now() + timeoutMs }
+  const deadline = timeoutMs === undefined ? undefined : startDeadline(timeoutMs)
   let lease: Promise<TokenLease> | undefined
 
   async function forceRefresh(): Promise<TokenLease> {

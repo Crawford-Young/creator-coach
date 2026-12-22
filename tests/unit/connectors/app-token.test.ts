@@ -56,6 +56,13 @@ describe('getAppAccessToken', () => {
     await expect(getAppAccessToken({ forceRefresh: true })).resolves.toBe('app-2')
   })
 
+  it('gives up when its caller does', async () => {
+    const { getAppAccessToken } = await loadModule()
+    const { signal } = new AbortController()
+    await getAppAccessToken({ signal })
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].signal).toBe(signal)
+  })
+
   it('throws a typed error with the status, and asks again next time', async () => {
     const { getAppAccessToken } = await loadModule()
     fetchMock.mockResolvedValueOnce(Response.json({}, { status: 403 }))

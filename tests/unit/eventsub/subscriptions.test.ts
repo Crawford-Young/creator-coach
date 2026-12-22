@@ -296,6 +296,19 @@ describe('checkRaidSubscriptions', () => {
     expect(second).not.toBe(first)
   })
 
+  it('puts one time limit on a call, its new app token and its retry', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    helix.on(`GET ${ROUTE}`, () => ({ status: 401, body: {} }))
+    await checkRaidSubscriptions()
+    expect(timeout.mock.calls).toEqual([[10_000]])
+    const limit = timeout.mock.results[0]!.value as AbortSignal
+    timeout.mockRestore()
+    const signals = vi.mocked(fetch).mock.calls.map(([, init]) => init?.signal)
+    // Up to four: the cached app token may have made the first token call needless.
+    expect(signals.length).toBeGreaterThanOrEqual(3)
+    expect(signals.every((signal) => signal === limit)).toBe(true)
+  })
+
   it('gives up on a second 401', async () => {
     helix.on(`GET ${ROUTE}`, () => ({ status: 401, body: {} }))
     await seed()

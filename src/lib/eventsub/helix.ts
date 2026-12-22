@@ -4,6 +4,7 @@ import {
   buildHelixUrl,
   fetchHelix,
   listEnvelopeSchema,
+  startDeadline,
   TwitchApiError,
   type HelixRequestOptions,
 } from '@/lib/connectors/twitch'
@@ -15,6 +16,8 @@ export const RAID_SUBSCRIPTION_TYPE = 'channel.raid'
 const RAID_SUBSCRIPTION_VERSION = '1'
 // Ten thousand subscriptions at Twitch's 100 a page.
 const LIST_MAX_PAGES = 100
+// Covers the token, the call and its one retry: sign-in and the daily cron wait on this.
+const REQUEST_TIMEOUT_MS = 10_000
 const LIVE_STATUSES = ['enabled', 'webhook_callback_verification_pending'] as const
 const HTTP_UNAUTHORIZED = 401
 const HTTP_NOT_FOUND = 404
@@ -56,11 +59,14 @@ async function request(
   options?: HelixRequestOptions,
 ): Promise<Response> {
   const url = buildHelixUrl(SUBSCRIPTIONS_PATH, params)
+  const deadline = startDeadline(REQUEST_TIMEOUT_MS)
+  const { signal } = deadline
   try {
-    return await fetchHelix(url, await getAppAccessToken(), options)
+    return await fetchHelix(url, await getAppAccessToken({ signal }), options, deadline)
   } catch (error) {
     if (!hasStatus(error, HTTP_UNAUTHORIZED)) throw error
-    return fetchHelix(url, await getAppAccessToken({ forceRefresh: true }), options)
+    const accessToken = await getAppAccessToken({ forceRefresh: true, signal })
+    return fetchHelix(url, accessToken, options, deadline)
   }
 }
 

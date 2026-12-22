@@ -174,8 +174,10 @@ describe('POST /api/eventsub/twitch: messages', () => {
     const message = signMessage(raidBody(account.externalId))
     const responses = await Promise.all([post(message), post(message)])
     expect(responses.map((response) => response.status)).toEqual([204, 204])
+    const logged = await raidsFor(account)
+    expect(logged).toHaveLength(1)
     expect((await post(message)).status).toBe(204)
-    expect(await raidsFor(account)).toHaveLength(1)
+    expect(await raidsFor(account)).toEqual(logged)
     expect(reportError).not.toHaveBeenCalled()
   })
 

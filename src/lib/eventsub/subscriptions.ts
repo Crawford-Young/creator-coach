@@ -125,8 +125,9 @@ function toFailedRow(error: unknown): AccountIngestResult {
 
 /**
  * The daily correction: recreates each account's missing, failed or revoked
- * subscription, and any made with an old secret. It needs no user token, so an account waiting for a new
- * sign-in keeps logging raids. Never rejects; no rows when switched off.
+ * subscription, and any made with an old secret. It needs no user token, so an
+ * account waiting for a new sign-in keeps logging raids. Never rejects; no rows
+ * when switched off.
  */
 export async function checkRaidSubscriptions(): Promise<IngestSummary> {
   const config = getRaidSubscriptionConfig()

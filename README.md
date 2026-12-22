@@ -87,7 +87,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 
 `/raids` ("Raids & collabs" in the sidebar) lists live channels that suit a raid from you: ones you follow and ones in your category, ranked, with the reasons as chips. The top five also get a sentence from Claude when `ANTHROPIC_API_KEY` is set. Raid queues the raid on Twitch after a confirm step, and Cancel raid takes it back during Twitch's countdown. The page needs two Twitch permissions the first sign-in may not have asked for; it says so and offers the sign-in again. Offline, it lists followed channels only and raids are off.
 
-With `EVENTSUB_SECRET` set, Twitch also tells the app when someone raids you, and a live channel that raided you in the last 14 days ranks higher. Each creator is subscribed at sign-in, and the daily ingest recreates a missing, failed or revoked subscription, or one made with an old secret. This needs `NEXT_PUBLIC_APP_URL` to be a public https address. Run `just db-indexes` before the first deploy with it: the unique index is what stops a repeated message from being logged twice.
+With `EVENTSUB_SECRET` set, Twitch also tells the app when someone raids you, and a live channel that raided you in the last 14 days ranks higher. Each creator is subscribed at sign-in, and the daily ingest recreates a missing, failed or revoked subscription, or one made with an old secret. This needs `NEXT_PUBLIC_APP_URL` to be a public https address. The unique index on `incomingRaids` is what stops a repeated message from being logged twice: production deploys build it, and any other database needs `just db-indexes` first.
 
 ## Connector architecture (W1)
 

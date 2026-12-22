@@ -22,7 +22,8 @@ let cached: AppToken | null = null
 /** The app's own Twitch token, for calls made on nobody's behalf. */
 export async function getAppAccessToken({
   forceRefresh = false,
-}: { readonly forceRefresh?: boolean } = {}): Promise<string> {
+  signal,
+}: { readonly forceRefresh?: boolean; readonly signal?: AbortSignal } = {}): Promise<string> {
   if (!forceRefresh && cached && Date.now() < cached.renewAt) return cached.value
 
   const response = await fetch(TWITCH_TOKEN_URL, {
@@ -32,6 +33,7 @@ export async function getAppAccessToken({
       client_secret: env.AUTH_TWITCH_SECRET,
       grant_type: 'client_credentials',
     }),
+    signal,
   })
   if (!response.ok) throw new TwitchApiError(response.status)
 
