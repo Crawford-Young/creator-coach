@@ -194,17 +194,16 @@ describe('PersonaWizard', () => {
     expect(push).toHaveBeenCalledWith('/')
   })
 
-  it('suggests the timezone on its own chapter and keeps one that was typed', async () => {
+  it('suggests the timezone on its own chapter and keeps one that was picked', async () => {
     const user = userEvent.setup()
     render(<PersonaWizard />)
     const timezoneName = Intl.DateTimeFormat().resolvedOptions().timeZone
     await completeIdentity(user)
-    expect(screen.queryByText(timezoneName)).toBeNull()
+    const preview = within(screen.getByRole('region', { name: 'Persona preview' }))
+    expect(preview.queryByText(timezoneName)).toBeNull()
     await completeVoice(user)
-    expect(screen.getByText(timezoneName)).toBeInTheDocument()
-    const timezone = screen.getByLabelText('Timezone')
-    await user.clear(timezone)
-    await user.type(timezone, 'Europe/London')
+    expect(preview.getByText(timezoneName)).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Timezone'), 'Europe/London')
 
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.click(next())
