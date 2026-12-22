@@ -127,33 +127,37 @@ describe('the line logged when the database cannot be reached', () => {
     TEST_TIMEOUT_MS,
   )
 
-  it('names a failed mongodb+srv lookup, which fails before any server is known', async () => {
-    vi.spyOn(dns.promises, 'resolveSrv').mockRejectedValue(
-      Object.assign(new Error(`querySrv ENOTFOUND _mongodb._tcp.${HOST}`), { code: 'ENOTFOUND' }),
-    )
+  it.each(['ENOTFOUND', 'ESERVFAIL', 'ETIMEOUT', 'EAI_AGAIN'])(
+    'names a mongodb+srv lookup that fails with %s, before any server is known',
+    async (code) => {
+      vi.spyOn(dns.promises, 'resolve').mockRejectedValue(
+        Object.assign(new Error(`querySrv ${code} _mongodb._tcp.${HOST}`), { code }),
+      )
 
-    await expect(ping(open(`mongodb+srv://${USER}:${PASSWORD}@cluster.${HOST}/`))).rejects.toThrow(
-      'querySrv',
-    )
+      await expect(
+        ping(open(`mongodb+srv://${USER}:${PASSWORD}@cluster.${HOST}/`)),
+      ).rejects.toThrow('querySrv')
 
-    expect(loggedLine()).toEqual({
-      step: 'connect',
-      error: 'Error',
-      topology: 'none',
-      failures: { 'Error:ENOTFOUND': 1 },
-    })
-  })
+      expect(loggedLine()).toEqual({
+        step: 'connect',
+        error: 'Error',
+        topology: 'none',
+        failures: { [`Error:${code}`]: 1 },
+      })
+    },
+  )
 
   it(
-    'names rejected credentials',
+    'names rejected credentials, once however many operations they fail',
     async () => {
       const server = await MongoMemoryServer.create({ auth: { enable: true } })
       cleanups.push(() => server.stop())
       const { port } = server.instanceInfo!
 
-      await expect(ping(open(`mongodb://${USER}:${PASSWORD}@127.0.0.1:${port}/`))).rejects.toThrow(
-        'Authentication failed',
-      )
+      const client = open(`mongodb://${USER}:${PASSWORD}@127.0.0.1:${port}/`)
+      for (let i = 0; i < 3; i++) {
+        await expect(ping(client)).rejects.toThrow('Authentication failed')
+      }
 
       expect(loggedLine(port)).toEqual({
         step: 'login',

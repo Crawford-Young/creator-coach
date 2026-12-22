@@ -13,6 +13,7 @@ vi.mock('@/lib/connections/twitch-sync', () => ({ syncTwitchAccount: vi.fn() }))
 
 const SELECTION_LIMIT_MS = 5_000
 const SLACK_MS = 1_500
+const RETRY_MS = 1_000
 const TEST_TIMEOUT_MS = 60_000
 
 let server: SwitchableServer
@@ -75,24 +76,29 @@ describe('getClient while the database comes and goes', () => {
   })
 
   it(
-    'keeps the client through a short loss and logs nothing',
+    'keeps the client through a loss that no operation met, and logs nothing',
     async () => {
       const healthy = db.getClient()
 
+      const lost = new Promise((resolve) => healthy.once('serverHeartbeatFailed', resolve))
       await server.down()
+      await lost
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
       await server.up()
 
+      // The driver retried at once, and with no operation to hurry it looks
+      // again only after its 10 s heartbeat: until then it takes the database
+      // for lost.
+      await new Promise((resolve) => setTimeout(resolve, SELECTION_LIMIT_MS + SLACK_MS))
       await expect(readCreator()).resolves.toBeNull()
       expect(db.getClient()).toBe(healthy)
-      // Long enough for a loss that was still being counted to be logged
-      await new Promise((resolve) => setTimeout(resolve, SELECTION_LIMIT_MS + SLACK_MS))
       expect(logger.error).not.toHaveBeenCalled()
     },
     TEST_TIMEOUT_MS,
   )
 
   it(
-    'keeps the client through a long loss and logs it once',
+    'keeps the client through long losses and logs each of them once',
     async () => {
       const healthy = db.getClient()
 
@@ -107,6 +113,13 @@ describe('getClient while the database comes and goes', () => {
         }),
         expect.any(String),
       )
+
+      await server.up()
+      await expect(readCreator()).resolves.toBeNull()
+
+      await server.down()
+      await expect(readCreator()).rejects.toThrow(MongoServerSelectionError)
+      expect(logger.error).toHaveBeenCalledTimes(2)
 
       await server.up()
       await expect(readCreator()).resolves.toBeNull()

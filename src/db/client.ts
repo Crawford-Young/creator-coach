@@ -10,12 +10,18 @@ const MAX_IDLE_TIME_MS = 5_000
 
 const NETWORK_CODES = [
   'ENOTFOUND',
+  'EAI_AGAIN',
+  // A failed SRV or TXT lookup
+  'ESERVFAIL',
+  'ETIMEOUT',
   'ETIMEDOUT',
   'ECONNREFUSED',
   'ECONNRESET',
   // How Atlas turns away an address that is not on its access list
   'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR',
 ]
+// The driver's own log message
+const SELECTION_FAILED = 'Server selection failed'
 const AUTH_FAILED = 'authentication failed'
 // AuthenticationFailed, and Atlas's own "bad auth"
 const AUTH_FAILED_CODES: readonly unknown[] = [18, 8000]
@@ -70,37 +76,45 @@ class AppMongoClient extends MongoClient {
   }
 }
 
-// Once connected, the driver recovers by itself and reports a failure only to
-// the operation it hit. This logs a loss that outlasts the selection timeout,
-// once, whatever number of operations fail on it. It also logs rejected
-// credentials: the driver logs in after it has selected a server, so those
-// never show as a failed selection.
-function logLaterFailures(client: MongoClient): void {
-  let latest: TopologyDescription
-  let outage: NodeJS.Timeout | undefined
-  const end = (): void => {
-    clearTimeout(outage)
-    outage = undefined
+/**
+ * Once connected, the driver recovers by itself and reports a failure only to
+ * the operation it hit. This logs the first operation that found no server, or
+ * whose credentials were rejected, and stays quiet until a login succeeds.
+ *
+ * A lost server is not logged by itself: an instance that was idle or suspended
+ * loses its monitor's socket while the database is fine. The driver has no
+ * event for a failed selection, only a log message. Credentials are read from
+ * the topology instead: the driver logs in after it has selected a server.
+ */
+class LaterFailures {
+  #connected = false
+  #topology: TopologyDescription | undefined
+  #reported: string | undefined
+
+  watch(client: MongoClient): void {
+    client.on('topologyDescriptionChanged', ({ previousDescription, newDescription }) => {
+      this.#topology = newDescription
+      const { error } = newDescription
+      if (error && error !== previousDescription.error && failureCode(error) === AUTH_FAILED) {
+        this.#report('login', error.name)
+      }
+    })
+    client.on('connectionReady', () => (this.#reported = undefined))
+    client.once('open', () => (this.#connected = true))
   }
-  client.on('topologyDescriptionChanged', ({ previousDescription, newDescription }) => {
-    latest = newDescription
-    const { error } = latest
-    if (error && error !== previousDescription.error && failureCode(error) === AUTH_FAILED) {
-      logUnreachable('login', error.name, describeServers(latest), latest.type)
+
+  /** The driver's log destination. */
+  write({ message }: { readonly message?: string }): void {
+    if (this.#connected && message === SELECTION_FAILED) {
+      this.#report('outage', MongoServerSelectionError.name)
     }
-    if ([...latest.servers.values()].some((server) => server.isWritable)) return end()
-    outage ??= setTimeout(
-      () =>
-        logUnreachable(
-          'outage',
-          MongoServerSelectionError.name,
-          describeServers(latest),
-          latest.type,
-        ),
-      SERVER_SELECTION_TIMEOUT_MS,
-    ).unref()
-  })
-  client.on('topologyClosed', end)
+  }
+
+  #report(step: 'login' | 'outage', error: string): void {
+    if (!this.#topology || this.#reported === step) return
+    this.#reported = step
+    logUnreachable(step, error, describeServers(this.#topology), this.#topology.type)
+  }
 }
 
 /**
@@ -109,12 +123,15 @@ function logLaterFailures(client: MongoClient): void {
  * heartbeat plus the connect timeout, and interrupts what is waiting on it.
  */
 export function createClient(uri: string): MongoClient {
+  const laterFailures = new LaterFailures()
   const client = new AppMongoClient(uri, {
     serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS,
     connectTimeoutMS: CONNECT_TIMEOUT_MS,
     maxIdleTimeMS: MAX_IDLE_TIME_MS,
+    mongodbLogComponentSeverities: { serverSelection: 'debug' },
+    mongodbLogPath: laterFailures,
   })
-  client.once('open', () => logLaterFailures(client))
+  laterFailures.watch(client)
   // On Vercel, keeps the instance awake until its idle connections have closed;
   // does nothing anywhere else.
   attachDatabasePool(client)

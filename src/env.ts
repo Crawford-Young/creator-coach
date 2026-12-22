@@ -1,6 +1,16 @@
 import { createEnv } from '@t3-oss/env-nextjs'
+import { MongoClient } from 'mongodb'
 import { z } from 'zod'
 import { DEFAULT_DB_NAME } from '@/db/indexes'
+
+function isParsable(uri: string): boolean {
+  try {
+    new MongoClient(uri)
+    return true
+  } catch {
+    return false
+  }
+}
 
 export const env = createEnv({
   server: {
@@ -8,7 +18,10 @@ export const env = createEnv({
     // connection strings but fail WHATWG URL parsing.
     MONGODB_URI: z
       .string()
-      .regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI'),
+      .regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI')
+      // The client is created on first use, so a URI the driver cannot parse
+      // (an unescaped @ in the password) has to fail the build here.
+      .refine(isParsable, 'must be a connection string the MongoDB driver can parse'),
     MONGODB_DB: z.string().min(1).default(DEFAULT_DB_NAME),
     AUTH_SECRET: z.string().min(1),
     AUTH_TWITCH_ID: z.string().min(1),
