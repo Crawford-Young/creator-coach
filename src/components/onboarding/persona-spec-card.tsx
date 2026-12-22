@@ -29,7 +29,7 @@ interface PersonaSpecCardProps {
   readonly state: PersonaFormState
 }
 
-/** The persona as it will be saved, filling in while the form is answered. */
+/** The answers that describe the persona best, filling in while the form is answered. */
 export function PersonaSpecCard({ state }: PersonaSpecCardProps): React.JSX.Element {
   const toneWords = toList(state.toneWords)
   const [sampleLine] = toLines(state.sampleLines)
@@ -62,8 +62,10 @@ export function PersonaSpecCard({ state }: PersonaSpecCardProps): React.JSX.Elem
         {toneWords.length > 0 && (
           <ul aria-label="Tone words" className="flex flex-wrap gap-2">
             {toneWords.map((word, index) => (
-              <li key={`${index}-${word}`}>
-                <Badge variant="secondary">{word}</Badge>
+              <li key={`${index}-${word}`} className="max-w-full">
+                <Badge variant="secondary" className="rounded-md wrap-anywhere whitespace-normal">
+                  {word}
+                </Badge>
               </li>
             ))}
           </ul>

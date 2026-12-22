@@ -8,6 +8,7 @@ import { personaProfileSchema } from '@/lib/persona/schema'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { PersonaField } from './persona-field'
 import { PersonaSpecCard } from './persona-spec-card'
+import { browserTimezone } from './timezone-select'
 import {
   assembleProfile,
   CHAPTERS,
@@ -19,9 +20,8 @@ import {
   type PersonaFormState,
 } from './persona-fields'
 
-function browserTimezone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone
-}
+// Not `disabled`, which would drop keyboard focus when a save fails.
+const PENDING_CLASS = 'aria-disabled:cursor-default aria-disabled:opacity-50'
 
 export function PersonaWizard(): React.JSX.Element {
   const router = useRouter()
@@ -46,11 +46,14 @@ export function PersonaWizard(): React.JSX.Element {
   }, [chapterIndex])
 
   function setField(key: FieldKey, value: string): void {
+    // Typed during a save, it would be lost when the page moves on.
+    if (submitting) return
     setState((prev) => ({ ...prev, [key]: value }))
     setErrors((prev) => ({ ...prev, [key]: undefined }))
   }
 
   function showChapter(index: number): void {
+    if (submitting) return
     setErrors({})
     setChapterIndex(index)
   }
@@ -69,6 +72,7 @@ export function PersonaWizard(): React.JSX.Element {
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    if (submitting) return
     const found = validateChapter(chapter, state)
     const firstInvalid = chapterFields(chapter).find((field) => found[field.key])
     if (firstInvalid) {
@@ -88,7 +92,7 @@ export function PersonaWizard(): React.JSX.Element {
   }
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
       <form ref={formRef} noValidate onSubmit={handleSubmit}>
         <Card>
           <CardHeader className="gap-4 p-4 md:p-6">
@@ -142,13 +146,18 @@ export function PersonaWizard(): React.JSX.Element {
               <Button
                 type="button"
                 variant="outline"
-                disabled={submitting}
+                aria-disabled={submitting}
+                className={PENDING_CLASS}
                 onClick={() => showChapter(chapterIndex - 1)}
               >
                 Back
               </Button>
             )}
-            <Button type="submit" disabled={submitting} className="ml-auto">
+            <Button
+              type="submit"
+              aria-disabled={submitting}
+              className={cn(PENDING_CLASS, 'ml-auto')}
+            >
               {isLastChapter ? (submitting ? 'Saving…' : 'Save profile') : 'Next'}
             </Button>
           </CardFooter>
