@@ -15,9 +15,8 @@ import { MongoClient, MongoServerError } from 'mongodb'
 import {
   createIndexes,
   DEFAULT_DB_NAME,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
+  TIMESERIES_COLLECTIONS,
 } from '../src/db/index-specs.mjs'
 import { describeError, isUnreachable, UNREACHABLE_EXIT_CODE } from '../src/db/failure.mjs'
 
@@ -132,9 +131,11 @@ try {
 
   // Before any index: on a missing collection the secondary index would
   // auto-create it plain.
-  step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
-  await createTimeseries(db, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-  console.log(`${METRIC_SNAPSHOTS_COLLECTION} time-series collection ready`)
+  for (const { name, options } of TIMESERIES_COLLECTIONS) {
+    step = `creating ${name}`
+    await createTimeseries(db, name, options)
+    console.log(`${name} time-series collection ready`)
+  }
 
   step = 'building indexes, before the first one'
   await createIndexes(db, (name) => {

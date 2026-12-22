@@ -11,12 +11,19 @@ const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
 const HELIX_PAGE_SIZE = 100
 const RATE_LIMIT_RESET_HEADER = 'Ratelimit-Reset'
+const HTTP_UNAUTHORIZED = 401
 const HTTP_NOT_FOUND = 404
 const HTTP_TOO_MANY_REQUESTS = 429
 const SECONDS_TO_MS = 1000
 const RECENT_CLIPS_WINDOW_MS = 30 * 24 * 60 * 60 * SECONDS_TO_MS
 // Twice the roughly 1000 clips Twitch is said to page through; bounds the cron if it goes on.
 const MAX_CLIP_PAGES = 20
+// Twitch lists at most a user's first 2,000 follows.
+const FOLLOWED_MAX_PAGES = 20
+// Streams come sorted by viewers, so a small channel's peers in a huge category
+// sit thousands of rows deep. This bounds the walk; what lies past it is missed.
+const CATEGORY_MAX_PAGES = 10
+const LIVE_STREAM_TYPE = 'live'
 
 export class TwitchValidationError extends Error {
   constructor(creatorId: string) {
@@ -61,12 +68,23 @@ const subscriptionsResponseSchema = z.object({
 })
 
 const streamItemSchema = z.object({
+  id: z.string(),
+  user_id: z.string(),
+  user_login: z.string(),
+  user_name: z.string(),
+  game_id: z.string(),
+  game_name: z.string(),
   type: z.string(),
+  title: z.string(),
+  tags: z.array(z.string()).nullish(),
   viewer_count: z.number(),
+  started_at: z.coerce.date(),
+  language: z.string(),
 })
 
-const streamsResponseSchema = z.object({
-  data: z.array(streamItemSchema),
+const contentLabelsItemSchema = z.object({
+  broadcaster_id: z.string(),
+  content_classification_labels: z.array(z.string()),
 })
 
 const videoItemSchema = z.object({
@@ -97,7 +115,7 @@ function buildHelixUrl(path: string, params: Record<string, string>): string {
   return `${TWITCH_HELIX_BASE}${path}?${search.toString()}`
 }
 
-function buildHelixUrlMulti(path: string, key: string, values: string[]): string {
+function buildHelixUrlMulti(path: string, key: string, values: readonly string[]): string {
   const search = new URLSearchParams()
   for (const value of values) search.append(key, value)
   return `${TWITCH_HELIX_BASE}${path}?${search.toString()}`
@@ -109,7 +127,7 @@ function buildHelixUrlMulti(path: string, key: string, values: string[]): string
  * same cap used for pagination's `first`), so a batch over that size must
  * be split into multiple requests, never sent as one oversized call.
  */
-function chunk<T>(items: T[], size: number): T[][] {
+function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = []
   for (let i = 0; i < items.length; i += size) {
     chunks.push(items.slice(i, i + size))
@@ -123,9 +141,24 @@ function rateLimitWaitMs(response: Response): number {
   return Math.max(0, resetEpochSec * SECONDS_TO_MS - Date.now())
 }
 
-async function fetchHelixJson(url: string, accessToken: string): Promise<unknown> {
+interface HelixRequestOptions {
+  readonly method?: 'GET' | 'POST' | 'DELETE'
+  /**
+   * Reads wait out a 429 once. The raid endpoints must not: their limit is 10
+   * requests per 10 minutes, so waiting would hang the click and a blind second
+   * request would spend another of the ten.
+   */
+  readonly retryRateLimit?: boolean
+}
+
+async function fetchHelix(
+  url: string,
+  accessToken: string,
+  { method = 'GET', retryRateLimit = true }: HelixRequestOptions = {},
+): Promise<Response> {
   const doFetch = (): Promise<Response> =>
     fetch(url, {
+      method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Client-Id': env.AUTH_TWITCH_ID,
@@ -133,7 +166,7 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
     })
 
   let response = await doFetch()
-  if (response.status === HTTP_TOO_MANY_REQUESTS) {
+  if (response.status === HTTP_TOO_MANY_REQUESTS && retryRateLimit) {
     await sleepImpl(rateLimitWaitMs(response))
     response = await doFetch()
     if (response.status === HTTP_TOO_MANY_REQUESTS) {
@@ -143,6 +176,11 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
   if (!response.ok) {
     throw new TwitchApiError(response.status)
   }
+  return response
+}
+
+async function fetchHelixJson(url: string, accessToken: string): Promise<unknown> {
+  const response = await fetchHelix(url, accessToken)
   return response.json()
 }
 
@@ -153,23 +191,68 @@ async function isTokenValid(accessToken: string): Promise<boolean> {
   return response.ok
 }
 
+interface TokenLease {
+  readonly accessToken: string
+  /** The one forced refresh a 401 allows is already spent. */
+  readonly refreshForced: boolean
+}
+
 /**
  * Every connector entry point calls this first: decrypt-check-refresh
  * (T6's getFreshTwitchToken), then validate — Twitch requires validation at
  * the start of every run. A 401 forces one refresh + retry; a second 401 is
  * a hard failure, not a silent skip.
  */
+async function leaseToken(account: PlatformAccountDoc): Promise<TokenLease> {
+  const fresh = await getFreshTwitchToken(account)
+  if (await isTokenValid(fresh.accessToken)) {
+    return { accessToken: fresh.accessToken, refreshForced: false }
+  }
+  const refreshed = await getFreshTwitchToken(account, { forceRefresh: true })
+  if (await isTokenValid(refreshed.accessToken)) {
+    return { accessToken: refreshed.accessToken, refreshForced: true }
+  }
+  throw new TwitchValidationError(account.creatorId)
+}
+
 async function ensureValidToken(account: PlatformAccountDoc): Promise<string> {
-  let fresh = await getFreshTwitchToken(account)
-  let ok = await isTokenValid(fresh.accessToken)
-  if (!ok) {
-    fresh = await getFreshTwitchToken(account, { forceRefresh: true })
-    ok = await isTokenValid(fresh.accessToken)
+  return (await leaseToken(account)).accessToken
+}
+
+/**
+ * One token for a group of Helix calls. `account` is a snapshot of the stored
+ * row, so two calls that each refreshed from it would both spend the same
+ * refresh token; and parallel calls would race to do so. A session leases the
+ * token once, and a Helix 401 forces one refresh that every call shares.
+ */
+export interface HelixSession {
+  readonly request: (url: string, options?: HelixRequestOptions) => Promise<Response>
+}
+
+export function createHelixSession(account: PlatformAccountDoc): HelixSession {
+  let lease: Promise<TokenLease> | undefined
+
+  async function forceRefresh(): Promise<TokenLease> {
+    const refreshed = await getFreshTwitchToken(account, { forceRefresh: true })
+    return { accessToken: refreshed.accessToken, refreshForced: true }
   }
-  if (!ok) {
-    throw new TwitchValidationError(account.creatorId)
+
+  return {
+    request: async (url, options) => {
+      lease ??= leaseToken(account)
+      const used = lease
+      const { accessToken, refreshForced } = await used
+      try {
+        return await fetchHelix(url, accessToken, options)
+      } catch (error) {
+        const expired = error instanceof TwitchApiError && error.status === HTTP_UNAUTHORIZED
+        if (!expired || refreshForced) throw error
+        // A parallel call that hit the same 401 may have replaced the lease already.
+        if (lease === used) lease = forceRefresh()
+        return fetchHelix(url, (await lease).accessToken, options)
+      }
+    },
   }
-  return fresh.accessToken
 }
 
 interface ParsedListItem<T> {
@@ -457,19 +540,218 @@ export const twitchConnector: PlatformConnector = {
   syncMetrics,
 }
 
-export async function checkLive(account: PlatformAccountDoc): Promise<void> {
-  const accessToken = await ensureValidToken(account)
-  const url = buildHelixUrl('/streams', { user_id: account.externalId })
-  const streams = streamsResponseSchema.parse(await fetchHelixJson(url, accessToken))
-  const stream = streams.data[0]
-  if (!stream || stream.type !== 'live') {
-    return
-  }
+/** The creator's own live stream, as far as ranking a raid needs it. */
+export interface OwnStream {
+  readonly viewerCount: number
+  /** Empty when the stream has no category set. */
+  readonly gameId: string
+  readonly language: string
+}
 
-  const { metricSnapshots } = collections()
-  await metricSnapshots.insertOne({
-    capturedAt: new Date(),
-    meta: { creatorId: account.creatorId, platform: TWITCH_PLATFORM, scope: 'channel' },
-    metrics: { ccv: stream.viewer_count },
+/** One live channel. Every string is the broadcaster's own text: untrusted. */
+export interface LiveStream {
+  readonly streamId: string
+  readonly broadcasterId: string
+  readonly login: string
+  readonly displayName: string
+  readonly gameId: string
+  readonly categoryName: string
+  readonly title: string
+  readonly tags: readonly string[]
+  readonly viewers: number
+  readonly startedAt: Date
+  readonly language: string
+}
+
+export interface CategoryFilter {
+  readonly gameId: string
+  readonly language: string
+  /** Stop paging once a page reaches channels smaller than this. */
+  readonly minViewers: number
+}
+
+interface StreamPage {
+  readonly streams: readonly LiveStream[]
+  readonly cursor: string | undefined
+}
+
+function toLiveStream(item: z.infer<typeof streamItemSchema>): LiveStream {
+  return {
+    streamId: item.id,
+    broadcasterId: item.user_id,
+    login: item.user_login,
+    displayName: item.user_name,
+    gameId: item.game_id,
+    categoryName: item.game_name,
+    title: item.title,
+    tags: item.tags ?? [],
+    viewers: item.viewer_count,
+    startedAt: item.started_at,
+    language: item.language,
+  }
+}
+
+async function fetchStreamPage(
+  account: PlatformAccountDoc,
+  session: HelixSession,
+  url: string,
+): Promise<StreamPage> {
+  const envelope = listEnvelopeSchema.parse(await (await session.request(url)).json())
+  const items = parseListItems(envelope.data, streamItemSchema, account.creatorId, 'stream')
+  return {
+    streams: items
+      .filter((item) => item.data.type === LIVE_STREAM_TYPE)
+      .map((item) => toLiveStream(item.data)),
+    cursor: envelope.pagination?.cursor,
+  }
+}
+
+/** Walks a cursor until it ends, `maxPages` is reached, or `isDone` says so. */
+async function fetchStreamPages(
+  account: PlatformAccountDoc,
+  session: HelixSession,
+  path: string,
+  params: Readonly<Record<string, string>>,
+  maxPages: number,
+  isDone: (page: readonly LiveStream[]) => boolean,
+): Promise<LiveStream[]> {
+  const streams: LiveStream[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < maxPages; page += 1) {
+    const url = buildHelixUrl(path, {
+      ...params,
+      first: String(HELIX_PAGE_SIZE),
+      ...(cursor && { after: cursor }),
+    })
+    const result = await fetchStreamPage(account, session, url)
+    streams.push(...result.streams)
+    cursor = result.cursor
+    if (!cursor || isDone(result.streams)) break
+  }
+  return streams
+}
+
+/** The account's own live stream, or null while offline. Reads only. */
+export async function getOwnStream(
+  account: PlatformAccountDoc,
+  session: HelixSession = createHelixSession(account),
+): Promise<OwnStream | null> {
+  const url = buildHelixUrl('/streams', { user_id: account.externalId })
+  const { streams } = await fetchStreamPage(account, session, url)
+  const [stream] = streams
+  if (!stream) return null
+  return { viewerCount: stream.viewers, gameId: stream.gameId, language: stream.language }
+}
+
+/** `getOwnStream`, plus the `ccv` snapshot a live channel leaves behind. */
+export async function recordOwnStream(
+  account: PlatformAccountDoc,
+  session?: HelixSession,
+): Promise<OwnStream | null> {
+  const stream = await getOwnStream(account, session)
+  if (stream) {
+    await collections().metricSnapshots.insertOne({
+      capturedAt: new Date(),
+      meta: { creatorId: account.creatorId, platform: TWITCH_PLATFORM, scope: 'channel' },
+      metrics: { ccv: stream.viewerCount },
+    })
+  }
+  return stream
+}
+
+export async function checkLive(account: PlatformAccountDoc): Promise<void> {
+  await recordOwnStream(account)
+}
+
+/** Every followed channel that is live now. Needs `user:read:follows`. */
+export async function getFollowedStreams(
+  account: PlatformAccountDoc,
+  session: HelixSession = createHelixSession(account),
+): Promise<LiveStream[]> {
+  const params = { user_id: account.externalId }
+  return fetchStreamPages(
+    account,
+    session,
+    '/streams/followed',
+    params,
+    FOLLOWED_MAX_PAGES,
+    () => false,
+  )
+}
+
+/** Live channels in one category and language, largest first, bounded in pages. */
+export async function getCategoryStreams(
+  account: PlatformAccountDoc,
+  filter: CategoryFilter,
+  session: HelixSession = createHelixSession(account),
+): Promise<LiveStream[]> {
+  const params = { game_id: filter.gameId, language: filter.language, type: LIVE_STREAM_TYPE }
+  return fetchStreamPages(account, session, '/streams', params, CATEGORY_MAX_PAGES, (page) =>
+    page.some((stream) => stream.viewers < filter.minViewers),
+  )
+}
+
+/** Which of these broadcasters are live now, with their stream. */
+export async function getStreamsByUserIds(
+  account: PlatformAccountDoc,
+  userIds: readonly string[],
+  session: HelixSession = createHelixSession(account),
+): Promise<LiveStream[]> {
+  const streams: LiveStream[] = []
+  for (const ids of chunk(userIds, HELIX_PAGE_SIZE)) {
+    // Without `first`, a list endpoint returns a short default page.
+    const url = `${buildHelixUrlMulti('/streams', 'user_id', ids)}&first=${HELIX_PAGE_SIZE}`
+    streams.push(...(await fetchStreamPage(account, session, url)).streams)
+  }
+  return streams
+}
+
+/** Twitch's content classification labels, by broadcaster id. */
+export async function getContentLabels(
+  account: PlatformAccountDoc,
+  broadcasterIds: readonly string[],
+  session: HelixSession = createHelixSession(account),
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const labels = new Map<string, readonly string[]>()
+  for (const ids of chunk(broadcasterIds, HELIX_PAGE_SIZE)) {
+    const url = buildHelixUrlMulti('/channels', 'broadcaster_id', ids)
+    const envelope = listEnvelopeSchema.parse(await (await session.request(url)).json())
+    for (const { data } of parseListItems(
+      envelope.data,
+      contentLabelsItemSchema,
+      account.creatorId,
+      'channel',
+    )) {
+      labels.set(data.broadcaster_id, data.content_classification_labels)
+    }
+  }
+  return labels
+}
+
+/**
+ * Asks Twitch to raid `toBroadcasterId`. Resolving means QUEUED, not raided:
+ * the raid fires after Twitch's countdown, and only the Channel Raid EventSub
+ * event says that it did (#42). Needs `channel:manage:raids`. The body is not
+ * read: a 2xx is the whole answer, and rejecting over a malformed body would
+ * report a queued raid as failed.
+ */
+export async function queueRaid(
+  account: PlatformAccountDoc,
+  toBroadcasterId: string,
+  session: HelixSession = createHelixSession(account),
+): Promise<void> {
+  const url = buildHelixUrl('/raids', {
+    from_broadcaster_id: account.externalId,
+    to_broadcaster_id: toBroadcasterId,
   })
+  await session.request(url, { method: 'POST', retryRateLimit: false })
+}
+
+/** Cancels the account's queued raid, whichever channel it targets. */
+export async function cancelPendingRaid(
+  account: PlatformAccountDoc,
+  session: HelixSession = createHelixSession(account),
+): Promise<void> {
+  const url = buildHelixUrl('/raids', { broadcaster_id: account.externalId })
+  await session.request(url, { method: 'DELETE', retryRateLimit: false })
 }

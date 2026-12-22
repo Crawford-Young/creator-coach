@@ -3,24 +3,22 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
-import {
-  createIndexes,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
-} from '../../src/db/index-specs.mjs'
+import { createIndexes, TIMESERIES_COLLECTIONS } from '../../src/db/index-specs.mjs'
 
 const E2E_DB = 'creator-coach-e2e'
 
 const mongod = await MongoMemoryServer.create({ instance: { port: 27097 } })
 
 // Same shape as production (scripts/db-indexes.mjs) and tests/globalSetup.ts:
-// the time-series collection first (a seed insert into a missing collection
+// the time-series collections first (a seed insert into a missing collection
 // would auto-create it plain), then the indexes, so concurrent upserts cannot
 // insert duplicates.
 const setupClient = new MongoClient(mongod.getUri())
 try {
   const db = setupClient.db(E2E_DB)
-  await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
+  for (const { name, options } of TIMESERIES_COLLECTIONS) {
+    await db.createCollection(name, options)
+  }
   await createIndexes(db)
 } finally {
   await setupClient.close()

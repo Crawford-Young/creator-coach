@@ -7,7 +7,7 @@ import {
 } from 'mongodb'
 import { env } from '@/env'
 import { createClient } from '@/db/client'
-import { createIndexes, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
+import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -56,6 +56,9 @@ export interface PlatformAccountDoc {
   linkedAt: Date
   lastSyncAt?: Date
   uploadsPlaylistId?: string
+  // Set while one raid request is in flight, so a double click sends Twitch one
+  // request instead of two (src/lib/raids/commands.ts). Lapses on its own.
+  raidClaimedAt?: Date
 }
 
 export interface ContentItemDoc {
@@ -105,6 +108,41 @@ export interface MetricSnapshotDoc {
   }
 }
 
+// One raid Twitch accepted. `startedAt` is when it was QUEUED: nothing here
+// says the raid fired, only the Channel Raid EventSub event would (#42).
+export interface RaidLogDoc {
+  _id: ObjectId
+  creatorId: string
+  toBroadcasterId: string
+  toLogin: string
+  viewersAtStart: number
+  startedAt: Date
+  canceledAt?: Date
+}
+
+// One "don't suggest" choice: one row per creator and channel.
+export interface RaidExclusionDoc {
+  _id: ObjectId
+  creatorId: string
+  broadcasterId: string
+  createdAt: Date
+}
+
+// Native time-series, like metricSnapshots: no upserts, no unique indexes. One
+// row per listed raid candidate per page open; the collab finder (#41) reads it.
+export interface ChannelSightingDoc {
+  seenAt: Date // timeField
+  meta: {
+    creatorId: string
+    broadcasterId: string
+  }
+  login: string
+  gameId: string
+  categoryName: string
+  viewers: number
+  language: string
+}
+
 const globalForMongo = globalThis as unknown as { mongoClient?: MongoClient }
 
 // The driver closes a client's topology for good when its first server
@@ -131,6 +169,9 @@ export function collections(): {
   platformAccounts: Collection<PlatformAccountDoc>
   contentItems: Collection<ContentItemDoc>
   metricSnapshots: Collection<MetricSnapshotDoc>
+  raidLog: Collection<RaidLogDoc>
+  raidExclusions: Collection<RaidExclusionDoc>
+  channelSightings: Collection<ChannelSightingDoc>
 } {
   const db = getDb()
   return {
@@ -139,6 +180,9 @@ export function collections(): {
     platformAccounts: db.collection<PlatformAccountDoc>('platformAccounts'),
     contentItems: db.collection<ContentItemDoc>('contentItems'),
     metricSnapshots: db.collection<MetricSnapshotDoc>('metricSnapshots'),
+    raidLog: db.collection<RaidLogDoc>('raidLog'),
+    raidExclusions: db.collection<RaidExclusionDoc>('raidExclusions'),
+    channelSightings: db.collection<ChannelSightingDoc>('channelSightings'),
   }
 }
 
@@ -166,18 +210,20 @@ function isNamespaceExistsError(error: unknown): boolean {
   return error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_ERROR_CODE
 }
 
-// Native time-series collection for metricSnapshots. Idempotent AND
+// Creates every native time-series collection. Idempotent AND
 // concurrency-safe: a listCollections pre-check would leave a
 // check-then-create window where two concurrent callers (parallel vitest
 // workers, simultaneous `just db-indexes` runs) both see "absent" and one
 // crashes — so this creates unconditionally and swallows only
 // NamespaceExists, the server's own "already created" verdict.
 export async function ensureTimeseries(): Promise<void> {
-  try {
-    await getDb().createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-  } catch (error) {
-    if (!isNamespaceExistsError(error)) {
-      throw error
+  for (const { name, options } of TIMESERIES_COLLECTIONS) {
+    try {
+      await getDb().createCollection(name, options)
+    } catch (error) {
+      if (!isNamespaceExistsError(error)) {
+        throw error
+      }
     }
   }
 }
