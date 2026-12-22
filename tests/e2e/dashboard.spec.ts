@@ -157,7 +157,9 @@ test('every expired link raises a banner with its own reconnect action', async (
   const banners = main.getByRole('alert')
   const twitch = banners.filter({ hasText: 'Twitch access for e2e_twitch expired' })
   const youtube = banners.filter({ hasText: 'YouTube access for E2E YouTube expired' })
+  await expect(twitch.getByText('Twitch access for e2e_twitch expired')).toBeVisible()
   await expect(twitch.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  await expect(youtube.getByText('YouTube access for E2E YouTube expired')).toBeVisible()
   await expect(youtube.getByRole('link', { name: 'Reconnect YouTube' })).toHaveAttribute(
     'href',
     '/api/connections/google/start',

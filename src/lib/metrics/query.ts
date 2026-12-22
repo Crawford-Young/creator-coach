@@ -84,7 +84,7 @@ interface ItemListMatchStage {
 // collections reject $unset on a measurement field — server error 72), so
 // this strips it at READ time instead: a row is backfill-origin when its
 // platform is youtube, its scope is channel, and its capturedAt is exactly
-// UTC midnight — the one stamp only that writer ever produces. `$$REMOVE`
+// UTC midnight, a stamp only the analytics paths produce. `$$REMOVE`
 // drops the field entirely rather than nulling it; item-scope rows (any
 // platform) and non-midnight channel rows are untouched by the $eq guards.
 const IS_BACKFILL_ORIGIN_YOUTUBE_VIEWS: Record<string, unknown> = {
