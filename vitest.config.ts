@@ -35,10 +35,11 @@ export default defineConfig({
       exclude: [
         // Generated and dependency dirs: untracked, so absent from a fresh checkout
         'node_modules/',
-        'tests/',
         '.next/',
         'coverage/',
         'storybook-static/',
+        // Tests, stories and config: not app code
+        'tests/',
         '.storybook/**',
         'stories/**',
         '**/*.stories.{ts,tsx}',
@@ -47,12 +48,9 @@ export default defineConfig({
         // Infrastructure files requiring real credentials — tested via integration/E2E
         'src/db/**',
         'src/lib/auth.ts',
-        'src/lib/logger.ts',
         'src/lib/ui.ts',
         // Next.js App Router files — tested via E2E / component tests
         'src/app/**',
-        // Auth API route
-        'src/app/api/**',
         // Standalone ops script — requires a live MongoDB connection, no unit test
         'scripts/**',
       ],
