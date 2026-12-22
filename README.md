@@ -38,7 +38,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    pnpm install
    ```
 
-3. Create the indexes and the `metricSnapshots` time-series collection (once per database; rerun after an index is added):
+3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Rerun after an index is added or changed, and before deploying code that sorts by it: until then `/content` does a blocking sort (slower, not broken). It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
 
    ```bash
    just db-indexes
@@ -62,7 +62,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just storybook`             | Storybook dev server                                                                                                                                                                               |
 | `just storybook-build`       | Static Storybook build; CI gate                                                                                                                                                                    |
 | `just check`                 | Run all checks (lint, typecheck, test, build-check, e2e)                                                                                                                                           |
-| `just db-indexes`            | Create MongoDB indexes (reads `.env`)                                                                                                                                                              |
+| `just db-indexes`            | Create MongoDB indexes, drop superseded ones (reads `.env`)                                                                                                                                        |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
 ## Dashboard (W2)

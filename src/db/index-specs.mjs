@@ -47,8 +47,20 @@ export const NON_UNIQUE_INDEXES = [
 ]
 
 /**
- * Builds every index above. The metricSnapshots time-series collection must
- * already exist (see NON_UNIQUE_INDEXES).
+ * Indexes an earlier version of the lists above built and a later one
+ * replaced, by server name. Only scripts/db-indexes.mjs drops them, after
+ * building their replacements; the app never drops an index.
+ *
+ * @type {readonly { readonly collection: string, readonly name: string }[]}
+ */
+export const SUPERSEDED_INDEXES = [
+  // Replaced by the read index that ends in _id.
+  { collection: 'contentItems', name: 'creatorId_1_publishedAt_-1' },
+]
+
+/**
+ * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. The metricSnapshots
+ * time-series collection must already exist (see NON_UNIQUE_INDEXES).
  *
  * @param {import('mongodb').Db} db
  * @param {(name: string) => void} [onCreated] called with `collection.indexName`

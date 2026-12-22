@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
-import { ObjectId } from 'mongodb'
+import { describe, expect, it, vi } from 'vitest'
+import { FindCursor, ObjectId } from 'mongodb'
 import { ZodError } from 'zod'
 import { collections, type ContentItemDoc, type MetricSnapshotDoc, type Platform } from '@/db'
 import { listContent } from '@/lib/metrics/content-list'
@@ -383,7 +383,9 @@ describe('listContent', () => {
     })
 
     // Items sharing a publish time straddle the bound: without a unique
-    // tiebreak which of them the window keeps is up to the query plan.
+    // tiebreak which of them the window keeps is up to the query plan. The
+    // read index happens to return ties by _id whatever the sort asks for, so
+    // the rows alone cannot show the tiebreak is requested: check the sort too.
     it('breaks publish-time ties at the bound by id, highest first', async () => {
       const creatorId = newCreatorId()
       await insertMany(creatorId, CONTENT_LIST_LIMIT - 2)
@@ -395,8 +397,18 @@ describe('listContent', () => {
       }
       const [first, second, third, fourth] = tied.map((doc) => doc._id.toHexString())
 
+      const sort = vi.spyOn(FindCursor.prototype, 'sort')
       const { rows, truncated } = await listContent(creatorId, NEWEST_FIRST)
+      const sortSpecs = sort.mock.calls.map(([spec]) => Object.entries(spec ?? {}))
+      sort.mockRestore()
 
+      // Entries, not an object: the key order is part of a sort.
+      expect(sortSpecs).toEqual([
+        [
+          ['publishedAt', -1],
+          ['_id', -1],
+        ],
+      ])
       expect(truncated).toBe(true)
       expect(rows.slice(-2).map((row) => row.id)).toEqual([fourth, third])
       const ids = rows.map((row) => row.id)

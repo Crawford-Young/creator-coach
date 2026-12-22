@@ -2,7 +2,7 @@
 // directive where Flight needs it. The server-action exemption must not cover
 // them. tests/unit/rsc-boundary.test.ts lists the expected findings in source
 // order — keep the two in step.
-import { selectItem } from './actions'
+import { selectItem, selectThen, selectWith, type SelectHandlers } from './actions'
 import { ClientWidget } from './client-widget'
 import { draftPreview } from './inline-actions'
 import { refresh } from './plain-helpers'
@@ -72,4 +72,41 @@ export function ReassignedAlias(): React.JSX.Element {
   let current = selectItem
   current = refresh
   return <ClientWidget label="j" onSelect={current} />
+}
+
+// The arguments bound to an action are serialized with it, so a function among
+// them fails like a function prop.
+export function BoundFunctionArgument(): React.JSX.Element {
+  return <ClientWidget label="k" onSelect={selectThen.bind(null, refresh)} />
+}
+
+export function ConstHeldBoundFunctionArgument(): React.JSX.Element {
+  const bound = selectThen.bind(null, refresh)
+  return <ClientWidget label="l" onSelect={bound} />
+}
+
+export function BoundNestedFunctionArgument(): React.JSX.Element {
+  const options = { id: 'one', pick: refresh }
+  return <ClientWidget label="m" onSelect={selectWith.bind(null, options)} />
+}
+
+// A property typed by an interface from a 'use server' module can hold any
+// function: only the module's own functions are actions.
+export function HandlerProperty(handlers: SelectHandlers): React.JSX.Element {
+  return <ClientWidget label="n" onSelect={handlers.onSelect} />
+}
+
+export function ConstHeldHandlerProperty(handlers: SelectHandlers): React.JSX.Element {
+  const select = handlers.onSelect
+  return <ClientWidget label="o" onSelect={select} />
+}
+
+// Initialized with an action, then reassigned to an ordinary function.
+export function ReassignedInlineAction(): React.JSX.Element {
+  let current = async (value: string): Promise<void> => {
+    'use server'
+    await selectItem(value)
+  }
+  current = refresh
+  return <ClientWidget label="p" onSelect={current} />
 }

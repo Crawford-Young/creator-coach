@@ -15,20 +15,20 @@ import ts from 'typescript'
 // Allowed: Server Actions, passed directly as a prop. Each crosses as a server
 // reference:
 // - a function whose own body opens with the 'use server' directive: an
-//   inline function or arrow (parentheses aside), or an identifier bound to
-//   one by a function declaration or a variable initialized with one, local
-//   or imported from any module;
-// - any binding declared in a module whose top-level banner is 'use server';
-// - `.bind(...)` on either;
+//   inline function or arrow, or an identifier bound to one by a function
+//   declaration or a `const`, local or imported from any module;
+// - a function, a variable or the default export declared in a module whose
+//   top-level banner is 'use server';
+// - `.bind(...)` on either, unless a bound argument holds a function that is
+//   not itself a Server Action: Flight serializes the arguments too;
 // - a `const` alias of any of these (`const save = saveDraft`,
 //   `const b = act.bind(null, id)`), chained or imported.
+// Parentheses, `as`, `satisfies` and `!` around a value are looked through.
 //
 // Known blind spots — each one passes the guard and fails at request time:
-// - Every name declared in a 'use server' module counts as an action, its
-//   local helpers included: a sync helper handed to a client component from
-//   inside such a module is missed.
-// - A `let` initialized with a 'use server' function counts as one even after
-//   it is reassigned.
+// - Every function and variable declared in a 'use server' module counts as an
+//   action, its local helpers included: a sync helper handed to a client
+//   component from inside such a module is missed.
 // - A type-erased value (`as never`, `any`) has no call signatures to find.
 // - Non-plain objects are not opened: a class instance, or a library type such
 //   as URLSearchParams, is not flagged though Flight rejects it. Functions
@@ -39,6 +39,8 @@ import ts from 'typescript'
 // - A client component reached through a local alias (`const C = W`, also
 //   when another module exports that alias), a member of a local object or a
 //   prop is not seen as client: only import and re-export hops are followed.
+//   Nor is one wrapped in a call by a banner-less module (`memo(W)`,
+//   `dynamic(() => import('./w'))` from next/dynamic).
 // - An external client package is client only if CLIENT_PACKAGES names it —
 //   .d.ts files carry no banner to read.
 // - Only JSX is inspected: props handed to `createElement` are not.
@@ -49,10 +51,10 @@ import ts from 'typescript'
 // False positives — a legal Server Action is flagged when it arrives:
 // - through a spread attribute (`<form {...{ action }} />`), inside an object
 //   prop, or as a JSX child;
-// - through a destructured binding, a `let`, a conditional alias, or wrapped
-//   in `as`, `satisfies` or `!`;
-// - as a default-exported arrow (`export default async () => { 'use server' }`;
-//   a default-exported function declaration is fine);
+// - through a destructured binding, a property of an object, a `let` or `var`
+//   (either may be reassigned), or a conditional alias;
+// - as a default-exported arrow with its own directive (`export default async
+//   () => { 'use server' }`; a default-exported function declaration is fine);
 // - as an overloaded declaration: only the first signature, which has no body,
 //   is inspected;
 // - as a conditional bind, `cond ? act.bind(null, id) : undefined`, or
@@ -124,16 +126,18 @@ function hasUseServerBody(fn: ts.FunctionLikeDeclarationBase): boolean {
   )
 }
 
-function skipParentheses(expression: ts.Expression): ts.Expression {
+/** The value inside parentheses and type-only wrappers: `(x)`, `x as T`, `x satisfies T`, `x!`. */
+function unwrap(expression: ts.Expression): ts.Expression {
   let inner = expression
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression
+  while (
+    ts.isParenthesizedExpression(inner) ||
+    ts.isAssertionExpression(inner) ||
+    ts.isSatisfiesExpression(inner) ||
+    ts.isNonNullExpression(inner)
+  ) {
+    inner = inner.expression
+  }
   return inner
-}
-
-/** An inline function or arrow, parentheses aside, whose body opens with 'use server'. */
-function isUseServerFunction(expression: ts.Expression): boolean {
-  const inner = skipParentheses(expression)
-  return (ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)) && hasUseServerBody(inner)
 }
 
 function hasUseClientBanner(sourceFile: ts.SourceFile): boolean {
@@ -191,19 +195,35 @@ class FileScan {
       // The grammar gives `export * as ns` a module specifier.
       return follow(declaration.parent.moduleSpecifier as ts.Expression, members)
     }
-    let local: ts.Symbol | undefined
-    if (ts.isExportSpecifier(declaration)) {
-      const { moduleSpecifier } = declaration.parent.parent
-      if (moduleSpecifier !== undefined) {
-        const name = (declaration.propertyName ?? declaration.name).text
-        return follow(moduleSpecifier, [name, ...members])
-      }
-      local = this.checker.getExportSpecifierLocalTargetSymbol(declaration)
-    } else if (ts.isExportAssignment(declaration)) {
-      local = this.checker.getSymbolAtLocation(declaration.expression)
+    if (ts.isExportAssignment(declaration)) {
+      return this.isClientName(declaration.expression, members, seen)
     }
+    // Anything else is a local declaration, not an alias.
+    if (!ts.isExportSpecifier(declaration)) return false
+    const { moduleSpecifier } = declaration.parent.parent
+    if (moduleSpecifier !== undefined) {
+      const name = (declaration.propertyName ?? declaration.name).text
+      return follow(moduleSpecifier, [name, ...members])
+    }
+    const local = this.checker.getExportSpecifierLocalTargetSymbol(declaration)
     const target = local?.declarations?.[0]
     return target !== undefined && this.isClientAlias(target, members, seen)
+  }
+
+  /** Whether a name used as a value (`Widget`, `ns.Widget`) leads to a client reference. */
+  private isClientName(
+    expression: ts.Expression,
+    members: readonly string[],
+    seen: Set<string>,
+  ): boolean {
+    const path = [...members]
+    let root = unwrap(expression)
+    while (ts.isPropertyAccessExpression(root)) {
+      path.unshift(root.name.text)
+      root = unwrap(root.expression)
+    }
+    const declaration = this.checker.getSymbolAtLocation(root)?.declarations?.[0]
+    return declaration !== undefined && this.isClientAlias(declaration, path, seen)
   }
 
   /**
@@ -259,37 +279,29 @@ class FileScan {
   private isClientTag(tagName: ts.JsxTagNameExpression): boolean {
     // `<svg:rect>`-style namespaced tags are host elements with no handlers here.
     if (ts.isJsxNamespacedName(tagName)) return false
-    let root: ts.Expression = tagName
-    const members: string[] = []
-    while (ts.isPropertyAccessExpression(root)) {
-      members.unshift(root.name.text)
-      root = root.expression
-    }
-    if (!ts.isIdentifier(root)) return false
     if (ts.isIdentifier(tagName) && /^[a-z]/.test(tagName.text)) return true
-    const symbol = this.checker.getSymbolAtLocation(root)
-    const declaration = symbol?.declarations?.[0]
-    // A local binding is no alias declaration, so it reads as not client.
-    return declaration !== undefined && this.isClientAlias(declaration, members, new Set())
+    return this.isClientName(tagName, [], new Set())
   }
 
   /**
    * A Server Action reference, which Flight serializes as an id rather than
-   * rejecting: a function whose own body opens with the 'use server'
-   * directive (inline, or bound to an identifier through a function
-   * declaration or a variable initialized with one), any binding declared in a
-   * module with a top-level 'use server' banner, `.bind(...)` on either, or a
-   * `const` alias of any of these. `seen` stops circular aliases.
+   * rejecting. The header lists what counts as one. `seen` stops circular
+   * aliases.
    */
   private isServerAction(node: ts.Expression, seen: Set<ts.Declaration> = new Set()): boolean {
-    if (isUseServerFunction(node)) return true
-    const expression = skipParentheses(node)
+    const expression = unwrap(node)
+    if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) {
+      return hasUseServerBody(expression)
+    }
     if (
       ts.isCallExpression(expression) &&
       ts.isPropertyAccessExpression(expression.expression) &&
       expression.expression.name.text === 'bind'
     ) {
-      return this.isServerAction(expression.expression.expression, seen)
+      return (
+        this.isServerAction(expression.expression.expression, seen) &&
+        expression.arguments.every((argument) => this.isBindable(argument, seen))
+      )
     }
     if (!ts.isIdentifier(expression) && !ts.isPropertyAccessExpression(expression)) return false
     const symbol = this.checker.getSymbolAtLocation(expression)
@@ -298,17 +310,30 @@ class FileScan {
       (symbol.flags & ts.SymbolFlags.Alias) === 0 ? symbol : this.checker.getAliasedSymbol(symbol)
     const declaration = target.valueDeclaration
     if (declaration === undefined) return false
-    if (hasDirective(declaration.getSourceFile().statements, 'use server')) return true
-    if (ts.isFunctionDeclaration(declaration)) return hasUseServerBody(declaration)
+    const inActionModule = hasDirective(declaration.getSourceFile().statements, 'use server')
+    if (ts.isFunctionDeclaration(declaration)) {
+      return inActionModule || hasUseServerBody(declaration)
+    }
+    // `export default async () => {}`
+    if (ts.isExportAssignment(declaration)) return inActionModule
+    // Not a property or a parameter: either can hold any function.
     if (!ts.isVariableDeclaration(declaration)) return false
+    if (inActionModule) return true
+    // A `const` carries its initializer's value; a `let` or `var` may be reassigned.
+    const isConst = (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0
     const { initializer } = declaration
-    if (initializer === undefined) return false
-    if (isUseServerFunction(initializer)) return true
-    // A `const` carries its initializer's value; a `let` may be reassigned.
-    if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) === 0) return false
-    if (seen.has(declaration)) return false
+    if (!isConst || initializer === undefined || seen.has(declaration)) return false
     seen.add(declaration)
     return this.isServerAction(initializer, seen)
+  }
+
+  /** An argument Flight can serialize with a bound action: a Server Action, or function-free data. */
+  private isBindable(argument: ts.Expression, seen: ReadonlySet<ts.Declaration>): boolean {
+    return (
+      // A copy: two arguments may name the same action.
+      this.isServerAction(argument, new Set(seen)) ||
+      this.functionPath(this.checker.getTypeAtLocation(argument)) === undefined
+    )
   }
 
   private isLibraryFile(sourceFile: ts.SourceFile): boolean {

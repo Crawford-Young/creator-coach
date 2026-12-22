@@ -104,11 +104,13 @@ export interface ContentList {
 /**
  * The newest `CONTENT_LIST_LIMIT` items of the creator's filtered library,
  * each with its latest metrics, sorted. Two creator-scoped reads merged in
- * memory rather than a $lookup: the items are a plain find walking the
- * `contentItems (creatorId, publishedAt, _id)` index newest first, and the
- * metrics side reads only those items' snapshots through the same merged-day
- * pipeline the drill-down charts. The sort ranks that window, not the whole
- * library — an exact sort by a metric would need every item's readings (#82).
+ * memory rather than a $lookup: the items are a plain find that the
+ * `contentItems (creatorId, publishedAt, _id)` index can serve newest first
+ * without a sort (under a selective platform filter the planner may pick the
+ * `(platform, externalId)` index and sort instead), and the metrics side reads
+ * only those items' snapshots through the same merged-day pipeline the
+ * drill-down charts. The sort ranks that window, not the whole library — an
+ * exact sort by a metric would need every item's readings (#82).
  */
 export async function listContent(
   creatorId: string,
