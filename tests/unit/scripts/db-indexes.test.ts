@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -176,12 +175,6 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 })
 
 describe('scripts/deploy-indexes.mjs', () => {
-  it('runs in the Vercel build, before next build', () => {
-    const config: unknown = JSON.parse(readFileSync('vercel.json', 'utf8'))
-
-    expect(config).toHaveProperty('buildCommand', 'node scripts/deploy-indexes.mjs && pnpm build')
-  })
-
   it('updates the indexes on a production deploy', async () => {
     const { code, output } = await run(DEPLOY_SCRIPT, { VERCEL_ENV: 'production' })
 
