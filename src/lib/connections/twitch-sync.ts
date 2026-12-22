@@ -1,5 +1,6 @@
 import type { Account } from 'next-auth'
 import { collections, type PlatformAccountDoc } from '@/db'
+import { linkPlatformAccount } from '@/lib/connections/link-account'
 import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 
@@ -9,7 +10,8 @@ const SECONDS_TO_MS = 1000
 /**
  * Copies the signIn event's fresh Twitch account tokens into
  * platformAccounts (encrypted), so connectors have credentials to work
- * with. Runs on every sign-in via authConfig.events.signIn.
+ * with. Runs on every sign-in via authConfig.events.signIn. A second Twitch
+ * account signs in all the same, but never replaces the linked one.
  *
  * `account` MUST come from the signIn event itself — never re-read from the
  * adapter's `accounts` row. Auth.js only writes that row at FIRST link
@@ -23,7 +25,7 @@ export async function syncTwitchAccount(
   userName: string,
   account: Account | null | undefined,
 ): Promise<void> {
-  const { creators, platformAccounts } = collections()
+  const { creators } = collections()
 
   // The event fires without an account on some non-OAuth flows — same
   // falsy-tolerant guard as the rest of this function (a field read back as
@@ -35,11 +37,7 @@ export async function syncTwitchAccount(
 
   // provisionCreator runs before syncTwitchAccount in the signIn event, so a
   // missing creator here is defensive, not an expected path.
-  const creator = await creators.findOneAndUpdate(
-    { userId },
-    { $addToSet: { platforms: TWITCH_PLATFORM } },
-    { returnDocument: 'after' },
-  )
+  const creator = await creators.findOne({ userId })
   if (creator === null) {
     logger.warn(
       { userId, provider: TWITCH_PLATFORM },
@@ -61,22 +59,26 @@ export async function syncTwitchAccount(
     tokenFields.tokenExpiresAt = new Date(account.expires_at * SECONDS_TO_MS)
   }
 
-  await platformAccounts.updateOne(
-    { creatorId, platform: TWITCH_PLATFORM },
-    {
-      $set: {
-        accessToken: encryptToken(account.access_token),
-        ...tokenFields,
-        scopes: account.scope?.split(' ') ?? [],
-        status: 'active',
-        lastSyncAt: new Date(),
-      },
-      $setOnInsert: {
-        externalId: account.providerAccountId,
-        handle: userName,
-        linkedAt: new Date(),
-      },
+  const linked = await linkPlatformAccount({
+    creatorId,
+    platform: TWITCH_PLATFORM,
+    externalId: account.providerAccountId,
+    handle: userName,
+    fields: {
+      accessToken: encryptToken(account.access_token),
+      ...tokenFields,
+      scopes: account.scope?.split(' ') ?? [],
+      status: 'active',
+      lastSyncAt: new Date(),
     },
-    { upsert: true },
-  )
+  })
+  if (!linked) {
+    logger.warn(
+      { creatorId, provider: TWITCH_PLATFORM },
+      'syncTwitchAccount: another Twitch account is linked, left as it was',
+    )
+    return
+  }
+
+  await creators.updateOne({ _id: creator._id }, { $addToSet: { platforms: TWITCH_PLATFORM } })
 }

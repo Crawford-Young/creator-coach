@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ObjectId } from 'mongodb'
-import { collections, type CreatorDoc } from '@/db'
+import { collections, type CreatorDoc, type PlatformAccountDoc } from '@/db'
 import { decryptToken, isEncrypted } from '@/lib/token-crypto'
 import { env } from '@/env'
 
@@ -26,6 +26,7 @@ import {
   ScopeDeniedError,
   TokenExchangeError,
   ChannelLookupError,
+  DifferentChannelError,
 } from '@/lib/connections/google-link'
 
 const YOUTUBE_CHANNELS_URL =
@@ -240,6 +241,37 @@ describe('handleGoogleCallback', () => {
     expect(docs).toHaveLength(1)
     expect(decryptToken(docs[0]!.accessToken)).toBe('second-access')
     expect(decryptToken(docs[0]!.refreshToken!)).toBe('second-refresh')
+  })
+
+  it('refuses another channel and leaves the linked one, its creator and its backfill alone', async () => {
+    const { creatorId } = await seedCreator()
+    const linked: PlatformAccountDoc = {
+      _id: new ObjectId(),
+      creatorId,
+      platform: 'youtube',
+      externalId: 'yt-channel-0',
+      handle: 'FirstChannel',
+      accessToken: 'v1:first-access',
+      refreshToken: 'v1:first-refresh',
+      tokenExpiresAt: new Date('2026-08-01T00:00:00Z'),
+      scopes: [GOOGLE_LINK_SCOPES[0]!],
+      status: 'reauth_required',
+      linkedAt: new Date('2026-07-01T00:00:00Z'),
+      lastSyncAt: new Date('2026-07-02T00:00:00Z'),
+      uploadsPlaylistId: 'uploads-0',
+    }
+    await collections().platformAccounts.insertOne(linked)
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
+
+    await expect(
+      handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
+    ).rejects.toThrow(DifferentChannelError)
+
+    const rows = await collections().platformAccounts.find({ creatorId }).toArray()
+    expect(rows).toEqual([linked])
+    const creator = await collections().creators.findOne({ _id: new ObjectId(creatorId) })
+    expect(creator?.platforms).toEqual([])
+    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
   })
 
   it('calls the token endpoint with a POST body containing client_secret, never in the URL', async () => {
