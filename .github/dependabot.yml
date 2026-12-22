@@ -12,6 +12,10 @@ updates:
       # typescript-eslint, and in the grouped PR it turns every other bump red.
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
+      # @types/node tracks the Node major in engines.node: newer types would let
+      # code use APIs that the runtime floor doesn't have.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
