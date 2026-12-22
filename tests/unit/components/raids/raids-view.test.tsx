@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RaidsView, type RaidsViewProps } from '@/components/raids/raids-view'
-import { RAID_ERROR_MESSAGE, type RaidActionResult } from '@/lib/raids/messages'
+import {
+  RAID_ERROR_MESSAGE,
+  type RaidActionResult,
+  type RaidStartResult,
+} from '@/lib/raids/messages'
 import {
   LOADED_AT,
   NOVA,
@@ -19,6 +23,10 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
 
 const OK: RaidActionResult = { ok: true }
 const UNREACHABLE = 'Could not reach the server. Try again.'
+const QUEUED = { ok: true, startedAt: LOADED_AT } as const
+const UNKNOWN_RAID = "A raid is pending on Twitch. This page can't tell which channel it is for."
+const UNSURE =
+  'Something went wrong. The raid may already be queued. Check your channel on Twitch before you try again.'
 const QUEUED_NOVA = 'Raid to Nova is queued. Twitch shows a 90-second countdown.'
 const PENDING_WINDOW_MS = 120_000
 
@@ -84,7 +92,7 @@ async function confirmRaid(name: string): Promise<void> {
 
 beforeEach(() => {
   refresh.mockReset()
-  startRaid.mockReset().mockResolvedValue(OK)
+  startRaid.mockReset().mockResolvedValue(QUEUED)
   cancelRaid.mockReset().mockResolvedValue(OK)
   dontSuggest.mockReset().mockResolvedValue(OK)
 })
@@ -355,7 +363,7 @@ describe('RaidsView raids', () => {
   })
 
   it('says the raid is queued, never that it happened, and blocks the others', async () => {
-    const answer = deferred<RaidActionResult>()
+    const answer = deferred<RaidStartResult>()
     startRaid.mockReturnValue(answer.promise)
     await renderView()
 
@@ -366,7 +374,7 @@ describe('RaidsView raids', () => {
     expect(button('Raid Orbit')).toHaveAttribute('aria-disabled', 'true')
     expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
 
-    await act(async () => answer.resolve(OK))
+    await act(async () => answer.resolve(QUEUED))
 
     expect(screen.getByRole('status')).toHaveTextContent(QUEUED_NOVA)
     expect(screen.queryByText(/raided/i)).toBeNull()
@@ -377,7 +385,7 @@ describe('RaidsView raids', () => {
     expect(button('Cancel raid')).toBeInTheDocument()
   })
 
-  it.each(['rate_limited', 'refused', 'target_offline', 'failed'] as const)(
+  it.each(['rate_limited', 'read_limited', 'refused', 'target_offline'] as const)(
     'shows the message for %s and lets you raid again',
     async (code) => {
       startRaid.mockResolvedValue({ ok: false, code })
@@ -394,8 +402,8 @@ describe('RaidsView raids', () => {
   )
 
   // Each of these means the page on screen no longer matches the account: a
-  // refresh brings the sign-in prompt, the offline list, or the pending raid's
-  // Cancel button that the message points to.
+  // refresh brings the sign-in prompt or the offline list. For already_raiding it
+  // may bring nothing, so that Cancel button does not depend on it (see below).
   it.each(['reauth', 'missing_scopes', 'no_twitch', 'offline', 'already_raiding'] as const)(
     'refreshes after %s, which means the page is out of date',
     async (code) => {
@@ -409,15 +417,69 @@ describe('RaidsView raids', () => {
     },
   )
 
-  it('shows one plain message when the action itself fails', async () => {
-    startRaid.mockRejectedValue(new Error('No session'))
+  it.each([
+    ['fails', async () => ({ ok: false, code: 'failed' }) as const],
+    ['is lost', async () => Promise.reject(new Error('No session'))],
+  ])('says the raid may be queued, and refreshes, when the start %s', async (_label, answer) => {
+    startRaid.mockImplementation(answer)
     await renderView()
 
     await confirmRaid('Nova')
 
-    expect(await screen.findByText(UNREACHABLE)).toBeInTheDocument()
+    expect(await screen.findByText(UNSURE)).toBeInTheDocument()
     expect(screen.queryByText(/no session/i)).toBeNull()
+    expect(refresh).toHaveBeenCalledOnce()
     expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('sends one request for a double click', async () => {
+    startRaid.mockReturnValue(new Promise(() => undefined))
+    await renderView()
+    await userEvent.click(button('Raid Nova'))
+    const confirm = await screen.findByRole('button', { name: 'Queue raid' })
+    await act(async () => {
+      confirm.click()
+      confirm.click()
+    })
+    expect(startRaid).toHaveBeenCalledOnce()
+  })
+
+  it('offers the sign-in on the page when Twitch refuses the sign-in', async () => {
+    startRaid.mockResolvedValue({ ok: false, code: 'reauth' })
+    await renderView()
+    expect(screen.queryByRole('button', { name: 'Continue with Twitch' })).toBeNull()
+    await confirmRaid('Nova')
+    expect(await screen.findByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  })
+
+  describe('when Twitch already has a raid this page does not know', () => {
+    beforeEach(() => startRaid.mockResolvedValue({ ok: false, code: 'already_raiding' }))
+
+    it('offers a Cancel that works, and blocks the list until then', async () => {
+      const { update } = await renderView()
+      await confirmRaid('Nova')
+      expect(await screen.findByText(UNKNOWN_RAID)).toBeInTheDocument()
+      await update({ finder: readyFinder({ pendingRaid: null }) })
+      expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'true')
+
+      await userEvent.click(button('Cancel raid'))
+
+      expect(cancelRaid).toHaveBeenCalledOnce()
+      expect(await screen.findByText('Raid canceled.')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
+      expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false')
+    })
+
+    it('drops it once the raid window has passed', async () => {
+      await renderView()
+      await userEvent.click(button('Raid Nova'))
+      const confirm = await screen.findByRole('button', { name: 'Queue raid' })
+      vi.useFakeTimers()
+      await act(async () => confirm.click())
+      expect(button('Cancel raid')).toBeVisible()
+      await act(async () => vi.advanceTimersByTime(PENDING_WINDOW_MS))
+      expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
+    })
   })
 
   it('clears an old message when you try again', async () => {
@@ -645,5 +707,29 @@ describe("RaidsView don't suggest", () => {
     await userEvent.click(button("Don't suggest Orbit"))
 
     expect(rowNames().map((name) => name.replace(/ \(.*/, ''))).toEqual(['Pixel'])
+  })
+})
+
+describe('RaidsView pending raid clocks', () => {
+  const raidAt = (startedAt: string): RaidsViewProps['finder'] =>
+    readyFinder({ pendingRaid: { toBroadcasterId: '501', toLogin: 'nova', startedAt } })
+  const later = (ms: number): string => new Date(Date.parse(LOADED_AT) + ms).toISOString()
+
+  it('keeps Cancel when the device clock runs ahead of the server', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(LOADED_AT) + 10 * PENDING_WINDOW_MS)
+    await renderView({ finder: raidAt(LOADED_AT) })
+    await act(async () => vi.advanceTimersByTime(PENDING_WINDOW_MS - 1))
+    expect(button('Cancel raid')).toBeVisible()
+    await act(async () => vi.advanceTimersByTime(1))
+    expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
+  })
+
+  it('shows a new raid to a channel whose last raid was canceled', async () => {
+    const { update } = await renderView({ finder: raidAt(LOADED_AT) })
+    await userEvent.click(button('Cancel raid'))
+    expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
+    await update({ finder: raidAt(later(30_000)), loadedAt: later(31_000) })
+    expect(button('Cancel raid')).toBeVisible()
   })
 })

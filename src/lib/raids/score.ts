@@ -14,6 +14,8 @@ const LONG_UPTIME_POINTS = -5
 export const SIZE_RATIO_FLOOR = 0.1
 const SIZE_RATIO_IDEAL_MIN = 0.3
 const SIZE_RATIO_IDEAL_MAX = 1.5
+// The points start at the ideal minimum, but a channel under half is not "similar".
+const SIMILAR_SIZE_MIN_RATIO = 0.5
 const SIZE_RATIO_CEILING = 5
 /** At or below this many viewers a channel is penalised instead of size-scored. */
 export const NEAR_EMPTY_MAX_VIEWERS = 1
@@ -88,7 +90,7 @@ function sizeFactor(viewers: number, ratio: number): Factor {
     return { kind: 'size', points: NEAR_EMPTY_POINTS, label: 'Almost no viewers' }
   }
   const points = sizeFitPoints(ratio)
-  if (ratio < SIZE_RATIO_IDEAL_MIN) return { kind: 'size', points, label: 'Smaller than you' }
+  if (ratio < SIMILAR_SIZE_MIN_RATIO) return { kind: 'size', points, label: 'Smaller than you' }
   if (ratio > SIZE_RATIO_IDEAL_MAX) return { kind: 'size', points, label: 'Bigger than you' }
   return { kind: 'size', points, label: 'Similar size to you' }
 }

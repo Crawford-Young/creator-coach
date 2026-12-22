@@ -4,6 +4,7 @@ import { collections, type ContentItemDoc, type ContentType, type PlatformAccoun
 import { getFreshTwitchToken } from '@/lib/connectors/token-refresh'
 import { logger } from '@/lib/logger'
 import { env } from '@/env'
+import { plainText } from '@/lib/plain-text'
 import type { PlatformConnector } from '@/lib/connectors/types'
 
 const TWITCH_PLATFORM = 'twitch'
@@ -78,7 +79,8 @@ const streamItemSchema = z.object({
   title: z.string(),
   tags: z.array(z.string()).nullish(),
   viewer_count: z.number(),
-  started_at: z.coerce.date(),
+  // The string check comes first: coercion turns null into 1970.
+  started_at: z.string().pipe(z.coerce.date()),
   language: z.string(),
 })
 
@@ -151,10 +153,17 @@ interface HelixRequestOptions {
   readonly retryRateLimit?: boolean
 }
 
+interface Deadline {
+  readonly signal: AbortSignal
+  /** Epoch ms. */
+  readonly at: number
+}
+
 async function fetchHelix(
   url: string,
   accessToken: string,
   { method = 'GET', retryRateLimit = true }: HelixRequestOptions = {},
+  deadline?: Deadline,
 ): Promise<Response> {
   const doFetch = (): Promise<Response> =>
     fetch(url, {
@@ -163,11 +172,14 @@ async function fetchHelix(
         Authorization: `Bearer ${accessToken}`,
         'Client-Id': env.AUTH_TWITCH_ID,
       },
+      signal: deadline?.signal,
     })
 
   let response = await doFetch()
   if (response.status === HTTP_TOO_MANY_REQUESTS && retryRateLimit) {
-    await sleepImpl(rateLimitWaitMs(response))
+    const waitMs = rateLimitWaitMs(response)
+    if (deadline && Date.now() + waitMs >= deadline.at) throw new TwitchRateLimitError()
+    await sleepImpl(waitMs)
     response = await doFetch()
     if (response.status === HTTP_TOO_MANY_REQUESTS) {
       throw new TwitchRateLimitError()
@@ -184,9 +196,10 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
   return response.json()
 }
 
-async function isTokenValid(accessToken: string): Promise<boolean> {
+async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<boolean> {
   const response = await fetch(TWITCH_VALIDATE_URL, {
     headers: { Authorization: `OAuth ${accessToken}` },
+    signal,
   })
   return response.ok
 }
@@ -198,19 +211,29 @@ interface TokenLease {
 }
 
 /**
+ * Refreshes from the stored row, not from `account`: that is a snapshot, and
+ * an earlier refresh may have rotated the refresh token since it was read.
+ */
+async function forceRefreshToken(account: PlatformAccountDoc): Promise<string> {
+  const stored = await collections().platformAccounts.findOne({ _id: account._id })
+  const refreshed = await getFreshTwitchToken(stored ?? account, { forceRefresh: true })
+  return refreshed.accessToken
+}
+
+/**
  * Every connector entry point calls this first: decrypt-check-refresh
  * (T6's getFreshTwitchToken), then validate — Twitch requires validation at
  * the start of every run. A 401 forces one refresh + retry; a second 401 is
  * a hard failure, not a silent skip.
  */
-async function leaseToken(account: PlatformAccountDoc): Promise<TokenLease> {
+async function leaseToken(account: PlatformAccountDoc, signal?: AbortSignal): Promise<TokenLease> {
   const fresh = await getFreshTwitchToken(account)
-  if (await isTokenValid(fresh.accessToken)) {
+  if (await isTokenValid(fresh.accessToken, signal)) {
     return { accessToken: fresh.accessToken, refreshForced: false }
   }
-  const refreshed = await getFreshTwitchToken(account, { forceRefresh: true })
-  if (await isTokenValid(refreshed.accessToken)) {
-    return { accessToken: refreshed.accessToken, refreshForced: true }
+  const accessToken = await forceRefreshToken(account)
+  if (await isTokenValid(accessToken, signal)) {
+    return { accessToken, refreshForced: true }
   }
   throw new TwitchValidationError(account.creatorId)
 }
@@ -229,27 +252,42 @@ export interface HelixSession {
   readonly request: (url: string, options?: HelixRequestOptions) => Promise<Response>
 }
 
-export function createHelixSession(account: PlatformAccountDoc): HelixSession {
+export interface HelixSessionOptions {
+  /**
+   * Bounds the whole session: past it, requests abort and a 429 is not waited
+   * out. A token refresh is left to finish, because aborting one could lose the
+   * rotated refresh token, but nothing is sent after it.
+   */
+  readonly timeoutMs?: number
+}
+
+export function createHelixSession(
+  account: PlatformAccountDoc,
+  { timeoutMs }: HelixSessionOptions = {},
+): HelixSession {
+  const deadline: Deadline | undefined =
+    timeoutMs === undefined
+      ? undefined
+      : { signal: AbortSignal.timeout(timeoutMs), at: Date.now() + timeoutMs }
   let lease: Promise<TokenLease> | undefined
 
   async function forceRefresh(): Promise<TokenLease> {
-    const refreshed = await getFreshTwitchToken(account, { forceRefresh: true })
-    return { accessToken: refreshed.accessToken, refreshForced: true }
+    return { accessToken: await forceRefreshToken(account), refreshForced: true }
   }
 
   return {
     request: async (url, options) => {
-      lease ??= leaseToken(account)
+      lease ??= leaseToken(account, deadline?.signal)
       const used = lease
       const { accessToken, refreshForced } = await used
       try {
-        return await fetchHelix(url, accessToken, options)
+        return await fetchHelix(url, accessToken, options, deadline)
       } catch (error) {
         const expired = error instanceof TwitchApiError && error.status === HTTP_UNAUTHORIZED
         if (!expired || refreshForced) throw error
         // A parallel call that hit the same 401 may have replaced the lease already.
         if (lease === used) lease = forceRefresh()
-        return fetchHelix(url, (await lease).accessToken, options)
+        return fetchHelix(url, (await lease).accessToken, options, deadline)
       }
     },
   }
@@ -580,11 +618,11 @@ function toLiveStream(item: z.infer<typeof streamItemSchema>): LiveStream {
     streamId: item.id,
     broadcasterId: item.user_id,
     login: item.user_login,
-    displayName: item.user_name,
+    displayName: plainText(item.user_name),
     gameId: item.game_id,
-    categoryName: item.game_name,
-    title: item.title,
-    tags: item.tags ?? [],
+    categoryName: plainText(item.game_name),
+    title: plainText(item.title),
+    tags: (item.tags ?? []).map(plainText).filter((tag) => tag !== ''),
     viewers: item.viewer_count,
     startedAt: item.started_at,
     language: item.language,
@@ -643,24 +681,37 @@ export async function getOwnStream(
   return { viewerCount: stream.viewers, gameId: stream.gameId, language: stream.language }
 }
 
-/** `getOwnStream`, plus the `ccv` snapshot a live channel leaves behind. */
+async function recordViewers(account: PlatformAccountDoc, stream: OwnStream): Promise<void> {
+  await collections().metricSnapshots.insertOne({
+    capturedAt: new Date(),
+    meta: { creatorId: account.creatorId, platform: TWITCH_PLATFORM, scope: 'channel' },
+    metrics: { ccv: stream.viewerCount },
+  })
+}
+
+/**
+ * `getOwnStream`, plus the `ccv` snapshot a live channel leaves behind. A
+ * snapshot that cannot be written is reported, and the read still counts.
+ */
 export async function recordOwnStream(
   account: PlatformAccountDoc,
   session?: HelixSession,
 ): Promise<OwnStream | null> {
   const stream = await getOwnStream(account, session)
   if (stream) {
-    await collections().metricSnapshots.insertOne({
-      capturedAt: new Date(),
-      meta: { creatorId: account.creatorId, platform: TWITCH_PLATFORM, scope: 'channel' },
-      metrics: { ccv: stream.viewerCount },
-    })
+    try {
+      await recordViewers(account, stream)
+    } catch (error) {
+      reportError(error)
+    }
   }
   return stream
 }
 
+/** The cron's check: a failed write rejects, so the run counts the account as failed. */
 export async function checkLive(account: PlatformAccountDoc): Promise<void> {
-  await recordOwnStream(account)
+  const stream = await getOwnStream(account)
+  if (stream) await recordViewers(account, stream)
 }
 
 /** Every followed channel that is live now. Needs `user:read:follows`. */

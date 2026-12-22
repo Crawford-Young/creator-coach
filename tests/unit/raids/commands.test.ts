@@ -8,6 +8,7 @@ vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 import { collections, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
 import { __setSleepForTesting } from '@/lib/connectors/twitch'
 import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
+import { RAID_ERROR_MESSAGE } from '@/lib/raids/messages'
 import { reportError } from '@/lib/report-error'
 import { helixStream, seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
 
@@ -15,6 +16,7 @@ const TARGET = '501'
 const OWN_VIEWERS = 33
 const SECOND_MS = 1000
 const OK = { ok: true }
+const QUEUED = { ok: true, startedAt: expect.any(String) }
 
 let helix: HelixStub
 
@@ -99,7 +101,7 @@ describe('startRaidFor', () => {
   it('queues the raid, logs it with your viewers, and releases the claim', async () => {
     const account = await seedReady()
 
-    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(OK)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(QUEUED)
 
     const [call] = helix.callsTo('POST /raids')
     expect(call!.query.get('from_broadcaster_id')).toBe(account.externalId)
@@ -167,7 +169,7 @@ describe('startRaidFor', () => {
     await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('in_progress'))
     finish()
 
-    await expect(first).resolves.toEqual(OK)
+    await expect(first).resolves.toEqual(QUEUED)
     expect(helix.callsTo('POST /raids')).toHaveLength(1)
     expect(await raidRows(account)).toHaveLength(1)
   })
@@ -185,7 +187,7 @@ describe('startRaidFor', () => {
     expect(await claimOf(account)).toBeInstanceOf(Date)
 
     await setClaim(16)
-    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(OK)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(QUEUED)
   })
 
   it('leaves a claim that another request took over', async () => {
@@ -237,7 +239,7 @@ describe('startRaidFor', () => {
   it.each([
     [400, 'failed'],
     [401, 'reauth'],
-    [429, 'rate_limited'],
+    [429, 'read_limited'],
   ])('a %i from the live check is %s, not a verdict on the target', async (status, code) => {
     const account = await seedReady()
     helix.on('GET /streams', () => ({ status, body: {} }))
@@ -268,7 +270,11 @@ describe('startRaidFor', () => {
     }
 
     it('is ok when this channel is the raid you just queued', async () => {
-      await expect(startOn409((account) => seedRaid(account, 60))).resolves.toEqual(OK)
+      let startedAt: Date | undefined
+      const result = await startOn409(async (account) => {
+        startedAt = (await seedRaid(account, 60)).startedAt
+      })
+      expect(result).toEqual({ ok: true, startedAt: startedAt!.toISOString() })
     })
 
     it.each([
@@ -286,7 +292,7 @@ describe('startRaidFor', () => {
   it('is still ok when the log row cannot be written: Twitch has queued the raid', async () => {
     const account = await seedReady()
     failOn('raidLog', 'insertOne')
-    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(OK)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(QUEUED)
     expect(reportError).toHaveBeenCalledTimes(1)
     expect(await claimOf(account)).toBeUndefined()
   })
@@ -294,7 +300,7 @@ describe('startRaidFor', () => {
   it('is still ok when the claim cannot be released: it lapses', async () => {
     const account = await seedReady()
     failOn('platformAccounts', 'updateOne', 2)
-    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(OK)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(QUEUED)
     expect(reportError).toHaveBeenCalledTimes(1)
     expect(await claimOf(account)).toBeInstanceOf(Date)
   })
@@ -405,5 +411,52 @@ describe('excludeChannelFor', () => {
     )
     expect(results).toEqual(Array.from({ length: 8 }, () => OK))
     expect(await exclusions(creatorId)).toHaveLength(1)
+  })
+})
+
+describe('what a failed read says', () => {
+  const REFUSED = { status: 401, body: {} }
+
+  it('a rate limited read does not quote the raid limit', async () => {
+    const account = await seedReady()
+    helix.on('GET /streams', () => ({ status: 429, body: {} }))
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('read_limited'))
+    expect(RAID_ERROR_MESSAGE.read_limited).not.toContain('10')
+    expect(helix.callsTo('POST /raids')).toHaveLength(0)
+  })
+
+  it('does not wait out a rate limit that would outlast the claim', async () => {
+    const sleep = vi.fn(async () => undefined)
+    __setSleepForTesting(sleep)
+    const account = await seedReady()
+    helix.on('GET /streams', () => ({
+      status: 429,
+      body: {},
+      headers: { 'Ratelimit-Reset': String(Date.now() / SECOND_MS + 30) },
+    }))
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('read_limited'))
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it('bounds the requests of a start and of a cancel below the claim lease', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const account = await seedReady()
+    await startRaidFor(account.creatorId, TARGET)
+    await cancelRaidFor(account.creatorId)
+    expect(timeout.mock.calls).toEqual([[10_000], [10_000]])
+    expect(helix.calls.every((call) => call.signal !== null)).toBe(true)
+  })
+
+  it('asks for a new sign-in when Twitch refuses every token', async () => {
+    const account = await seedReady()
+    for (const token of ['stored-token', 'refreshed-1']) helix.invalidTokens.add(token)
+    await expect(cancelRaidFor(account.creatorId)).resolves.toEqual(failure('reauth'))
+    expect(reportError).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for a new sign-in when a read is refused after a refresh', async () => {
+    const account = await seedReady()
+    helix.on('GET /streams', () => REFUSED)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('reauth'))
   })
 })

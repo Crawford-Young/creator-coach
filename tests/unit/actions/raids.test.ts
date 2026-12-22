@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/tenant', () => ({ requireCreator: vi.fn() }))
 vi.mock('@/lib/raids/commands', () => ({
-  startRaidFor: vi.fn(async () => ({ ok: true })),
+  startRaidFor: vi.fn(async () => ({ ok: true, startedAt: '2026-08-08T12:00:00.000Z' })),
   cancelRaidFor: vi.fn(async () => ({ ok: true })),
   excludeChannelFor: vi.fn(async () => ({ ok: true })),
 }))
@@ -22,7 +22,7 @@ beforeEach(() => {
 describe('raid actions', () => {
   it('run as the session creator, ignoring a creatorId in the payload', async () => {
     const input = { broadcasterId: '501', creatorId: 'someone-else' }
-    await expect(startRaid(input)).resolves.toEqual({ ok: true })
+    await expect(startRaid(input)).resolves.toMatchObject({ ok: true })
     await expect(dontSuggestChannel(input)).resolves.toEqual({ ok: true })
     await expect(cancelRaid()).resolves.toEqual({ ok: true })
     expect(startRaidFor).toHaveBeenCalledExactlyOnceWith('session-creator', '501')

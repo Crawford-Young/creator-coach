@@ -11,6 +11,7 @@ export type RaidErrorCode =
   | 'refused'
   | 'already_raiding'
   | 'rate_limited'
+  | 'read_limited'
   | 'no_pending_raid'
   | 'failed'
 
@@ -18,13 +19,20 @@ interface RaidActionSuccess {
   readonly ok: true
 }
 
-interface RaidActionFailure {
+export interface RaidActionFailure {
   readonly ok: false
   readonly code: RaidErrorCode
 }
 
-/** For a start, `ok` means Twitch has the raid QUEUED, not that it happened. */
 export type RaidActionResult = RaidActionSuccess | RaidActionFailure
+
+/** `ok` means Twitch has the raid QUEUED, not that it happened. */
+interface RaidQueued extends RaidActionSuccess {
+  /** ISO 8601, the server's clock. */
+  readonly startedAt: string
+}
+
+export type RaidStartResult = RaidQueued | RaidActionFailure
 
 export const RAID_ERROR_MESSAGE: Readonly<Record<RaidErrorCode, string>> = {
   no_twitch: 'Connect your Twitch account to raid.',
@@ -38,6 +46,7 @@ export const RAID_ERROR_MESSAGE: Readonly<Record<RaidErrorCode, string>> = {
   already_raiding: 'You already have a raid pending. Cancel it before you start another.',
   rate_limited:
     'Twitch allows 10 raid requests every 10 minutes. Wait a few minutes, then try again.',
+  read_limited: 'Twitch is getting too many requests right now. Wait a minute, then try again.',
   no_pending_raid: 'There is no raid to cancel. It may have gone through already.',
   // The request may have reached Twitch before it failed, so this can't say "nothing happened".
   failed: 'Something went wrong. Check your channel on Twitch before you try again.',

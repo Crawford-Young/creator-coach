@@ -7,4 +7,9 @@ export interface IndexSpec {
   readonly key: Readonly<Record<string, 1 | -1>>
 }
 
-export { createIndexes, DEFAULT_DB_NAME, TIMESERIES_COLLECTIONS } from './index-specs.mjs'
+export {
+  assertTimeseriesCollections,
+  createIndexes,
+  DEFAULT_DB_NAME,
+  TIMESERIES_COLLECTIONS,
+} from './index-specs.mjs'

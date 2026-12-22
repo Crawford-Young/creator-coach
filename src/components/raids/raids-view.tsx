@@ -8,17 +8,27 @@ import { BlockableButton } from '@/components/raids/blockable-button'
 import type { FitSentences } from '@/components/raids/fit-sentence'
 import { channelName, RaidRow } from '@/components/raids/raid-row'
 import { viewersText } from '@/components/raids/raid-text'
+import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { usePendingRaid, type QueuedRaid } from '@/components/raids/use-pending-raid'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { RaidCandidate, RaidFinder, ReadyRaidFinder } from '@/lib/raids/finder'
-import { RAID_ERROR_MESSAGE, type RaidActionResult, type RaidErrorCode } from '@/lib/raids/messages'
+import { FIT_SENTENCE_ROWS } from '@/lib/raids/limits'
+import {
+  RAID_ERROR_MESSAGE,
+  type RaidActionResult,
+  type RaidErrorCode,
+  type RaidStartResult,
+} from '@/lib/raids/messages'
 
 const ICON_SIZE = 16
 const STATUS_ID = 'raids-status'
-// How many rows getFitSentences writes for (src/lib/raids/sentences.ts).
-const SENTENCE_ROWS = 5
 const UNREACHABLE_MESSAGE = 'Could not reach the server. Try again.'
+// The request may have reached Twitch before it failed.
+const UNSURE_START_MESSAGE =
+  'Something went wrong. The raid may already be queued. Check your channel on Twitch before you try again.'
+const UNKNOWN_RAID_TEXT =
+  "A raid is pending on Twitch. This page can't tell which channel it is for."
 
 // Each of these says the account or the raid is not what this page shows.
 const OUTDATED_PAGE_CODES: ReadonlySet<RaidErrorCode> = new Set([
@@ -34,23 +44,27 @@ interface ChannelInput {
 }
 
 interface Failure {
+  readonly ok: false
+  /** Null when the action threw: no session, no database, no network. */
   readonly code: RaidErrorCode | null
-  readonly text: string
 }
 
 interface Message {
+  readonly needsSignIn?: boolean
   readonly isError: boolean
   readonly text: string
 }
 
-/** Null when the action worked. An action also throws: no session, no database, no network. */
-async function failureOf(action: Promise<RaidActionResult>): Promise<Failure | null> {
+async function answerTo<Result>(action: Promise<Result>): Promise<Result | Failure> {
   try {
-    const result = await action
-    return result.ok ? null : { code: result.code, text: RAID_ERROR_MESSAGE[result.code] }
+    return await action
   } catch {
-    return { code: null, text: UNREACHABLE_MESSAGE }
+    return { ok: false, code: null }
   }
+}
+
+function failureText({ code }: Failure): string {
+  return code === null ? UNREACHABLE_MESSAGE : RAID_ERROR_MESSAGE[code]
 }
 
 function loadedRaid(finder: RaidFinder): QueuedRaid | null {
@@ -68,9 +82,11 @@ function statusText(
   finder: RaidFinder,
   asking: RaidCandidate | null,
   pending: QueuedRaid | null,
+  hasUnknownRaid: boolean,
 ): string {
   if (asking) return `Asking Twitch to raid ${channelName(asking)}.`
   if (pending) return `Raid to ${pending.name} is queued. Twitch shows a 90-second countdown.`
+  if (hasUnknownRaid) return UNKNOWN_RAID_TEXT
   if (finder.status === 'unavailable') return 'Twitch could not be read. Try a refresh.'
   if (finder.ownViewers === null) return 'Go live to raid.'
   return `You're live with ${viewersText(finder.ownViewers)}.`
@@ -89,7 +105,7 @@ export interface RaidsViewProps {
   readonly sentences: Promise<FitSentences>
   /** ISO 8601, the server's clock. */
   readonly loadedAt: string
-  readonly startRaid: (input: ChannelInput) => Promise<RaidActionResult>
+  readonly startRaid: (input: ChannelInput) => Promise<RaidStartResult>
   readonly cancelRaid: () => Promise<RaidActionResult>
   readonly dontSuggest: (input: ChannelInput) => Promise<RaidActionResult>
 }
@@ -117,11 +133,19 @@ export function RaidsView({
   const cancelButton = useRef<HTMLButtonElement>(null)
   const dontSuggestButtons = useRef(new Map<string, HTMLButtonElement>())
 
-  const { pending, queue, settle } = usePendingRaid(loadedRaid(finder), leaveCancelButton)
+  // A ref, because a second click can land before the state renders.
+  const isAsking = useRef(false)
+
+  const { pending, hasUnknownRaid, queue, markUnknown, settle } = usePendingRaid(
+    loadedRaid(finder),
+    loadedAt,
+    leaveCancelButton,
+  )
+  const hasRaid = pending !== null || hasUnknownRaid
   const isReady = finder.status === 'ready'
   const candidates = isReady ? finder.candidates : []
   const visible = candidates.filter((candidate) => !hiddenIds.has(candidate.broadcasterId))
-  const isBlocked = !isReady || finder.ownViewers === null || asking !== null || pending !== null
+  const isBlocked = !isReady || finder.ownViewers === null || asking !== null || hasRaid
 
   // Focus would fall back to the document when the button goes away.
   function leaveCancelButton(): void {
@@ -132,32 +156,45 @@ export function RaidsView({
     startRefresh(() => router.refresh())
   }
 
-  function showFailure({ code, text }: Failure): void {
-    setMessage({ isError: true, text })
+  function showFailure({ code }: Failure, text: string): void {
+    setMessage({ isError: true, text, needsSignIn: code === 'reauth' })
     if (code && OUTDATED_PAGE_CODES.has(code)) refresh()
   }
 
   async function handleRaid(candidate: RaidCandidate): Promise<void> {
+    if (isAsking.current) return
+    isAsking.current = true
     const { broadcasterId } = candidate
     setMessage(null)
     setAsking(candidate)
-    const failure = await failureOf(startRaid({ broadcasterId }))
+    const result = await answerTo(startRaid({ broadcasterId }))
+    isAsking.current = false
     setAsking(null)
-    if (failure) showFailure(failure)
-    else queue({ broadcasterId, name: channelName(candidate) })
+    if (result.ok) {
+      queue({ broadcasterId, name: channelName(candidate), startedAt: result.startedAt })
+    } else if (result.code === null || result.code === 'failed') {
+      showFailure(result, UNSURE_START_MESSAGE)
+      refresh()
+    } else {
+      if (result.code === 'already_raiding') markUnknown()
+      showFailure(result, failureText(result))
+    }
   }
 
-  async function handleCancel({ name }: QueuedRaid): Promise<void> {
+  async function handleCancel(): Promise<void> {
     setMessage(null)
     setIsCanceling(true)
-    const failure = await failureOf(cancelRaid())
+    const result = await answerTo(cancelRaid())
     setIsCanceling(false)
-    if (!failure || failure.code === 'no_pending_raid') {
+    if (result.ok || result.code === 'no_pending_raid') {
       leaveCancelButton()
       settle()
     }
-    if (failure) showFailure(failure)
-    else setMessage({ isError: false, text: `Raid to ${name} canceled.` })
+    if (!result.ok) showFailure(result, failureText(result))
+    else {
+      const text = pending ? `Raid to ${pending.name} canceled.` : 'Raid canceled.'
+      setMessage({ isError: false, text })
+    }
   }
 
   async function handleDontSuggest(candidate: RaidCandidate, index: number): Promise<void> {
@@ -169,10 +206,10 @@ export function RaidsView({
     setHiddenIds((ids) => new Set(ids).add(broadcasterId))
     setMessage({ isError: false, text: `${name} will not be suggested again.` })
 
-    const failure = await failureOf(dontSuggest({ broadcasterId }))
-    if (!failure) return
+    const result = await answerTo(dontSuggest({ broadcasterId }))
+    if (result.ok) return
     setHiddenIds((ids) => new Set([...ids].filter((id) => id !== broadcasterId)))
-    showFailure({ ...failure, text: `${name} is back on the list. ${failure.text}` })
+    showFailure(result, `${name} is back on the list. ${failureText(result)}`)
   }
 
   return (
@@ -200,7 +237,7 @@ export function RaidsView({
           className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 break-words"
         >
           <p id={STATUS_ID} className="min-w-0">
-            {statusText(finder, asking, pending)}
+            {statusText(finder, asking, pending, hasUnknownRaid)}
           </p>
           {message && (
             <p className="flex min-w-0 items-start gap-2">
@@ -215,12 +252,13 @@ export function RaidsView({
             </p>
           )}
         </div>
-        {pending && (
+        {message?.needsSignIn && <RaidSigninButton />}
+        {hasRaid && (
           <BlockableButton
             ref={cancelButton}
             variant="outline"
             isBlocked={isCanceling}
-            onClick={() => handleCancel(pending)}
+            onClick={handleCancel}
           >
             Cancel raid
           </BlockableButton>
@@ -254,7 +292,7 @@ export function RaidsView({
                 <RaidRow
                   key={candidate.broadcasterId}
                   candidate={candidate}
-                  sentences={candidates.indexOf(candidate) < SENTENCE_ROWS ? sentences : null}
+                  sentences={candidates.indexOf(candidate) < FIT_SENTENCE_ROWS ? sentences : null}
                   loadedAt={loadedAt}
                   isBlocked={isBlocked}
                   reasonId={STATUS_ID}

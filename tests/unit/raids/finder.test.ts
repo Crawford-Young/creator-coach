@@ -384,16 +384,25 @@ describe('loadRaidFinder: failures', () => {
       refreshToken: undefined,
     })
     serve(account, { own: {} })
-    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'reauth' })
     // The one report is token-refresh's own.
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 
-  it('is unavailable when the sign-in dies midway through', async () => {
+  it('asks for a new sign-in when it dies midway through', async () => {
     const account = await seedTwitchAccount({ refreshToken: undefined })
     serve(account, { own: {}, followed: [stream('501')] })
     helix.on('GET /channels', () => ({ status: 401, body: {} }))
-    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'reauth' })
+    expect(reportError).toHaveBeenCalledTimes(1)
+  })
+  it.each(['a refused read', 'a refused token'])('asks for a new sign-in on %s', async (what) => {
+    const account = await seedTwitchAccount()
+    serve(account, { own: {} })
+    if (what === 'a refused read') {
+      helix.on('GET /streams/followed', () => ({ status: 401, body: {} }))
+    } else for (const token of ['stored-token', 'refreshed-1']) helix.invalidTokens.add(token)
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'reauth' })
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 })

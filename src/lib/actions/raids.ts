@@ -2,7 +2,7 @@
 
 import { z } from 'zod'
 import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
-import type { RaidActionResult } from '@/lib/raids/messages'
+import type { RaidActionResult, RaidStartResult } from '@/lib/raids/messages'
 import { requireCreator } from '@/lib/tenant'
 
 // Every export is a POST endpoint anyone signed in can call with any payload:
@@ -14,7 +14,7 @@ interface ChannelInput {
 
 const channelInputSchema = z.object({ broadcasterId: z.string().regex(/^\d{1,20}$/) })
 
-export async function startRaid(input: ChannelInput): Promise<RaidActionResult> {
+export async function startRaid(input: ChannelInput): Promise<RaidStartResult> {
   const creator = await requireCreator()
   return startRaidFor(creator.id, channelInputSchema.parse(input).broadcasterId)
 }

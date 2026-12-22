@@ -1,9 +1,10 @@
 // @vitest-environment node
+import { Collection } from 'mongodb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
-import { collections } from '@/db'
+import { collections, type PlatformAccountDoc } from '@/db'
 import {
   cancelPendingRaid,
   checkLive,
@@ -16,6 +17,7 @@ import {
   queueRaid,
   recordOwnStream,
   TwitchApiError,
+  TwitchRateLimitError,
   __setSleepForTesting,
 } from '@/lib/connectors/twitch'
 import { reportError } from '@/lib/report-error'
@@ -32,7 +34,10 @@ beforeEach(() => {
   vi.mocked(reportError).mockClear()
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 async function ccvRows(creatorId: string): Promise<number[]> {
   const rows = await collections()
@@ -91,6 +96,26 @@ describe('recordOwnStream and checkLive', () => {
     await expect(recordOwnStream(account)).resolves.toBeNull()
     expect(await ccvRows(account.creatorId)).toEqual([])
   })
+
+  describe('when the snapshot cannot be written', () => {
+    async function seedWithFailingWrite(): Promise<PlatformAccountDoc> {
+      helix.on('GET /streams', () => ({ body: { data: [helixStream({ viewer_count: 17 })] } }))
+      const account = await seedTwitchAccount()
+      vi.spyOn(Collection.prototype, 'insertOne').mockRejectedValueOnce(new Error('mongo is down'))
+      return account
+    }
+
+    it('recordOwnStream reports it and still returns the stream', async () => {
+      const account = await seedWithFailingWrite()
+      await expect(recordOwnStream(account)).resolves.toMatchObject({ viewerCount: 17 })
+      expect(reportError).toHaveBeenCalledTimes(1)
+    })
+
+    it('checkLive rejects, so the cron counts the account as failed', async () => {
+      const account = await seedWithFailingWrite()
+      await expect(checkLive(account)).rejects.toThrow('mongo is down')
+    })
+  })
 })
 
 describe('getFollowedStreams', () => {
@@ -135,6 +160,43 @@ describe('getFollowedStreams', () => {
     expect(first!.query.get('user_id')).toBe(account.externalId)
     expect(first!.query.get('first')).toBe('100')
     expect(second!.query.get('after')).toBe('next')
+  })
+
+  it('strips control and direction marks from the text a broadcaster wrote', async () => {
+    const account = await seedTwitchAccount()
+    helix.on('GET /streams/followed', () => ({
+      body: {
+        data: [
+          helixStream({
+            user_name: '\u202EavoN\u202C',
+            game_name: '\u2066Hades\u2069 II',
+            title: 'one\u0000\u001B two\nthree \u200Ffour\u061C',
+            tags: ['Eng\u200Elish', '\u202E'],
+          }),
+          // Emoji joiners are not direction marks.
+          helixStream({ user_name: '\u200E', title: '\u{1F469}\u200D\u{1F680}' }),
+        ],
+      },
+    }))
+
+    const [first, second] = await getFollowedStreams(account)
+
+    expect(first).toMatchObject({
+      displayName: 'avoN',
+      categoryName: 'Hades II',
+      title: 'one two three four',
+      tags: ['English'],
+    })
+    expect(second).toMatchObject({ displayName: '', title: '\u{1F469}\u200D\u{1F680}' })
+  })
+
+  it.each([null, '', 0, 'yesterday'])('skips a stream whose start is %j', async (startedAt) => {
+    const account = await seedTwitchAccount()
+    helix.on('GET /streams/followed', () => ({
+      body: { data: [helixStream({ started_at: startedAt })] },
+    }))
+    await expect(getFollowedStreams(account)).resolves.toEqual([])
+    expect(reportError).toHaveBeenCalledTimes(1)
   })
 
   it('stops at the page cap even if Twitch keeps returning a cursor', async () => {
@@ -285,6 +347,25 @@ describe('HelixSession', () => {
     expect(helix.calls).toHaveLength(1)
   })
 
+  // The expiry refresh rotates the stored refresh token, so the one in the
+  // account object the session was built from is spent.
+  it('spends the rotated refresh token when a 401 follows an expiry refresh', async () => {
+    const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+    helix.on('POST /raids', ({ authorization }) =>
+      authorization === 'Bearer refreshed-2' ? { body: { data: [] } } : { status: 401, body: {} },
+    )
+    await expect(queueRaid(account, '501')).resolves.toBeUndefined()
+    expect(helix.refreshTokensSent).toEqual(['stored-refresh', 'next-refresh-1'])
+  })
+
+  it('spends the rotated refresh token when validation rejects an expiry refresh', async () => {
+    const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+    helix.invalidTokens.add('refreshed-1')
+    helix.on('POST /raids', () => ({ body: { data: [] } }))
+    await expect(queueRaid(account, '501')).resolves.toBeUndefined()
+    expect(helix.refreshTokensSent).toEqual(['stored-refresh', 'next-refresh-1'])
+  })
+
   it('shares one token across parallel calls, refreshing an expired one once', async () => {
     const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
     helix.on('GET /streams', () => ({ body: { data: [] } }))
@@ -310,5 +391,58 @@ describe('HelixSession', () => {
     await Promise.all([getOwnStream(account, session), getFollowedStreams(account, session)])
 
     expect(helix.refreshes()).toBe(1)
+  })
+  describe('with a time limit', () => {
+    const TIMEOUT_MS = 10_000
+
+    it('gives up on a request Twitch does not answer', async () => {
+      const controller = new AbortController()
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+      const account = await seedTwitchAccount()
+      helix.on('POST /raids', ({ signal }) => {
+        setTimeout(() => controller.abort(new DOMException('', 'TimeoutError')), 0)
+        return new Promise((_resolve, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason)),
+        )
+      })
+      const session = createHelixSession(account, { timeoutMs: TIMEOUT_MS })
+      await expect(queueRaid(account, '501', session)).rejects.toMatchObject({
+        name: 'TimeoutError',
+      })
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(TIMEOUT_MS)
+    })
+
+    const limitedFor = (waitMs: number): void =>
+      helix.on('GET /streams', () => ({
+        status: 429,
+        body: {},
+        headers: { 'Ratelimit-Reset': String((Date.now() + waitMs) / 1000) },
+      }))
+
+    it('does not wait out a 429 that lasts past the limit', async () => {
+      const account = await seedTwitchAccount()
+      limitedFor(TIMEOUT_MS + 5_000)
+      const session = createHelixSession(account, { timeoutMs: TIMEOUT_MS })
+      await expect(getOwnStream(account, session)).rejects.toBeInstanceOf(TwitchRateLimitError)
+      expect(sleep).not.toHaveBeenCalled()
+      expect(helix.calls).toHaveLength(1)
+    })
+
+    it('waits out a short 429 once', async () => {
+      const account = await seedTwitchAccount()
+      limitedFor(TIMEOUT_MS / 2)
+      const session = createHelixSession(account, { timeoutMs: TIMEOUT_MS })
+      await expect(getOwnStream(account, session)).rejects.toBeInstanceOf(TwitchRateLimitError)
+      expect(sleep).toHaveBeenCalledOnce()
+      expect(helix.calls).toHaveLength(2)
+    })
+
+    it('without one, waits as long as Twitch asks and aborts nothing', async () => {
+      const account = await seedTwitchAccount()
+      limitedFor(60_000)
+      await expect(getOwnStream(account)).rejects.toBeInstanceOf(TwitchRateLimitError)
+      expect(sleep).toHaveBeenCalledOnce()
+      expect(helix.calls[0]!.signal).toBeNull()
+    })
   })
 })

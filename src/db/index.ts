@@ -7,7 +7,7 @@ import {
 } from 'mongodb'
 import { env } from '@/env'
 import { createClient } from '@/db/client'
-import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
+import { assertTimeseriesCollections, createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -215,7 +215,8 @@ function isNamespaceExistsError(error: unknown): boolean {
 // check-then-create window where two concurrent callers (parallel vitest
 // workers, simultaneous `just db-indexes` runs) both see "absent" and one
 // crashes — so this creates unconditionally and swallows only
-// NamespaceExists, the server's own "already created" verdict.
+// NamespaceExists, the server's own "already created" verdict. That verdict
+// also covers a plain collection, so the types are checked last.
 export async function ensureTimeseries(): Promise<void> {
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
     try {
@@ -226,4 +227,5 @@ export async function ensureTimeseries(): Promise<void> {
       }
     }
   }
+  await assertTimeseriesCollections(getDb())
 }

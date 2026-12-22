@@ -48,6 +48,9 @@ env:
   - variable: CRON_SECRET
     secret: cron-secret
     availability: [BUILD, RUNTIME]
+  - variable: ANTHROPIC_API_KEY
+    secret: anthropic-api-key
+    availability: [BUILD, RUNTIME]
 
 # NEXT_PUBLIC_APP_URL (the public origin, never localhost) goes in
 # apphosting.production.yaml or the backend settings. Leaving it out of this

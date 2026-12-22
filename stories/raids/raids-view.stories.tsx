@@ -10,7 +10,7 @@ const meta: Meta<typeof RaidsView> = {
     finder: readyFinder(),
     sentences: Promise.resolve({ '9501': 'Your roguelike regulars would settle in quickly here.' }),
     loadedAt: LOADED_AT,
-    startRaid: async () => ({ ok: true }),
+    startRaid: async () => ({ ok: true, startedAt: new Date().toISOString() }),
     cancelRaid: async () => ({ ok: true }),
     dontSuggest: async () => ({ ok: true }),
   },

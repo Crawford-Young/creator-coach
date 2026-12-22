@@ -19,9 +19,16 @@ export interface HelixCall {
   readonly path: string
   readonly query: URLSearchParams
   readonly authorization: string | null
+  readonly signal: AbortSignal | null
 }
 
-export type HelixReply = { readonly status?: number; readonly body?: unknown } | Error
+interface HelixAnswer {
+  readonly status?: number
+  readonly body?: unknown
+  readonly headers?: Readonly<Record<string, string>>
+}
+
+export type HelixReply = HelixAnswer | Error
 
 export type HelixHandler = (call: HelixCall) => HelixReply | Promise<HelixReply>
 
@@ -34,12 +41,15 @@ export interface HelixStub {
   /** Token strings `/validate` rejects with 401. */
   readonly invalidTokens: Set<string>
   readonly refreshes: () => number
+  /** The refresh token each refresh sent, in order. */
+  readonly refreshTokensSent: string[]
 }
 
 export function stubHelix(): HelixStub {
   const handlers = new Map<string, HelixHandler>()
   const calls: HelixCall[] = []
   const invalidTokens = new Set<string>()
+  const refreshTokensSent: string[] = []
   let refreshCount = 0
 
   vi.stubGlobal(
@@ -52,6 +62,7 @@ export function stubHelix(): HelixStub {
       }
       if (input === REFRESH_URL) {
         refreshCount += 1
+        refreshTokensSent.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '')
         return Response.json({
           access_token: `refreshed-${refreshCount}`,
           refresh_token: `next-refresh-${refreshCount}`,
@@ -66,15 +77,17 @@ export function stubHelix(): HelixStub {
         path: url.pathname.replace('/helix', ''),
         query: url.searchParams,
         authorization,
+        signal: init?.signal ?? null,
       }
       calls.push(call)
       const handler = handlers.get(`${call.method} ${call.path}`)
       if (handler === undefined) throw new Error(`no stub for ${call.method} ${call.path}`)
       const reply = await handler(call)
       if (reply instanceof Error) throw reply
+      const answer = { status: reply.status ?? HTTP_OK, headers: { ...reply.headers } }
       return reply.body === undefined
-        ? new Response(null, { status: reply.status ?? HTTP_OK })
-        : Response.json(reply.body, { status: reply.status ?? HTTP_OK })
+        ? new Response(null, answer)
+        : Response.json(reply.body, answer)
     }),
   )
 
@@ -84,6 +97,7 @@ export function stubHelix(): HelixStub {
     on: (route, handler) => void handlers.set(route, handler),
     invalidTokens,
     refreshes: () => refreshCount,
+    refreshTokensSent,
   }
 }
 

@@ -27,7 +27,7 @@ async function renderInShell(finder: RaidFinder): Promise<HTMLElement> {
           finder={finder}
           sentences={Promise.resolve({ '9501': 'Your crowd likes roguelikes.' })}
           loadedAt={LOADED_AT}
-          startRaid={async () => ({ ok: true })}
+          startRaid={async () => ({ ok: true, startedAt: LOADED_AT })}
           cancelRaid={async () => ({ ok: true })}
           dontSuggest={async () => ({ ok: true })}
         />

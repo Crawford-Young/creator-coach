@@ -48,7 +48,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    pnpm install
    ```
 
-3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Production deploys on Vercel do this themselves before `next build`, and a failure stops the deploy. If the database cannot be reached, the deploy goes on after 3 attempts with a warning in the build log, and the next daily ingest creates the missing indexes. On any other database, rerun after an index is added or changed: until then `/content` does a blocking sort (slower, not broken). It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
+3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Production deploys on Vercel do this themselves before `next build`, and a failure stops the deploy. If the database cannot be reached, the deploy goes on after 3 attempts with a warning in the build log, and the next daily ingest creates the missing indexes. On any other database, rerun after an index is added or changed: until then `/content` does a blocking sort (slower, not broken). A time-series collection is different: on every such database, preview included, run this before code that writes `channelSightings` first runs against it. The first write would create it plain, MongoDB cannot convert it, and this script then stops with an error. It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
 
    ```bash
    just db-indexes

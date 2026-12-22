@@ -15,6 +15,7 @@ export default async function RaidsPage(): Promise<React.JSX.Element> {
 
   const now = new Date()
   const finder = await loadRaidFinder(access.account, now)
+  if (finder.status === 'reauth') return <RaidAccessPrompt status="reauth" />
   const candidates = finder.status === 'ready' ? finder.candidates : []
 
   return (

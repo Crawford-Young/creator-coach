@@ -9,6 +9,8 @@ import {
   type HelixSession,
   type LiveStream,
   type OwnStream,
+  TwitchApiError,
+  TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import {
   compareRanked,
@@ -20,11 +22,12 @@ import {
   type CandidateScore,
   type ReasonChip,
 } from '@/lib/raids/score'
+import { PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
 import { reportError } from '@/lib/report-error'
 
+const HTTP_UNAUTHORIZED = 401
 const MAX_LISTED = 100
 // Twitch's countdown is 90 seconds; past this a queued raid has fired or lapsed.
-const PENDING_RAID_WINDOW_MS = 120_000
 
 /** One listed row. Name, title, tags and category are untrusted text. */
 export interface RaidCandidate {
@@ -69,6 +72,11 @@ export interface UnavailableRaidFinder {
 }
 
 export type RaidFinder = ReadyRaidFinder | UnavailableRaidFinder
+
+/** Twitch refused the sign-in, even after a refresh. */
+interface RefusedRaidFinder {
+  readonly status: 'reauth'
+}
 
 interface RaidHistory {
   readonly lastRaidAt: ReadonlyMap<string, Date>
@@ -242,17 +250,29 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   }
 }
 
+function needsSignIn(error: unknown): boolean {
+  return (
+    error instanceof ReauthRequiredError ||
+    error instanceof TwitchValidationError ||
+    (error instanceof TwitchApiError && error.status === HTTP_UNAUTHORIZED)
+  )
+}
+
 /**
  * Live channels ranked for a raid, for an account whose raid scopes the caller
  * has already checked. Never rejects: without your own stream or your follows
- * there is nothing worth ranking, and the result is `unavailable`.
+ * there is nothing worth ranking, and the result is `unavailable`, or `reauth`
+ * when only a new sign-in can help.
  */
-export async function loadRaidFinder(account: PlatformAccountDoc, now: Date): Promise<RaidFinder> {
+export async function loadRaidFinder(
+  account: PlatformAccountDoc,
+  now: Date,
+): Promise<RaidFinder | RefusedRaidFinder> {
   try {
     return await buildFinder(account, now)
   } catch (error) {
     // Already reported where the refresh failed.
     if (!(error instanceof ReauthRequiredError)) reportError(error)
-    return { status: 'unavailable' }
+    return { status: needsSignIn(error) ? 'reauth' : 'unavailable' }
   }
 }

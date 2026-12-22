@@ -200,3 +200,17 @@ describe('compareRanked', () => {
     expect(compareRanked(row(1, 1, '1'), row(1, 1, '1'))).toBe(0)
   })
 })
+
+describe('size wording', () => {
+  it.each([
+    [0.31, 'Smaller than you'],
+    [0.49, 'Smaller than you'],
+    [0.5, 'Similar size to you'],
+    [1.5, 'Similar size to you'],
+    [1.51, 'Bigger than you'],
+  ])('at %s times your viewers says "%s"', (ratio, label) => {
+    const viewers = 1000 * ratio
+    const { chips } = scoreCandidate(channel({ viewers }), { ...OWN, viewers: 1000 }, NOW)
+    expect(chips.find((chip) => chip.kind === 'size')?.label).toBe(label)
+  })
+})

@@ -1,7 +1,9 @@
 // @ts-check
-// The one source of the MongoDB index lists and the time-series collections. Plain .mjs so plain node can import it
-// (scripts/db-indexes.mjs, tests/e2e/start-server.mjs) without TypeScript,
-// @t3-oss/env or Next; src/db/indexes.ts re-exports it for the app and tests.
+// The one source of the MongoDB index lists and the time-series collections.
+// Plain .mjs so plain node can import it (scripts/db-indexes.mjs,
+// tests/e2e/start-server.mjs) without TypeScript, @t3-oss/env or Next.
+// src/db/indexes.ts re-exports what the app and the test setup use:
+// TIMESERIES_COLLECTIONS, assertTimeseriesCollections and createIndexes.
 
 /** @typedef {import('./indexes').IndexSpec} IndexSpec */
 
@@ -25,6 +27,36 @@ export const TIMESERIES_COLLECTIONS = [
     options: { timeseries: { timeField: 'seenAt', metaField: 'meta', granularity: 'hours' } },
   },
 ]
+
+/** Names collections only, so `scripts/db-indexes.mjs` may print its message. */
+export class PlainTimeseriesCollectionError extends Error {
+  /** @param {readonly string[]} names */
+  constructor(names) {
+    super(
+      `${names.join(', ')}: not a time-series collection, and MongoDB cannot convert it. ` +
+        'Something wrote to it before `just db-indexes` ran on this database. ' +
+        'Move its rows out, drop it, then run `just db-indexes` again.',
+    )
+    this.name = 'PlainTimeseriesCollectionError'
+  }
+}
+
+/**
+ * Throws when a collection in TIMESERIES_COLLECTIONS exists as another type,
+ * which an insert into the missing collection causes. MongoDB cannot convert
+ * it, so what happens to its rows is a person's call. Reads only.
+ *
+ * @param {import('mongodb').Db} db
+ * @returns {Promise<void>}
+ */
+export async function assertTimeseriesCollections(db) {
+  const existing = await db.listCollections().toArray()
+  const wrong = TIMESERIES_COLLECTIONS.map(({ name }) => name).filter((name) =>
+    existing.some((found) => found.name === name && found.type !== 'timeseries'),
+  )
+  if (wrong.length === 0) return
+  throw new PlainTimeseriesCollectionError(wrong)
+}
 
 /**
  * A production deploy builds these before its code is live, so a new one must
@@ -82,8 +114,8 @@ export const SUPERSEDED_INDEXES = [
 ]
 
 /**
- * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. Every
- * collection in TIMESERIES_COLLECTIONS must already exist.
+ * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. Every collection in
+ * TIMESERIES_COLLECTIONS must already exist.
  *
  * @param {import('mongodb').Db} db
  * @param {(name: string) => void} [onCreated] called with `collection.indexName`

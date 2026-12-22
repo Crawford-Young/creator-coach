@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { collections } from '@/db'
 import { env } from '@/env'
 import { personaProfileSchema, type PersonaProfile } from '@/lib/persona/schema'
+import { plainText } from '@/lib/plain-text'
+import { FIT_SENTENCE_ROWS } from '@/lib/raids/limits'
 import { reportError } from '@/lib/report-error'
 
 // The fastest current model: this is one short line per row, read once at the
@@ -12,7 +14,6 @@ const FIT_MODEL = 'claude-haiku-5-5'
 // Thinking tokens count against this too, so it sits well above five sentences.
 const FIT_MAX_TOKENS = 2048
 const FIT_TIMEOUT_MS = 10_000
-const MAX_SENTENCES = 5
 
 const CACHE_TTL_MS = 30 * 60_000
 export const FIT_CACHE_LIMIT = 500
@@ -191,7 +192,7 @@ async function writeMissing(
 
   const askedIds = new Set(missing.map((candidate) => candidate.streamId))
   for (const { id, sentence } of await requestSentences(apiKey, buildPrompt(persona, missing))) {
-    const text = truncate(sentence.replace(/\s+/g, ' ').trim(), MAX_SENTENCE)
+    const text = truncate(plainText(sentence), MAX_SENTENCE)
     if (!askedIds.has(id) || text === '') continue
     written.set(id, text)
     writeCache(creatorId, id, text)
@@ -211,7 +212,7 @@ export async function getFitSentences(
 ): Promise<Readonly<Record<string, string>>> {
   const sentences = new Map<string, string>()
   const missing: FitCandidate[] = []
-  for (const candidate of candidates.slice(0, MAX_SENTENCES)) {
+  for (const candidate of candidates.slice(0, FIT_SENTENCE_ROWS)) {
     const cached = readCache(creatorId, candidate.streamId)
     if (cached === undefined) missing.push(candidate)
     else sentences.set(candidate.streamId, cached)

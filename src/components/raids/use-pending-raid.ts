@@ -1,20 +1,24 @@
 import { useEffect, useEffectEvent, useState } from 'react'
-
-// Twitch's countdown is 90 seconds. The server treats a raid as pending for the
-// same two minutes (src/lib/raids/finder.ts and commands.ts).
-const PENDING_RAID_WINDOW_MS = 120_000
+import { PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
 
 export interface QueuedRaid {
   readonly broadcasterId: string
   readonly name: string
-  /** ISO 8601. */
+  /** ISO 8601, the server's clock. */
   readonly startedAt: string
 }
 
 export interface PendingRaidState {
   readonly pending: QueuedRaid | null
-  readonly queue: (raid: Omit<QueuedRaid, 'startedAt'>) => void
+  /** Twitch has a raid, and this page can't tell which one. */
+  readonly hasUnknownRaid: boolean
+  readonly queue: (raid: QueuedRaid) => void
+  readonly markUnknown: () => void
   readonly settle: () => void
+}
+
+function raidKey(raid: QueuedRaid): string {
+  return `${raid.broadcasterId}@${raid.startedAt}`
 }
 
 /**
@@ -22,16 +26,23 @@ export interface PendingRaidState {
  * load. A click wins, because a load can be older than it. For the same reason a
  * raid that was canceled or ran out stays gone when a load still lists it.
  */
-export function usePendingRaid(loaded: QueuedRaid | null, onExpire: () => void): PendingRaidState {
+export function usePendingRaid(
+  loaded: QueuedRaid | null,
+  loadedAt: string,
+  onExpire: () => void,
+): PendingRaidState {
   const [queued, setQueued] = useState<QueuedRaid | null>(null)
-  const [settledId, setSettledId] = useState<string | null>(null)
+  const [settledKey, setSettledKey] = useState<string | null>(null)
+  const [isUnknown, setIsUnknown] = useState(false)
 
-  const pending = queued ?? (loaded?.broadcasterId === settledId ? null : loaded)
+  const pending = queued ?? (loaded && raidKey(loaded) !== settledKey ? loaded : null)
+  const hasUnknownRaid = isUnknown && pending === null
   const startedAt = pending?.startedAt
 
   function settle(): void {
     setQueued(null)
-    setSettledId(pending?.broadcasterId ?? null)
+    setIsUnknown(false)
+    if (pending) setSettledKey(raidKey(pending))
   }
 
   const expire = useEffectEvent(() => {
@@ -41,18 +52,26 @@ export function usePendingRaid(loaded: QueuedRaid | null, onExpire: () => void):
 
   useEffect(() => {
     if (startedAt === undefined) return undefined
-    const remainingMs = Date.parse(startedAt) + PENDING_RAID_WINDOW_MS - Date.now()
-    // The cap is for a device clock that runs behind the server's.
-    const timer = setTimeout(expire, Math.min(remainingMs, PENDING_RAID_WINDOW_MS))
+    // Both times are the server's, so a wrong device clock can't hide Cancel.
+    const ageMs = Math.max(0, Date.parse(loadedAt) - Date.parse(startedAt))
+    const timer = setTimeout(expire, PENDING_RAID_WINDOW_MS - ageMs)
     return () => clearTimeout(timer)
-  }, [startedAt])
+  }, [startedAt, loadedAt])
+
+  useEffect(() => {
+    if (!hasUnknownRaid) return undefined
+    const timer = setTimeout(expire, PENDING_RAID_WINDOW_MS)
+    return () => clearTimeout(timer)
+  }, [hasUnknownRaid])
 
   return {
     pending,
+    hasUnknownRaid,
     queue: (raid) => {
-      setSettledId(null)
-      setQueued({ ...raid, startedAt: new Date().toISOString() })
+      setIsUnknown(false)
+      setQueued(raid)
     },
+    markUnknown: () => setIsUnknown(true),
     settle,
   }
 }

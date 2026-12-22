@@ -9,13 +9,17 @@ import {
   queueRaid,
   TwitchApiError,
   TwitchRateLimitError,
+  TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import { loadRaidAccess } from '@/lib/raids/access'
+import { PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
 import {
   cancelErrorForStatus,
   startErrorForStatus,
+  type RaidActionFailure,
   type RaidActionResult,
   type RaidErrorCode,
+  type RaidStartResult,
 } from '@/lib/raids/messages'
 import { reportError } from '@/lib/report-error'
 
@@ -24,18 +28,18 @@ import { reportError } from '@/lib/report-error'
 
 const SECOND_MS = 1000
 const CLAIM_LEASE_MS = 15 * SECOND_MS
-// Twitch's countdown is 90 seconds, so past this a raid has fired or is gone.
-const PENDING_RAID_MS = 120 * SECOND_MS
+// Below the lease, so no raid request goes out after another click can claim.
+const COMMAND_TIMEOUT_MS = 10 * SECOND_MS
 const HTTP_UNAUTHORIZED = 401
 
 const OK: RaidActionResult = { ok: true }
 
-function failure(code: RaidErrorCode): RaidActionResult {
+function failure(code: RaidErrorCode): RaidActionFailure {
   return { ok: false, code }
 }
 
 function pendingRaidCutoff(): Date {
-  return new Date(Date.now() - PENDING_RAID_MS)
+  return new Date(Date.now() - PENDING_RAID_WINDOW_MS)
 }
 
 /**
@@ -49,7 +53,7 @@ function codeForError(
 ): RaidErrorCode {
   // Already reported where the refresh failed.
   if (error instanceof ReauthRequiredError) return 'reauth'
-  if (error instanceof TwitchRateLimitError) return 'rate_limited'
+  if (error instanceof TwitchRateLimitError) return 'read_limited'
   if (error instanceof TwitchApiError) {
     const code = error.status === HTTP_UNAUTHORIZED ? 'reauth' : codeForStatus(error.status)
     // A 401 here outlived a forced refresh, so it is worth seeing.
@@ -57,7 +61,7 @@ function codeForError(
     return code
   }
   reportError(error)
-  return 'failed'
+  return error instanceof TwitchValidationError ? 'reauth' : 'failed'
 }
 
 /** For writes that follow Twitch's answer: losing one must not turn that answer into an error. */
@@ -95,22 +99,22 @@ async function releaseRaid(account: PlatformAccountDoc, claimedAt: Date): Promis
   )
 }
 
-async function hasPendingRaidTo(creatorId: string, toBroadcasterId: string): Promise<boolean> {
+async function pendingRaidStart(creatorId: string, toBroadcasterId: string): Promise<Date | null> {
   const row = await collections().raidLog.findOne({
     creatorId,
     toBroadcasterId,
     startedAt: { $gte: pendingRaidCutoff() },
     canceledAt: { $exists: false },
   })
-  return row !== null
+  return row && row.startedAt
 }
 
 async function raidLiveTarget(
   account: PlatformAccountDoc,
   toBroadcasterId: string,
-): Promise<RaidActionResult> {
+): Promise<RaidStartResult> {
   const { creatorId } = account
-  const session = createHelixSession(account)
+  const session = createHelixSession(account, { timeoutMs: COMMAND_TIMEOUT_MS })
   const [own, [target]] = await Promise.all([
     getOwnStream(account, session),
     getStreamsByUserIds(account, [toBroadcasterId], session),
@@ -123,11 +127,12 @@ async function raidLiveTarget(
   } catch (error) {
     const code = codeForError(error, startErrorForStatus)
     // The raid Twitch already has is this one: a repeat click, not a conflict.
-    if (code === 'already_raiding' && (await hasPendingRaidTo(creatorId, toBroadcasterId))) {
-      return OK
-    }
-    return failure(code)
+    const queuedAt =
+      code === 'already_raiding' ? await pendingRaidStart(creatorId, toBroadcasterId) : null
+    return queuedAt ? { ok: true, startedAt: queuedAt.toISOString() } : failure(code)
   }
+
+  const startedAt = new Date()
 
   await reportFailure(
     collections().raidLog.insertOne({
@@ -136,16 +141,16 @@ async function raidLiveTarget(
       toBroadcasterId,
       toLogin: target.login,
       viewersAtStart: own.viewerCount,
-      startedAt: new Date(),
+      startedAt,
     }),
   )
-  return OK
+  return { ok: true, startedAt: startedAt.toISOString() }
 }
 
 export async function startRaidFor(
   creatorId: string,
   toBroadcasterId: string,
-): Promise<RaidActionResult> {
+): Promise<RaidStartResult> {
   const access = await loadRaidAccess(creatorId)
   if (access.status !== 'ready') return failure(access.status)
   const { account } = access
@@ -171,8 +176,9 @@ export async function cancelRaidFor(creatorId: string): Promise<RaidActionResult
   const access = await loadRaidAccess(creatorId)
   if (access.status !== 'ready') return failure(access.status)
 
+  const { account } = access
   try {
-    await cancelPendingRaid(access.account)
+    await cancelPendingRaid(account, createHelixSession(account, { timeoutMs: COMMAND_TIMEOUT_MS }))
   } catch (error) {
     const code = codeForError(error, cancelErrorForStatus)
     // A second click on Cancel finds nothing left to cancel.

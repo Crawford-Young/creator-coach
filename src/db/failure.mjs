@@ -4,6 +4,7 @@
 // (scripts/db-indexes.mjs, scripts/deploy-indexes.mjs) and the app both use it.
 
 import { MongoNetworkError, MongoServerSelectionError } from 'mongodb'
+import { PlainTimeseriesCollectionError } from './index-specs.mjs'
 
 /** How scripts/db-indexes.mjs tells the deploy step that it never got an answer. */
 export const UNREACHABLE_EXIT_CODE = 75
@@ -89,13 +90,15 @@ export function isUnreachable(error, answered = new Set()) {
  * What went wrong, without the driver's message: that can name the hosts, or
  * hold the stored values that break a unique index. The codes of the errors
  * behind it follow in brackets, or, when no server gave one, what the driver
- * took the servers for: that tells a silent server from a missing primary.
+ * took the servers for: that tells a silent server from a missing primary. Our
+ * own error is safe to print, and says what to do.
  *
  * @param {unknown} error
  * @returns {string}
  */
 export function describeError(error) {
   if (!(error instanceof Error)) return 'unknown error'
+  if (error instanceof PlainTimeseriesCollectionError) return error.message
   const { codeName } = /** @type {{ codeName?: unknown }} */ (error)
   const causes = new Set(causesOf(error).map(codeOf))
   causes.delete(undefined)

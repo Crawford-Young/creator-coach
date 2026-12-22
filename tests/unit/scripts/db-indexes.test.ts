@@ -156,6 +156,31 @@ describe('scripts/db-indexes.mjs', () => {
       ['_id_', NEW_READ_INDEX, 'platform_1_externalId_1'].sort(),
     )
   })
+
+  // An insert that ran before this script creates the collection plain, and
+  // MongoDB cannot turn a plain collection into a time-series one.
+  it('stops with an error, and changes nothing, when a time-series collection is plain', async () => {
+    const sighting = {
+      seenAt: new Date(),
+      meta: { creatorId: 'c', broadcasterId: '1' },
+      viewers: 3,
+    }
+    await db.collection('channelSightings').insertOne(sighting)
+    await db.collection('contentItems').createIndex({ creatorId: 1, publishedAt: -1 })
+    const indexesBefore = await contentIndexNames()
+
+    const { code, output } = await run(SCRIPT, {})
+
+    expect(code).toBe(1)
+    expect(output).toMatch(
+      /^Failed to update indexes while checking the time-series collections: channelSightings: not a time-series collection/,
+    )
+    expect(output).not.toContain('created')
+    const names = (await db.listCollections().toArray()).map(({ name, type }) => `${name}:${type}`)
+    expect(names.sort()).toEqual(['channelSightings:collection', 'contentItems:collection'])
+    expect(await db.collection('channelSightings').countDocuments()).toBe(1)
+    expect(await contentIndexNames()).toEqual(indexesBefore)
+  })
 })
 
 describe('scripts/db-indexes.mjs, when it fails', () => {
@@ -215,15 +240,6 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     expect(output).toContain(
       'while building indexes, before the first one: not finished within 3 s. The database answered',
     )
-  })
-
-  it('stops at a metricSnapshots that is not a time-series collection', async () => {
-    await db.createCollection('metricSnapshots')
-
-    const { code, output } = await run(SCRIPT, {})
-
-    expect(code).toBe(1)
-    expect(output).toContain('while checking that metricSnapshots is a time-series collection')
   })
 
   it.each([
@@ -351,7 +367,10 @@ describe('scripts/deploy-indexes.mjs', () => {
     it('a plain metricSnapshots', async () => {
       await db.createCollection('metricSnapshots')
 
-      await expectFailedBuild(process.env.MONGODB_URI!, 'is a time-series collection: Error')
+      await expectFailedBuild(
+        process.env.MONGODB_URI!,
+        'metricSnapshots: not a time-series collection',
+      )
     })
 
     it('duplicate keys on a unique index', async () => {

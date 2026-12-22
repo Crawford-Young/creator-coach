@@ -3,7 +3,11 @@ import { randomUUID } from 'node:crypto'
 import type { Db } from 'mongodb'
 import { describe, expect, it } from 'vitest'
 import { getClient } from '@/db'
-import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/index-specs.mjs'
+import {
+  assertTimeseriesCollections,
+  createIndexes,
+  TIMESERIES_COLLECTIONS,
+} from '@/db/index-specs.mjs'
 
 async function createTimeseries(db: Db): Promise<void> {
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
@@ -61,6 +65,25 @@ describe('index specs', () => {
     await createIndexes(db)
 
     expect(await db.collection('contentItems').indexExists(superseded)).toBe(true)
+    await db.dropDatabase()
+  })
+  it('accepts collections that are missing or time-series', async () => {
+    const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
+    await expect(assertTimeseriesCollections(db)).resolves.toBeUndefined()
+
+    await createTimeseries(db)
+
+    await expect(assertTimeseriesCollections(db)).resolves.toBeUndefined()
+    await db.dropDatabase()
+  })
+
+  it('names every collection that exists plain', async () => {
+    const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
+    for (const { name } of TIMESERIES_COLLECTIONS) await db.createCollection(name)
+
+    await expect(assertTimeseriesCollections(db)).rejects.toThrow(
+      /^metricSnapshots, channelSightings: not a time-series collection/,
+    )
     await db.dropDatabase()
   })
 })
