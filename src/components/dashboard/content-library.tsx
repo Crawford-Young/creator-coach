@@ -48,7 +48,14 @@ function FilterNav({ label, filter, options, active, params }: FilterNavProps): 
       {options.map((option) => {
         const current = option.value === active
         return (
-          <Button key={option.label} asChild size="sm" variant={current ? 'secondary' : 'ghost'}>
+          <Button
+            key={option.label}
+            asChild
+            size="sm"
+            variant={current ? 'secondary' : 'ghost'}
+            // The ghost hover is solid emerald, louder than the selected option.
+            className={current ? undefined : 'hover:bg-item-hover hover:text-foreground'}
+          >
             <Link
               href={filterHref(filter, option.value, params)}
               aria-current={current ? 'page' : undefined}

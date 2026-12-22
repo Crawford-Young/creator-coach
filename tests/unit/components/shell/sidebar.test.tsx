@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { AppSidebar } from '@/components/shell/sidebar'
 
 const pathname = vi.hoisted(() => ({ current: '/' }))
@@ -7,6 +8,20 @@ const pathname = vi.hoisted(() => ({ current: '/' }))
 vi.mock('next/navigation', () => ({
   usePathname: () => pathname.current,
 }))
+
+const signOut = vi.hoisted(() => vi.fn())
+
+vi.mock('next-auth/react', () => ({ signOut }))
+
+const toastError = vi.hoisted(() => vi.fn())
+
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
+
+afterEach(() => {
+  localStorage.clear()
+  signOut.mockReset()
+  toastError.mockReset()
+})
 
 describe('AppSidebar', () => {
   it('renders Overview and Content nav links pointing at their routes', () => {
@@ -57,5 +72,39 @@ describe('AppSidebar', () => {
     render(<AppSidebar />)
 
     expect(screen.getByRole('link', { name: /content/i })).not.toHaveAttribute('aria-current')
+  })
+
+  it('names a collapsed item in a tooltip, and leaves an expanded one alone', async () => {
+    pathname.current = '/'
+    const user = userEvent.setup()
+    render(<AppSidebar />)
+
+    await user.hover(screen.getByRole('link', { name: /content/i }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    await user.hover(screen.getByRole('link', { name: /content/i }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Content')
+  })
+
+  it('signs out to the sign-in page', async () => {
+    const user = userEvent.setup()
+    render(<AppSidebar />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(signOut).toHaveBeenCalledWith({ redirectTo: '/signin' })
+  })
+
+  it('says so when signing out fails, rather than looking signed out', async () => {
+    signOut.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const user = userEvent.setup()
+    render(<AppSidebar />)
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(toastError).toHaveBeenCalledWith(
+      'Could not sign out. You are still signed in. Try again.',
+    )
   })
 })
