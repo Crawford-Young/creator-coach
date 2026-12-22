@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 import { seedSession, seedCreator, seedPersona, findPersonaProfile, wipe } from './helpers/seed'
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
@@ -132,20 +132,26 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
-test('axe: anon sign-in page has zero violations', async ({ page }) => {
-  await page.goto('/')
-  const results = await new AxeBuilder({ page }).analyze()
-  expect(results.violations).toEqual([])
-})
+for (const theme of THEMES) {
+  test(`axe: anon sign-in page has zero violations in the ${theme} theme`, async ({ page }) => {
+    await preferTheme(page, theme)
 
-test('axe: authed onboarding wizard has zero violations', async ({ page, context }) => {
-  const { sessionToken, userId } = await seedSession()
-  await seedCreator(userId)
-  await authenticate(context, sessionToken)
+    await page.goto('/signin')
+    await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
 
-  await page.goto('/onboarding')
-  await expect(page.getByLabel('Main draw')).toBeVisible()
+  test(`axe: authed onboarding wizard has zero violations in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    const { sessionToken, userId } = await seedSession()
+    await seedCreator(userId)
+    await authenticate(context, sessionToken)
+    await preferTheme(page, theme)
 
-  const results = await new AxeBuilder({ page }).analyze()
-  expect(results.violations).toEqual([])
-})
+    await page.goto('/onboarding')
+    await expect(page.getByLabel('Main draw')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+}

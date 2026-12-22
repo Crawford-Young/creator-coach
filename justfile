@@ -22,7 +22,7 @@ lint:
 typecheck:
     pnpm tsc --noEmit
 
-check: lint typecheck test e2e
+check: lint typecheck test build-check e2e
 
 db-indexes:
     node --env-file=.env scripts/db-indexes.mjs
@@ -33,7 +33,8 @@ migrate-youtube-types:
 # Alias kept for the owner's existing to-do; runs the same script.
 migrate-shorts: migrate-youtube-types
 
-# next build with the same placeholder env tests/e2e/start-server.mjs injects, so env validation
-# passes without a .env. Placeholders only; no real secrets. TOKEN_ENC_KEY is 32 bytes of 0x01, base64.
+# next build with the placeholder env tests/e2e/start-server.mjs also reads, so env validation
+# passes without a .env. Sourced values beat the shell's and .env's, and so does the empty
+# SKIP_ENV_VALIDATION, so validation always runs (unset would let .env turn it off).
 build-check:
-    MONGODB_URI=mongodb://127.0.0.1:27097 MONGODB_DB=creator-coach-build AUTH_TWITCH_ID=build-placeholder-client-id AUTH_TWITCH_SECRET=build-placeholder-client-secret AUTH_GOOGLE_ID=build-placeholder-google-client-id AUTH_GOOGLE_SECRET=build-placeholder-google-client-secret AUTH_SECRET=build-placeholder-secret-not-production TOKEN_ENC_KEY=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= CRON_SECRET=build-placeholder-cron-secret NEXT_PUBLIC_APP_URL=http://localhost:3000 pnpm build
+    set -a && . ./tests/placeholder.env && set +a && SKIP_ENV_VALIDATION= MONGODB_DB=creator-coach-build pnpm build

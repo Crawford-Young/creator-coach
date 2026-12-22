@@ -74,16 +74,17 @@ interface ItemListMatchStage {
 // P-14: `views` on a YouTube channel-scope snapshot has two writers with
 // opposite meanings that share one day+platform bucket with no
 // discriminator — youtubeConnector.syncChannel writes a CUMULATIVE lifetime
-// total at a real wall-clock capturedAt; the (now-retired) Analytics
-// backfill wrote that DAY's own views, stamped at exact UTC midnight
-// (youtube-backfill.ts: `new Date(`${dayKey}T00:00:00.000Z`)`).
+// total at a real wall-clock capturedAt; an earlier version of the Analytics
+// backfill (which no longer writes `views`) wrote that DAY's own views,
+// stamped at exact UTC midnight (youtube-analytics.ts:
+// `new Date(`${dayKey}T00:00:00.000Z`)`).
 // METRIC_KINDS classifies `views` 'point' (last-minus-first), true only of
 // the connector's meaning — a stored backfill row's `views` would corrupt
 // that math. A migration to strip it from storage is impossible (time-series
 // collections reject $unset on a measurement field — server error 72), so
 // this strips it at READ time instead: a row is backfill-origin when its
 // platform is youtube, its scope is channel, and its capturedAt is exactly
-// UTC midnight — the one stamp only that writer ever produces. `$$REMOVE`
+// UTC midnight, a stamp only the analytics paths produce. `$$REMOVE`
 // drops the field entirely rather than nulling it; item-scope rows (any
 // platform) and non-midnight channel rows are untouched by the $eq guards.
 const IS_BACKFILL_ORIGIN_YOUTUBE_VIEWS: Record<string, unknown> = {
@@ -221,8 +222,8 @@ function utcDayStart(instant: Date): Date {
 /**
  * Phase 1: each listed item's last capture instant. A $group on meta fields
  * with $max of the time field runs on bucket summaries without unpacking a
- * measurement, and the metricSnapshots item index (src/db/indexes.ts) limits
- * it to the listed items' buckets. Exported so tests can explain() the plan.
+ * measurement, and the metricSnapshots item index (src/db/index-specs.mjs)
+ * limits it to the listed items' buckets. Exported so tests can explain() the plan.
  */
 export function lastCaptureStages(creatorId: string, items: readonly ItemRef[]): Document[] {
   const idsByPlatform = new Map<Platform, string[]>()

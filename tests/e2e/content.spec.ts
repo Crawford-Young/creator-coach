@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import {
   seedContentItem,
@@ -9,13 +8,13 @@ import {
   seedSession,
   wipe,
 } from './helpers/seed'
+import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 3
 // First navigation pays the dev-mode compile of the content module graph.
 const FILE_TIMEOUT_MS = 60_000
-const THEMES = ['dark', 'light'] as const
 
 async function authenticate(context: BrowserContext, sessionToken: string): Promise<void> {
   await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
@@ -127,10 +126,9 @@ test('a platform filter narrows the table and an unknown sort falls back', async
 for (const theme of THEMES) {
   test(`content page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedLibrary(context)
-    await page.addInitScript((value) => window.localStorage.setItem('theme', value), theme)
+    await preferTheme(page, theme)
 
     await page.goto('/content')
-    await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
     await expect(page.getByRole('table')).toBeVisible()
     // The sr-only caption must not escape the shell's scroller.
     const { scrollHeight, innerHeight } = await page.evaluate(() => ({
@@ -139,7 +137,6 @@ for (const theme of THEMES) {
     }))
     expect(scrollHeight).toBe(innerHeight)
 
-    const results = await new AxeBuilder({ page }).analyze()
-    expect(results.violations.map((violation) => violation.id)).toEqual([])
+    await expectNoAxeViolations(page, theme)
   })
 }

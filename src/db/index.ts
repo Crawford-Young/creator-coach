@@ -1,6 +1,6 @@
 import { MongoClient, MongoServerError, type Db, type Collection, type ObjectId } from 'mongodb'
 import { env } from '@/env'
-import { createIndexes } from '@/db/indexes'
+import { createIndexes, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 export interface CreatorDoc {
@@ -144,7 +144,6 @@ export async function ensureIndexes(): Promise<void> {
   await createIndexes(getDb())
 }
 
-const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'
 const NAMESPACE_EXISTS_ERROR_CODE = 48
 
 function isNamespaceExistsError(error: unknown): boolean {
@@ -159,13 +158,7 @@ function isNamespaceExistsError(error: unknown): boolean {
 // NamespaceExists, the server's own "already created" verdict.
 export async function ensureTimeseries(): Promise<void> {
   try {
-    await getDb().createCollection(METRIC_SNAPSHOTS_COLLECTION, {
-      timeseries: {
-        timeField: 'capturedAt',
-        metaField: 'meta',
-        granularity: 'hours',
-      },
-    })
+    await getDb().createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
   } catch (error) {
     if (!isNamespaceExistsError(error)) {
       throw error

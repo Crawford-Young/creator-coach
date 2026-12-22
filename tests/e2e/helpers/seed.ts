@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { MongoClient, ObjectId, type Db } from 'mongodb'
+import type { PlatformAccountStatus } from '@/db'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
 const E2E_MONGO_URI = 'mongodb://127.0.0.1:27097'
@@ -116,6 +117,7 @@ export async function seedPlatformAccount(
   creatorId: string,
   platform: 'twitch' | 'youtube',
   handle: string,
+  status: PlatformAccountStatus = 'active',
 ): Promise<void> {
   const database = await db()
   await database.collection('platformAccounts').insertOne({
@@ -126,7 +128,7 @@ export async function seedPlatformAccount(
     handle,
     accessToken: PLACEHOLDER_TOKEN,
     scopes: [],
-    status: 'active',
+    status,
     linkedAt: new Date(),
   })
 }
@@ -206,20 +208,12 @@ const SEEDED_COLLECTIONS = [
   'personaProfiles',
   'platformAccounts',
   'contentItems',
+  'metricSnapshots',
 ]
 
+// Empties rather than drops, so the collections keep the indexes and the
+// time-series shape start-server.mjs gave them.
 export async function wipe(): Promise<void> {
   const database = await db()
-  await Promise.all(
-    SEEDED_COLLECTIONS.map(async (name) => {
-      try {
-        await database.collection(name).drop()
-      } catch {
-        // collection doesn't exist yet — nothing to drop
-      }
-    }),
-  )
-  // Time-series collection: empty it rather than drop it, so it keeps its
-  // time-series shape for the next insert.
-  await database.collection('metricSnapshots').deleteMany({})
+  await Promise.all(SEEDED_COLLECTIONS.map((name) => database.collection(name).deleteMany({})))
 }
