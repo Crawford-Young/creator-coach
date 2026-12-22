@@ -184,6 +184,7 @@ test('an unknown, malformed or foreign item id is a 404', async ({ page, context
   for (const path of ['/content/64b000000000000000000001', '/content/not-an-id', foreign]) {
     const response = await page.goto(path)
     expect(response?.status(), path).toBe(NOT_FOUND_STATUS)
+    await expect(page).toHaveTitle('Item not found | Creator Coach')
     // Nowhere in the page, its title and metadata included.
     expect(await response?.text(), path).not.toContain('Someone else')
     await expect(page.getByRole('heading', { level: 1, name: 'Someone else’s video' })).toHaveCount(
