@@ -27,18 +27,19 @@
   --accent-foreground: hsl(240 5.9% 10%);
   --destructive: hsl(0 84.2% 60.2%);
   --destructive-foreground: hsl(0 0% 98%);
-  /* Status tokens. @crawfordyoung/ui's Alert and FormMessage color their text
-     with text-<token>-text, so each -text value carries the AA burden alone.
-     The design system's flat --warning #f59e0b is ~2.2:1 on white; these are
-     the theme-aware steps (amber/green/sky 700 light, 400 dark) that clear
-     4.5:1 on both surfaces. --destructive is a fill, too dark for text in dark
-     mode, so its text step has its own value. */
+  /* Text tokens. @crawfordyoung/ui colors status text with text-<token>-text,
+     often on a 10% tint of the same status color (Alert), so each light -text
+     step is dark enough to clear 4.5:1 on that tint as well as on the page.
+     The --warning and --success fills clear it on the page only.
+     --destructive is a fill, too pale for text in light mode and too dark for
+     it in dark mode. */
   --warning: hsl(26 90% 37%);
   --success: hsl(142 72% 29%);
   --info: hsl(201 96% 32%);
+  --accent-text: var(--accent-foreground);
   --destructive-text: hsl(0 74% 42%);
-  --warning-text: var(--warning);
-  --success-text: var(--success);
+  --warning-text: hsl(26 90% 34%);
+  --success-text: hsl(142 72% 26%);
   --info-text: var(--info);
   --border: hsl(240 5.9% 90%);
   --input: hsl(240 5.9% 90%);
@@ -70,6 +71,7 @@
   --warning: hsl(43 96% 56%);
   --success: hsl(142 69% 58%);
   --info: hsl(198 93% 60%);
+  --accent-text: var(--accent-foreground);
   --destructive-text: hsl(0 91% 71%);
   --warning-text: var(--warning);
   --success-text: var(--success);
@@ -110,6 +112,7 @@
   --color-success: var(--success);
   --color-info: var(--info);
 
+  --color-accent-text: var(--accent-text);
   --color-destructive-text: var(--destructive-text);
   --color-warning-text: var(--warning-text);
   --color-success-text: var(--success-text);
