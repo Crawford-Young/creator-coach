@@ -5,7 +5,7 @@ export const WILDCARD_MAX = 10
 const WILDCARD_DEFAULT = '5'
 
 /** `list` is one line split on commas; `lines` is one entry per line, so an entry can hold a comma. */
-type FieldType = 'text' | 'number' | 'list' | 'lines'
+type FieldType = 'text' | 'number' | 'list' | 'lines' | 'timezone'
 
 export interface PersonaFormState {
   readonly mainDraw: string
@@ -146,9 +146,9 @@ export const CHAPTERS: readonly ChapterDef[] = [
           {
             key: 'timezone',
             label: 'Timezone',
-            type: 'text',
+            type: 'timezone',
             required: true,
-            hint: 'For example Europe/London.',
+            hint: 'The zone your schedule is in.',
           },
           { key: 'weeklySchedule', label: 'Weekly schedule', type: 'text', required: true },
           {

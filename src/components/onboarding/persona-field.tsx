@@ -10,6 +10,7 @@ import {
   Textarea,
 } from '@/lib/ui'
 import { cn } from '@/lib/utils'
+import { TimezoneSelect } from './timezone-select'
 import { WILDCARD_MAX, WILDCARD_MIN, type FieldDef, type FieldKey } from './persona-fields'
 
 const LINES_ROWS = 3
@@ -47,7 +48,9 @@ export function PersonaField({
         {!field.required && <span className="font-normal text-muted-foreground"> (optional)</span>}
       </FormLabel>
       <FormControl>
-        {field.type === 'lines' ? (
+        {field.type === 'timezone' ? (
+          <TimezoneSelect {...control} onValueChange={(zone) => onChange(field.key, zone)} />
+        ) : field.type === 'lines' ? (
           <Textarea
             {...control}
             rows={LINES_ROWS}
