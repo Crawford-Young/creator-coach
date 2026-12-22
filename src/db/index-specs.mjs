@@ -6,6 +6,9 @@
 
 /** @typedef {import('./indexes').IndexSpec} IndexSpec */
 
+/** The database when MONGODB_DB is unset, for the app and the index script. */
+export const DEFAULT_DB_NAME = 'creator-coach'
+
 export const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'
 
 /** @type {import('mongodb').CreateCollectionOptions} */
@@ -49,7 +52,9 @@ export const NON_UNIQUE_INDEXES = [
 /**
  * Indexes an earlier version of the lists above built and a later one
  * replaced, by server name. Only scripts/db-indexes.mjs drops them, after
- * building their replacements; the app never drops an index.
+ * building their replacements; the app never drops an index. A production
+ * deploy drops them before its code is live, so a replacement must also serve
+ * the reads of the version it replaces.
  *
  * @type {readonly { readonly collection: string, readonly name: string }[]}
  */
