@@ -25,7 +25,7 @@ export interface SeededSession {
 // - `format.from(session)` calls `session.userId.toHexString()` when converting the
 //   read doc to the plain session object — this REQUIRES userId to be a BSON ObjectId
 //   instance; a stored hex string would throw at that call.
-// (verified: node_modules/.pnpm/@auth+mongodb-adapter@3.11.3_mongodb@6.21.0/node_modules/@auth/mongodb-adapter/index.js:85-89)
+// (verified: node_modules/.pnpm/@auth+mongodb-adapter@3.11.3_mongodb@7.10.0/node_modules/@auth/mongodb-adapter/index.js:85-89)
 export async function seedSession(): Promise<SeededSession> {
   const database = await db()
   const userObjectId = new ObjectId()

@@ -5,16 +5,9 @@
 #
 # cross-spawn: transitive via eslint (^7.0.6). GHSA-ghv9-86vm-4v8m (critical) patched at
 # 7.1.0. Pin inside eslint's ^7 range. Drop when eslint's cross-spawn range floors at >=7.1.0.
-#
-# cmdk (peer of @crawfordyoung/ui, in the client bundle): held at the Radix
-# versions main already ships. Any real bump makes pnpm re-resolve cmdk's
-# ranges to dialog 1.3.1 / primitive 2.2.0, which changes rendered UI code.
-# Drop both pins together with the held @crawfordyoung/ui bump.
 overrides:
   fast-uri: 3.1.9
   cross-spawn: 7.1.2
-  'cmdk>@radix-ui/react-dialog': 1.1.23
-  'cmdk>@radix-ui/react-primitive': 2.1.10
 
 allowBuilds:
   esbuild: true
