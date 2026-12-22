@@ -1,60 +1,91 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getProviders, signIn } from 'next-auth/react'
-import { Button, Spinner } from '@/lib/ui'
+import { Button, type ButtonProps } from '@/lib/ui'
+import { cn } from '@/lib/utils'
 
 const SIGNIN_REDIRECT = '/'
+// The page cannot see the visitor press Stop, so the button frees itself.
+const RETRY_AFTER_MS = 10_000
 
-type SigninStatus = 'idle' | 'pending' | 'failed'
+type SigninStatus = 'idle' | 'pending' | 'slow' | 'failed'
 
-export function SigninButton(): React.JSX.Element {
+const PROBLEM: Partial<Readonly<Record<SigninStatus, string>>> = {
+  slow: 'Twitch has not opened yet. Try again if nothing happens.',
+  failed: 'Could not start the sign-in. Check your connection, then try again.',
+}
+
+interface SigninButtonProps {
+  readonly label?: string
+  readonly variant?: ButtonProps['variant']
+  readonly className?: string
+}
+
+export function SigninButton({
+  label = 'Continue with Twitch',
+  variant,
+  className,
+}: SigninButtonProps): React.JSX.Element {
   const [status, setStatus] = useState<SigninStatus>('idle')
   // State only updates on the next render; a double click is faster than that.
   const started = useRef(false)
+  // A slow attempt must not undo the one that replaced it.
+  const latestAttempt = useRef(0)
+  const isPending = status === 'pending'
+
+  const finish = useCallback((outcome: SigninStatus): void => {
+    started.current = false
+    setStatus(outcome)
+  }, [])
 
   useEffect(() => {
     // Back from Twitch can restore this page as it was left: pending.
     function handlePageShow(event: PageTransitionEvent): void {
-      if (!event.persisted) return
-      started.current = false
-      setStatus('idle')
+      if (event.persisted) finish('idle')
     }
     window.addEventListener('pageshow', handlePageShow)
     return () => window.removeEventListener('pageshow', handlePageShow)
-  }, [])
+  }, [finish])
+
+  useEffect(() => {
+    if (!isPending) return
+    const timer = setTimeout(() => finish('slow'), RETRY_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [isPending, finish])
 
   async function handleSignIn(): Promise<void> {
     if (started.current) return
     started.current = true
     setStatus('pending')
+    const attempt = (latestAttempt.current += 1)
     try {
       // Without this, signIn() leaves the page when our server does not answer.
-      if (!(await getProviders())) throw new Error('Auth.js did not answer')
+      const providers = await getProviders()
+      if (attempt !== latestAttempt.current) return
+      if (!providers) throw new Error('Auth.js did not answer')
       // Resolves as the browser starts to leave, so the button stays pending.
       await signIn('twitch', { redirectTo: SIGNIN_REDIRECT })
     } catch {
-      started.current = false
-      setStatus('failed')
+      if (attempt === latestAttempt.current) finish('failed')
     }
   }
 
-  const isPending = status === 'pending'
   return (
     <>
-      {/* aria-disabled, not disabled: a disabled button drops keyboard focus. */}
       <Button
         type="button"
+        variant={variant}
         onClick={handleSignIn}
+        // Not `disabled`, which would drop keyboard focus and fade the label.
         aria-disabled={isPending}
-        className="min-w-48 aria-disabled:cursor-progress"
+        className={cn('aria-disabled:cursor-default pointer-coarse:min-h-11', className)}
       >
-        {isPending && <Spinner size="sm" aria-hidden="true" />}
-        {isPending ? 'Opening Twitch' : 'Continue with Twitch'}
+        {isPending ? 'Opening Twitch…' : label}
       </Button>
-      {status === 'failed' && (
-        <p role="alert" className="mt-3 basis-full text-sm text-destructive-text">
-          Could not start the sign-in. Check your connection, then try again.
+      {PROBLEM[status] !== undefined && (
+        <p role="alert" className="basis-full text-sm text-destructive-text">
+          {PROBLEM[status]}
         </p>
       )}
     </>

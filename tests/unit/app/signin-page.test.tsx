@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import SigninPage from '@/app/signin/page'
 
 vi.mock('next-auth/react', () => ({ getProviders: vi.fn(), signIn: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ auth: vi.fn().mockResolvedValue(null) }))
 
 async function openPage(params: Record<string, string | string[]> = {}): Promise<Element> {
   const page = await SigninPage({ searchParams: Promise.resolve(params) })
