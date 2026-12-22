@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const UI_SOURCE = join(process.cwd(), 'node_modules/@crawfordyoung/ui/src')
-const TEXT_TOKEN_CLASS = /\btext-([a-z]+-text)\b/g
+const TEXT_TOKEN_CLASS = /\btext-([a-z0-9]+(?:-[a-z0-9]+)*-text)\b/g
 
 function textTokens(): readonly string[] {
   const found = new Set<string>()
