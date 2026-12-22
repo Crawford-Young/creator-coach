@@ -33,6 +33,7 @@ describe('BottomNav', () => {
     const nav = screen.getByRole('navigation', { name: 'Bottom navigation' })
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/')
     expect(within(nav).getByRole('link', { name: 'Content' })).toHaveAttribute('href', '/content')
+    expect(within(nav).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings')
   })
 
   it('marks the section that owns the current page', () => {
