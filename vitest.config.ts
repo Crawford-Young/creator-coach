@@ -51,7 +51,7 @@ export default defineConfig({
         'src/lib/ui.ts',
         // Next.js App Router files — tested via E2E / component tests
         'src/app/**',
-        // Standalone ops script — requires a live MongoDB connection, no unit test
+        // Ops scripts: their tests run them as child processes, which coverage does not see
         'scripts/**',
       ],
     },

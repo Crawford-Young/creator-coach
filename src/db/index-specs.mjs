@@ -16,7 +16,12 @@ export const METRIC_SNAPSHOTS_OPTIONS = {
   timeseries: { timeField: 'capturedAt', metaField: 'meta', granularity: 'hours' },
 }
 
-/** @type {readonly IndexSpec[]} */
+/**
+ * A production deploy builds these before its code is live, so a new one must
+ * also accept the writes of the version it replaces.
+ *
+ * @type {readonly IndexSpec[]}
+ */
 export const UNIQUE_INDEXES = [
   { collection: 'creators', key: { userId: 1 } },
   { collection: 'personaProfiles', key: { creatorId: 1 } },

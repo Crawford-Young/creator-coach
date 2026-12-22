@@ -62,7 +62,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just storybook`             | Storybook dev server                                                                                                                                                                               |
 | `just storybook-build`       | Static Storybook build; CI gate                                                                                                                                                                    |
 | `just check`                 | Run all checks (lint, typecheck, test, build-check, e2e)                                                                                                                                           |
-| `just db-indexes`            | Create MongoDB indexes, drop superseded ones (reads `.env`)                                                                                                                                        |
+| `just db-indexes`            | Create MongoDB indexes, drop superseded ones (reads `.env`); production deploys do it themselves                                                                                                   |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
 ## Dashboard (W2)
