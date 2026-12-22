@@ -158,7 +158,7 @@ test('every expired link raises a banner with its own reconnect action', async (
   const twitch = banners.filter({ hasText: 'Twitch access for e2e_twitch expired' })
   const youtube = banners.filter({ hasText: 'YouTube access for E2E YouTube expired' })
   await expect(twitch.getByText('Twitch access for e2e_twitch expired')).toBeVisible()
-  await expect(twitch.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  await expect(twitch.getByRole('button', { name: 'Reconnect Twitch' })).toBeVisible()
   await expect(youtube.getByText('YouTube access for E2E YouTube expired')).toBeVisible()
   await expect(youtube.getByRole('link', { name: 'Reconnect YouTube' })).toHaveAttribute(
     'href',
@@ -174,7 +174,7 @@ test('only the expired link is flagged', async ({ page, context }) => {
 
   const main = page.getByRole('main')
   await expect(main.getByText(/access for .+ expired/)).toHaveText(/^YouTube access/)
-  await expect(main.getByRole('button', { name: 'Continue with Twitch' })).toHaveCount(0)
+  await expect(main.getByRole('button', { name: 'Reconnect Twitch' })).toHaveCount(0)
 })
 
 test('active links raise no reauth banner', async ({ page, context }) => {
@@ -185,7 +185,7 @@ test('active links raise no reauth banner', async ({ page, context }) => {
   await expect(page.getByRole('table', { name: AUDIENCE_CHART })).toBeAttached()
   await expect(main.getByText(/access for .+ expired/)).toHaveCount(0)
   await expect(main.getByRole('link', { name: 'Reconnect YouTube' })).toHaveCount(0)
-  await expect(main.getByRole('button', { name: 'Continue with Twitch' })).toHaveCount(0)
+  await expect(main.getByRole('button', { name: 'Reconnect Twitch' })).toHaveCount(0)
 })
 
 for (const theme of THEMES) {

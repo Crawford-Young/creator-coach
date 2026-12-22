@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import SigninPage from '@/app/signin/page'
 
 vi.mock('next-auth/react', () => ({ getProviders: vi.fn(), signIn: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ auth: vi.fn().mockResolvedValue(null) }))
 
 async function openPage(params: Record<string, string | string[]> = {}): Promise<Element> {
   const page = await SigninPage({ searchParams: Promise.resolve(params) })
@@ -19,7 +20,7 @@ describe('/signin', () => {
 
   it.each([
     ['OAuthCallbackError', /twitch did not finish/i],
-    ['OAuthAccountNotLinked', /belongs to another account/i],
+    ['OAuthAccountNotLinked', /could not be linked to an account/i],
     ['Configuration', /on our side/i],
   ])('says what happened and what to do for %s', async (error, sentence) => {
     await openPage({ error })
