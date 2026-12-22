@@ -58,7 +58,7 @@ describe('toPlatformCards', () => {
 
     expect(watchTime?.value).toBe(270)
     expect(watchTime?.delta).toBeNull()
-    expect(watchTime?.unit).toBe('min')
+    expect(watchTime?.label).toBe('Watch minutes')
   })
 
   it('projects sparkline points onto the full day axis, gaps included', () => {

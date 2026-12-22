@@ -13,6 +13,11 @@ import type { Platform } from '@/db'
 
 const ONBOARDING_PATH = '/onboarding'
 
+// grid-cols-1 lets a long channel name truncate; an implicit column would grow
+// to fit it. A last card with no neighbour takes the whole row.
+const CARD_GRID =
+  'grid grid-cols-1 gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2'
+
 interface EmptyDashboardProps {
   readonly heading: string
   readonly body: string
@@ -85,9 +90,9 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
   const charts = toOverviewCharts(props.series, platforms, rangeDays)
 
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground">Overview</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Overview</h1>
         <RangePicker active={props.range} params={props.params} />
       </header>
 
@@ -116,13 +121,13 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
         </Section>
       ) : (
         <>
-          <Section id="platforms-heading" heading="Platforms" className="flex flex-col gap-4">
+          <Section id="platforms-heading" heading="Platforms" className={CARD_GRID}>
             {cards.map((card) => (
               <PlatformCard key={card.platform} card={card} />
             ))}
           </Section>
 
-          <Section id="trends-heading" heading="Trends" className="grid gap-8 xl:grid-cols-2">
+          <Section id="trends-heading" heading="Trends" className={CARD_GRID}>
             {charts.map((chart) => (
               <TrendChart
                 key={chart.id}

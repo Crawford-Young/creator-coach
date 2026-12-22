@@ -165,7 +165,7 @@ describe('DashboardOverview', () => {
       />,
     )
 
-    expect(screen.getByText(/live/i)).toHaveTextContent('LIVE 342 watching')
+    expect(screen.getByText(/live/i)).toHaveTextContent('Live, 342 watching')
   })
 
   // The all-time axis has no arithmetic boundary — it starts at the earliest day
