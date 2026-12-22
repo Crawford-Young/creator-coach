@@ -1,4 +1,4 @@
-import { collections, type PlatformAccountDoc } from '@/db'
+import { collections, ensureTimeseries, type PlatformAccountDoc } from '@/db'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import {
   createHelixSession,
@@ -169,6 +169,8 @@ async function recordSightings(
   now: Date,
 ): Promise<void> {
   if (streams.length === 0) return
+  // An insert into a missing collection would create it plain, for good.
+  await ensureTimeseries()
   await collections().channelSightings.insertMany(
     streams.map((stream) => ({
       seenAt: now,
