@@ -5,86 +5,99 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
-  Theme tokens live OUTSIDE @layer base and hold full hsl() values; @theme
+  Theme tokens live OUTSIDE @layer base and hold full color values; @theme
   inline maps them with plain var(). A non-inline @theme resolves
   hsl(var(--x)) once at :root, so the .dark override never propagates and
   dark mode silently breaks (shadcn tailwind-v4 migration pattern).
 */
 :root {
-  --background: hsl(0 0% 100%);
-  --foreground: hsl(240 10% 3.9%);
-  --card: hsl(0 0% 100%);
-  --card-foreground: hsl(240 10% 3.9%);
-  --popover: hsl(0 0% 100%);
-  --popover-foreground: hsl(240 10% 3.9%);
-  --primary: hsl(240 5.9% 10%);
-  --primary-foreground: hsl(0 0% 98%);
-  --secondary: hsl(240 4.8% 95.9%);
-  --secondary-foreground: hsl(240 5.9% 10%);
-  --muted: hsl(240 4.8% 95.9%);
-  --muted-foreground: hsl(240 3.8% 46.1%);
-  --accent: hsl(240 4.8% 95.9%);
-  --accent-foreground: hsl(240 5.9% 10%);
-  --destructive: hsl(0 84.2% 60.2%);
-  --destructive-foreground: hsl(0 0% 98%);
+  /* Stepped surfaces: page, then cards and chrome, then raised fills. */
+  --background: #fafafa;
+  --surface: #ffffff;
+  --surface-raised: #f4f4f5;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #10b981;
+  --primary-foreground: #000000;
+  --secondary: #e4e4e7;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #6f6f78;
+  --item-hover: #f4f4f5;
+  --accent: #10b981;
+  --accent-foreground: #000000;
+  --accent-hover: #34d399;
+  --accent-hover-foreground: #000000;
+  --accent-subtle: #d1fae5;
+  --accent-subtle-foreground: #064e3b;
+  --accent-active: #6ee7b7;
+  --accent-active-foreground: #022c22;
+  --destructive: #dc2626;
+  --destructive-foreground: #fafafa;
+  --warning: #f59e0b;
+  --warning-foreground: #000000;
+  --success: #22c55e;
+  --success-foreground: #000000;
+  --info: #0ea5e9;
+  --info-foreground: #000000;
   /* Text tokens. @crawfordyoung/ui colors status text with text-<token>-text,
-     often on a 10% tint of the same status color (Alert), so each light -text
-     step is dark enough to clear 4.5:1 on that tint as well as on the page.
-     The --warning and --success fills clear it on the page only.
-     --destructive is a fill, too pale for text in light mode and too dark for
-     it in dark mode. */
-  --warning: hsl(26 90% 37%);
-  --success: hsl(142 72% 29%);
-  --info: hsl(201 96% 32%);
-  --accent-text: var(--accent-foreground);
-  --destructive-text: hsl(0 74% 42%);
-  --warning-text: hsl(26 90% 34%);
-  --success-text: hsl(142 72% 26%);
-  --info-text: var(--info);
-  --border: hsl(240 5.9% 90%);
-  --input: hsl(240 5.9% 90%);
-  --ring: hsl(240 10% 3.9%);
-  --radius: 0.5rem;
-  /* Chart series palette — CVD-validated 2026-08-10 (dataviz validate_palette.js,
-     six checks PASS per theme). Fixed platform order, never cycled. */
+     often on a 10% tint of the same status color (Alert), so each -text step
+     clears 4.5:1 on that tint as well as on the page. The plain status colors
+     are fills: too pale for text in light mode.
+     tests/unit/theme/theme-contrast.test.ts checks every pair. */
+  --accent-text: #047857;
+  --destructive-text: #b91c1c;
+  --warning-text: #a84a08;
+  --success-text: #147437;
+  --info-text: #0369a1;
+  --border: #e4e4e7;
+  --border-subtle: #f4f4f5;
+  --input: #e4e4e7;
+  /* One step below the accent: #10b981 is under 3:1 on a white card. */
+  --ring: #059669;
+  /* Chart series palette, CVD-validated 2026-08-10 (dataviz validate_palette.js,
+     six checks PASS per theme). Fixed platform order, never cycled. These two
+     are data ink only: chrome and status never use them. */
   --series-twitch: #772ce8;
   --series-youtube: #cc0000;
 }
 
 .dark {
-  --background: hsl(240 10% 3.9%);
-  --foreground: hsl(0 0% 98%);
-  --card: hsl(240 10% 3.9%);
-  --card-foreground: hsl(0 0% 98%);
-  --popover: hsl(240 10% 3.9%);
-  --popover-foreground: hsl(0 0% 98%);
-  --primary: hsl(0 0% 98%);
-  --primary-foreground: hsl(240 5.9% 10%);
-  --secondary: hsl(240 3.7% 15.9%);
-  --secondary-foreground: hsl(0 0% 98%);
-  --muted: hsl(240 3.7% 15.9%);
-  --muted-foreground: hsl(240 5% 64.9%);
-  --accent: hsl(240 3.7% 15.9%);
-  --accent-foreground: hsl(0 0% 98%);
-  --destructive: hsl(0 62.8% 30.6%);
-  --destructive-foreground: hsl(0 0% 98%);
-  --warning: hsl(43 96% 56%);
-  --success: hsl(142 69% 58%);
-  --info: hsl(198 93% 60%);
-  --accent-text: var(--accent-foreground);
-  --destructive-text: hsl(0 91% 71%);
-  --warning-text: var(--warning);
-  --success-text: var(--success);
-  --info-text: var(--info);
-  --border: hsl(240 3.7% 15.9%);
-  --input: hsl(240 3.7% 15.9%);
-  --ring: hsl(240 4.9% 83.9%);
+  --background: #09090b;
+  --surface: #18181b;
+  --surface-raised: #27272a;
+  --foreground: #fafafa;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --item-hover: #27272a;
+  --accent-subtle: #022c22;
+  --accent-subtle-foreground: #6ee7b7;
+  --accent-text: #10b981;
+  --destructive-text: #f87171;
+  --warning-text: #f59e0b;
+  --success-text: #22c55e;
+  --info-text: #0ea5e9;
+  --border: #27272a;
+  --border-subtle: #18181b;
+  --input: #3f3f46;
+  --ring: #10b981;
   --series-twitch: #a970ff;
   --series-youtube: #ef4444;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
   --color-foreground: var(--foreground);
 
   --color-card: var(--card);
@@ -101,16 +114,25 @@
 
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-item-hover: var(--item-hover);
 
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-hover-foreground: var(--accent-hover-foreground);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-subtle-foreground: var(--accent-subtle-foreground);
+  --color-accent-active: var(--accent-active);
+  --color-accent-active-foreground: var(--accent-active-foreground);
 
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
-
   --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
   --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
 
   --color-accent-text: var(--accent-text);
   --color-destructive-text: var(--destructive-text);
@@ -119,37 +141,48 @@
   --color-info-text: var(--info-text);
 
   --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  /* next/font sets the two --font-geist-* variables on <html>; Storybook has
+     neither, hence the inner fallbacks. */
+  --font-sans: var(--font-geist-sans, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono, ui-monospace), ui-monospace, SFMono-Regular, monospace;
+
+  /* The scale @crawfordyoung/ui is drawn on; --radius is what `rounded` uses. */
+  --radius-sm: 0.25rem;
+  --radius: 0.5rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+
+  --transition-duration-base: 250ms;
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
+  /* Tailwind 4 defaults borders to currentcolor. */
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
-  }
-}
-
-@layer base {
-  * {
     @apply border-border;
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::after,
+  ::before {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
