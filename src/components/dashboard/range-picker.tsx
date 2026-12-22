@@ -24,7 +24,14 @@ export function RangePicker({ active, params }: RangePickerProps): React.JSX.Ele
   return (
     <nav aria-label="Date range" className="flex flex-wrap gap-1">
       {RANGE_PRESETS.map((preset) => (
-        <Button key={preset} asChild size="sm" variant={preset === active ? 'secondary' : 'ghost'}>
+        <Button
+          key={preset}
+          asChild
+          size="sm"
+          variant={preset === active ? 'secondary' : 'ghost'}
+          // The ghost hover is solid emerald, louder than the selected option.
+          className={preset === active ? undefined : 'hover:bg-item-hover hover:text-foreground'}
+        >
           <Link
             href={rangeHref(preset, params)}
             aria-current={preset === active ? 'page' : undefined}
