@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { z, ZodError } from 'zod'
 import { classifyIngestError } from '@/lib/ingest/error-code'
