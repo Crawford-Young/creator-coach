@@ -74,9 +74,10 @@ interface ItemListMatchStage {
 // P-14: `views` on a YouTube channel-scope snapshot has two writers with
 // opposite meanings that share one day+platform bucket with no
 // discriminator — youtubeConnector.syncChannel writes a CUMULATIVE lifetime
-// total at a real wall-clock capturedAt; the (now-retired) Analytics
-// backfill wrote that DAY's own views, stamped at exact UTC midnight
-// (youtube-backfill.ts: `new Date(`${dayKey}T00:00:00.000Z`)`).
+// total at a real wall-clock capturedAt; an earlier version of the Analytics
+// backfill (which no longer writes `views`) wrote that DAY's own views,
+// stamped at exact UTC midnight (youtube-analytics.ts:
+// `new Date(`${dayKey}T00:00:00.000Z`)`).
 // METRIC_KINDS classifies `views` 'point' (last-minus-first), true only of
 // the connector's meaning — a stored backfill row's `views` would corrupt
 // that math. A migration to strip it from storage is impossible (time-series

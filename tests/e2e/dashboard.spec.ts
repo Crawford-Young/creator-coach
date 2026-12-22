@@ -15,6 +15,7 @@ const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 30
 // Older than the widest bounded preset, so 'all' shows more than '90d'.
 const HISTORY_DAYS = 120
+const DAY_MS = 24 * 60 * 60 * 1000
 const AUDIENCE_CHART = 'Followers & subscribers'
 // First navigation pays the dev-mode compile of the dashboard module graph.
 const FILE_TIMEOUT_MS = 60_000
@@ -61,12 +62,20 @@ async function seedDashboard(
 
 // Followers by age in days. A window's oldest reading is N or N-1 days old
 // depending on the time of day, so each step holds across both ages.
+const FOLLOWER_STEPS = [
+  { maxAge: 5, followers: 4000 },
+  { maxAge: 28, followers: 3900 },
+  { maxAge: 88, followers: 3500 },
+  { maxAge: 100, followers: 3000 },
+]
+const EARLIEST_FOLLOWERS = 1000
+
 function followersAtAge(age: number): number {
-  if (age <= 5) return 4000
-  if (age <= 28) return 3900
-  if (age <= 88) return 3500
-  if (age <= 100) return 3000
-  return 1000
+  return FOLLOWER_STEPS.find((step) => age <= step.maxAge)?.followers ?? EARLIEST_FOLLOWERS
+}
+
+function utcDayNumber(epochMs: number): number {
+  return Math.floor(epochMs / DAY_MS)
 }
 
 // The trend charts' sr-only data tables are position:absolute. With no
@@ -101,6 +110,7 @@ test('overview with a month of data scrolls inside the shell, not the page', asy
 test('every range preset rewrites the URL and the data on screen', async ({ page, context }) => {
   const creatorId = await seedSignedInCreator(context)
   await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
+  const seededOn = utcDayNumber(Date.now())
   await seedChannelDays(creatorId, 'twitch', HISTORY_DAYS, (day) => ({
     followers: followersAtAge(HISTORY_DAYS - 1 - day),
   }))
@@ -118,18 +128,20 @@ test('every range preset rewrites the URL and the data on screen', async ({ page
   await expect(trend).toHaveText('+1,000 in range')
   await expect(rows).toHaveCount(91)
 
+  // 'all' runs from the first seeded day to today, so it grows at UTC midnight.
+  const historyRows = (): number => HISTORY_DAYS + utcDayNumber(Date.now()) - seededOn
   const presets = [
-    { label: '7 days', range: '7d', delta: '+100 in range', days: 8 },
-    { label: '30 days', range: '30d', delta: '+500 in range', days: 31 },
-    { label: 'All time', range: 'all', delta: '+3,000 in range', days: HISTORY_DAYS },
-    { label: '90 days', range: '90d', delta: '+1,000 in range', days: 91 },
+    { label: '7 days', range: '7d', delta: '+100 in range', days: () => 8 },
+    { label: '30 days', range: '30d', delta: '+500 in range', days: () => 31 },
+    { label: 'All time', range: 'all', delta: '+3,000 in range', days: historyRows },
+    { label: '90 days', range: '90d', delta: '+1,000 in range', days: () => 91 },
   ]
   for (const preset of presets) {
     await picker.getByRole('link', { name: preset.label }).click()
     await expect(page).toHaveURL(`${BASE_URL}/?range=${preset.range}`)
     await expect(picker.locator('[aria-current="page"]')).toHaveText(preset.label)
     await expect(trend).toHaveText(preset.delta)
-    await expect(rows).toHaveCount(preset.days)
+    await expect(rows).toHaveCount(preset.days())
   }
 })
 
@@ -142,10 +154,11 @@ test('every expired link raises a banner with its own reconnect action', async (
 
   const main = page.getByRole('main')
   await expect(main.getByText(/access for .+ expired/)).toHaveCount(2)
-  await expect(main.getByText('Twitch access for e2e_twitch expired')).toBeVisible()
-  await expect(main.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
-  await expect(main.getByText('YouTube access for E2E YouTube expired')).toBeVisible()
-  await expect(main.getByRole('link', { name: 'Reconnect YouTube' })).toHaveAttribute(
+  const banners = main.getByRole('alert')
+  const twitch = banners.filter({ hasText: 'Twitch access for e2e_twitch expired' })
+  const youtube = banners.filter({ hasText: 'YouTube access for E2E YouTube expired' })
+  await expect(twitch.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  await expect(youtube.getByRole('link', { name: 'Reconnect YouTube' })).toHaveAttribute(
     'href',
     '/api/connections/google/start',
   )

@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import {
   seedContentItem,
@@ -9,6 +8,7 @@ import {
   seedSession,
   wipe,
 } from './helpers/seed'
+import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
@@ -16,7 +16,6 @@ const SEEDED_DAYS = 3
 // First navigation pays the dev-mode compile of the drill-down module graph.
 const FILE_TIMEOUT_MS = 60_000
 const NOT_FOUND_STATUS = 404
-const THEMES = ['dark', 'light'] as const
 const ITEM_PATH = /\/content\/[0-9a-f]{24}$/
 
 async function authenticate(context: BrowserContext, sessionToken: string): Promise<void> {
@@ -160,10 +159,9 @@ for (const theme of THEMES) {
   test(`item page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedCreatorLibrary(context)
     const href = await itemHref(page, 'Patch notes video')
-    await page.addInitScript((value) => window.localStorage.setItem('theme', value), theme)
+    await preferTheme(page, theme)
 
     await page.goto(href)
-    await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
     await expect(page.getByRole('table', { name: 'Views' })).toBeAttached()
     // The charts' sr-only tables must not escape the shell's scroller.
     const { scrollHeight, innerHeight } = await page.evaluate(() => ({
@@ -172,7 +170,6 @@ for (const theme of THEMES) {
     }))
     expect(scrollHeight).toBe(innerHeight)
 
-    const results = await new AxeBuilder({ page }).analyze()
-    expect(results.violations.map((violation) => violation.id)).toEqual([])
+    await expectNoAxeViolations(page, theme)
   })
 }

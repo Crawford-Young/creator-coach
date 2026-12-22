@@ -68,7 +68,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 ## Dashboard (W2)
 
 - **`/`** (Overview): a reauth banner per expired link, one card per platform, the trend charts. Range picker `7d`/`30d`/`90d`/`all` via `?range=` (default `90d`).
-- **`/content`**: the content library table, sortable by column and filterable by platform.
+- **`/content`**: the content library table, sortable by column and filterable by platform and content type.
 - **`/content/[id]`**: one item's drill-down: header, per-metric charts (YouTube views/likes/comments; Twitch views only), its own range picker (default `30d`). An unknown, malformed or other creator's id is a 404.
 - **Series colors**: `--series-twitch`/`--series-youtube` in `src/app/globals.css`, defined per theme; `SERIES_COLOR` (`src/components/ui/chart/series-color.ts`) maps to them. Rules: `CLAUDE.md`, UI boundary and layout.
 
