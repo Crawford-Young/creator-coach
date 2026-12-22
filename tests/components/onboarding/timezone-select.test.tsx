@@ -27,6 +27,14 @@ describe('TimezoneSelect', () => {
     )
   })
 
+  it.each([
+    ['Asia/Calcutta', 'Kolkata'],
+    ['Europe/Kiev', 'Kyiv'],
+  ])('reads %s by its current name', (zone, label) => {
+    renderSelect(zone)
+    expect(screen.getByRole('combobox')).toHaveDisplayValue(label)
+  })
+
   it('hands back the zone name, not the label', async () => {
     const { onChange } = renderSelect('UTC')
     await userEvent.selectOptions(screen.getByRole('combobox'), 'New York')
