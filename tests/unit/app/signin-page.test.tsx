@@ -20,6 +20,10 @@ describe('/signin', () => {
   it.each([
     ['OAuthCallbackError', /twitch did not finish/i],
     ['OAuthAccountNotLinked', /belongs to another account/i],
+    [
+      'AccountNotLinked',
+      /^This Twitch account can't open this account\. Sign in with the one you started with\.$/,
+    ],
     ['Configuration', /on our side/i],
   ])('says what happened and what to do for %s', async (error, sentence) => {
     await openPage({ error })

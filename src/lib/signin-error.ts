@@ -7,6 +7,10 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
     'OAuthAccountNotLinked',
     'Your email address belongs to another account here. Use the Twitch account you signed in with first, or try again in a few minutes.',
   ],
+  [
+    'AccountNotLinked',
+    "This Twitch account can't open this account. Sign in with the one you started with.",
+  ],
   ['Configuration', 'Sign-in failed on our side. Wait a minute, then try again.'],
 ])
 
