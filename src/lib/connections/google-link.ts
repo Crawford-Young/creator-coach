@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto'
 import { ObjectId } from 'mongodb'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { reportError } from '@/lib/report-error'
 import { collections, type PlatformAccountDoc } from '@/db'
@@ -107,6 +108,17 @@ export interface HandleGoogleCallbackParams {
   creatorId: string
 }
 
+async function backfillHistory(account: PlatformAccountDoc): Promise<void> {
+  const { creatorId } = account
+  try {
+    const result = await backfillYouTubeChannel(account)
+    logger.info({ creatorId, ...result }, 'handleGoogleCallback: backfill complete')
+  } catch (error) {
+    reportError(error)
+    logger.warn({ creatorId }, 'handleGoogleCallback: backfill failed')
+  }
+}
+
 /**
  * Exchanges the Google consent code for tokens, verifies the granted scopes
  * cover GOOGLE_LINK_SCOPES, resolves the linked channel identity, and stores
@@ -200,18 +212,9 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
     { $addToSet: { platforms: YOUTUBE_PLATFORM } },
   )
 
-  // Fire-and-forget: a multi-year historical backfill must not add its
-  // latency to the OAuth callback response. linkPlatformAccount doesn't
-  // return the written doc, so re-fetch it first.
+  // linkPlatformAccount doesn't return the written doc, so re-fetch it.
   const linkedAccount = await platformAccounts.findOne({ creatorId, platform: YOUTUBE_PLATFORM })
-  if (linkedAccount) {
-    backfillYouTubeChannel(linkedAccount)
-      .then((result) => {
-        logger.info({ creatorId, ...result }, 'handleGoogleCallback: backfill complete')
-      })
-      .catch((error: unknown) => {
-        reportError(error)
-        logger.warn({ creatorId }, 'handleGoogleCallback: backfill failed')
-      })
-  }
+  // A multi-year backfill must not add its latency to the callback response. `after`
+  // rather than a loose promise: the host may freeze the function once it has answered.
+  if (linkedAccount) after(() => backfillHistory(linkedAccount))
 }

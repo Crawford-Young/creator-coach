@@ -6,6 +6,10 @@ import { collections, type CreatorDoc, type PlatformAccountDoc } from '@/db'
 import { decryptToken, isEncrypted } from '@/lib/token-crypto'
 import { env } from '@/env'
 
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: vi.fn(),
+}))
 vi.mock('@/lib/ingest/youtube-backfill', () => ({
   backfillYouTubeChannel: vi.fn().mockResolvedValue({ daysWritten: 0, daysSkipped: 0, chunks: 0 }),
 }))
@@ -13,6 +17,7 @@ vi.mock('@/lib/report-error', () => ({
   reportError: vi.fn(),
 }))
 
+import { after } from 'next/server'
 import { reportError } from '@/lib/report-error'
 import { backfillYouTubeChannel } from '@/lib/ingest/youtube-backfill'
 import {
@@ -87,12 +92,14 @@ async function seedCreator(
   return { creatorId: _id.toHexString(), userId }
 }
 
-async function flushMicrotasks(): Promise<void> {
-  await new Promise((resolve) => setImmediate(resolve))
+/** Runs what the callback left for after its response. */
+async function runAfterResponse(): Promise<void> {
+  for (const [task] of vi.mocked(after).mock.calls.splice(0)) await (task as () => Promise<void>)()
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.mocked(after).mockClear()
   vi.mocked(backfillYouTubeChannel).mockClear()
   vi.mocked(reportError).mockClear()
 })
@@ -135,7 +142,7 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 'a', stateCookie: 'b', creatorId }),
     ).rejects.toThrow(StateMismatchError)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -149,7 +156,7 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 'a', stateCookie: '', creatorId }),
     ).rejects.toThrow(StateMismatchError)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
   })
 
   it('links youtube on the happy path: encrypts tokens, sets fields, adds the platform exactly once', async () => {
@@ -175,14 +182,14 @@ describe('handleGoogleCallback', () => {
     const creator = await collections().creators.findOne({ _id: new ObjectId(creatorId) })
     expect(creator?.platforms).toEqual(expect.arrayContaining(['twitch', 'youtube']))
 
-    // Fire-and-forget backfill: invoked with the just-upserted account doc
-    // (re-fetched, since updateOne's upsert doesn't return it), not awaited
-    // by handleGoogleCallback itself.
+    // The backfill waits for the response, then gets the just-upserted account doc
+    // (re-fetched, since updateOne's upsert doesn't return it).
+    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    await runAfterResponse()
     expect(backfillYouTubeChannel).toHaveBeenCalledTimes(1)
     expect(backfillYouTubeChannel).toHaveBeenCalledWith(
       expect.objectContaining({ creatorId, platform: 'youtube', externalId: 'yt-channel-1' }),
     )
-    await flushMicrotasks() // let the .then() handler execute for coverage
 
     // Second link for the same creator must not duplicate the platform entry.
     mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
@@ -201,7 +208,7 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(ScopeDeniedError)
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -271,7 +278,7 @@ describe('handleGoogleCallback', () => {
     expect(rows).toEqual([linked])
     const creator = await collections().creators.findOne({ _id: new ObjectId(creatorId) })
     expect(creator?.platforms).toEqual([])
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
   })
 
   it('calls the token endpoint with a POST body containing client_secret, never in the URL', async () => {
@@ -304,7 +311,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(TokenExchangeError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -317,7 +324,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(ChannelLookupError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -333,7 +340,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(ChannelLookupError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -346,7 +353,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -362,7 +369,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -374,7 +381,7 @@ describe('handleGoogleCallback', () => {
     vi.mocked(backfillYouTubeChannel).mockRejectedValueOnce(new Error('backfill boom'))
 
     await handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId })
-    await flushMicrotasks() // let the .catch() handler execute for coverage
+    await runAfterResponse()
 
     expect(backfillYouTubeChannel).toHaveBeenCalledTimes(1)
     expect(reportError).toHaveBeenCalledTimes(1)
