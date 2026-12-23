@@ -10,6 +10,7 @@ export type AuthStep =
   | 'link-account'
   | 'create-session'
   | 'load-session'
+  | 'end-session'
   | 'provision-creator'
   | 'sync-twitch-account'
 
@@ -27,6 +28,7 @@ const STEP_BY_TYPE: ReadonlyMap<string, AuthStep> = new Map([
   ['OAuthCallbackError', 'oauth-callback'],
   ['OAuthProfileParseError', 'oauth-callback'],
   ['OAuthAccountNotLinked', 'link-account'],
+  ['SignOutError', 'end-session'],
   // The adapter calls src/lib/auth-adapter.ts does not name: renewing or ending a session.
   ['AdapterError', 'load-session'],
   ['SessionTokenError', 'load-session'],

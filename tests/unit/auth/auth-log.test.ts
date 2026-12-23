@@ -78,6 +78,15 @@ describe('logStepFailure', () => {
 })
 
 describe('logAuthError', () => {
+  it('names a session that could not be ended', () => {
+    logAuthError(authError('SignOutError', { err: new Error('secret message') }))
+
+    expect(errorLog.mock.calls[0]?.[0]).toEqual({
+      step: 'end-session',
+      errors: ['SignOutError', 'Error'],
+    })
+  })
+
   it.each([
     ['OAuthAccountNotLinked', 'link-account'],
     ['CallbackRouteError', 'oauth-callback'],
