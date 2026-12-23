@@ -244,6 +244,19 @@ describe('refresh failure -> reauth_required', () => {
     expect(reportError).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves an account alone that was linked again before the refusal came', async () => {
+    const account = await seedAccount({ platform: 'twitch', tokenExpiresAt: futureDate(-60) })
+    await collections().platformAccounts.updateOne(
+      { _id: account._id },
+      { $set: { refreshToken: encryptToken('new-refresh-token') } },
+    )
+    mockFetchSequence([{ ok: false, status: 400, body: {} }])
+
+    await expect(getFreshTwitchToken(account)).rejects.toThrow(ReauthRequiredError)
+
+    expect((await readBack(account._id)).status).toBe('active')
+  })
+
   it('a schema-violating refresh response also flips to reauth_required', async () => {
     const account = await seedAccount({ platform: 'twitch', tokenExpiresAt: futureDate(-60) })
     mockFetchSequence([{ body: fixtureRefreshResponse({ access_token: undefined }) }])
@@ -427,5 +440,14 @@ describe('a refresh the provider does not decide', () => {
         expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(BODY_SECRET)
       },
     )
+
+    it('never quotes a 200 that is not JSON, leaving the row as it was', async () => {
+      answer = (response) => response.end(BODY_SECRET)
+      const error = await expectRowUntouched()
+      expect(error).toBeInstanceOf(TokenRefreshError)
+      expect(error).toMatchObject({ platform, status: 200 })
+      expect((error as Error).cause).toBeUndefined()
+      expect((error as Error).message).not.toContain(BODY_SECRET.slice(0, 4))
+    })
   })
 })

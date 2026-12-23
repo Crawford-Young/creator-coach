@@ -64,7 +64,12 @@ function needsRefresh(account: PlatformAccountDoc, options?: RefreshOptions): bo
 
 async function markReauthRequired(account: PlatformAccountDoc): Promise<never> {
   const { platformAccounts } = collections()
-  await platformAccounts.updateOne({ _id: account._id }, { $set: { status: 'reauth_required' } })
+  // Only while the row still holds the token that was refused: the person may
+  // have signed in again since this account was read.
+  await platformAccounts.updateOne(
+    { _id: account._id, refreshToken: account.refreshToken },
+    { $set: { status: 'reauth_required' } },
+  )
   logger.warn(
     { creatorId: account.creatorId, platform: account.platform },
     'token refresh: reauth required',
@@ -74,10 +79,20 @@ async function markReauthRequired(account: PlatformAccountDoc): Promise<never> {
   throw error
 }
 
+/** The JSON body. A parse error quotes what it could not read, which can hold a token. */
+async function readJson(platform: Platform, response: Response): Promise<unknown> {
+  try {
+    return await response.json()
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new TokenRefreshError(platform, response.status)
+    throw error
+  }
+}
+
 /**
- * A refused grant, a missing refresh token or an answer without a usable token
- * marks the account. A timeout or any other status leaves the row alone, so the
- * next call tries again.
+ * A refused grant, a missing refresh token or a JSON answer without a usable
+ * token marks the account. A timeout, any other status or an answer that is not
+ * JSON leaves the row alone, so the next call tries again.
  */
 async function refresh(
   account: PlatformAccountDoc,
@@ -102,7 +117,7 @@ async function refresh(
   }
   if (!response.ok) throw new TokenRefreshError(account.platform, response.status)
 
-  const parsed = refreshResponseSchema.safeParse(await response.json())
+  const parsed = refreshResponseSchema.safeParse(await readJson(account.platform, response))
   if (!parsed.success) {
     return markReauthRequired(account)
   }

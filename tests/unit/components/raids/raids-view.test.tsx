@@ -432,6 +432,53 @@ describe('RaidsView raids', () => {
     expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false')
   })
 
+  describe('after a start that may have been queued', () => {
+    const STILL_UNSURE =
+      'The raid you tried before may still be queued, so check your channel on Twitch first.'
+
+    async function raidAfterUnsure(
+      second: Awaited<ReturnType<RaidsViewProps['startRaid']>>,
+      waitMs = 0,
+    ): Promise<void> {
+      startRaid.mockResolvedValueOnce({ ok: false, code: 'failed' }).mockResolvedValueOnce(second)
+      await renderView()
+      await confirmRaid('Nova')
+      await screen.findByText(UNSURE)
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now + waitMs)
+      await confirmRaid('Orbit')
+      clock.mockRestore()
+    }
+
+    it.each(['not_sent', 'read_limited', 'target_offline'] as const)(
+      'keeps the warning when the next start ends in %s',
+      async (code) => {
+        await raidAfterUnsure({ ok: false, code })
+
+        expect(await screen.findByText(`${RAID_ERROR_MESSAGE[code]} ${STILL_UNSURE}`)).toBeVisible()
+      },
+    )
+
+    it('drops the warning once the raid window has passed', async () => {
+      await raidAfterUnsure({ ok: false, code: 'not_sent' }, PENDING_WINDOW_MS)
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
+
+    it.each([
+      ['Twitch says which raid it has', { ok: false, code: 'already_raiding' }],
+      ['the next raid is queued', QUEUED],
+    ] as const)('drops the warning when %s', async (_label, second) => {
+      await raidAfterUnsure(second)
+      await userEvent.click(await screen.findByRole('button', { name: 'Cancel raid' }))
+      startRaid.mockResolvedValueOnce({ ok: false, code: 'not_sent' })
+      await waitFor(() => expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false'))
+      await confirmRaid('Nova')
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
+  })
+
   it('sends one request for a double click', async () => {
     startRaid.mockReturnValue(new Promise(() => undefined))
     await renderView()
