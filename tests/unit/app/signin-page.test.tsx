@@ -71,6 +71,8 @@ describe('/signin', () => {
 })
 
 describe('/signin for someone signed in', () => {
+  const WHAT_TO_DO =
+    'Sign out first to use another Twitch account. To reconnect your own, switch to it on twitch.tv.'
   const twitchButton = (): HTMLElement | null =>
     screen.queryByRole('button', { name: /continue with twitch/i })
 
@@ -95,17 +97,30 @@ describe('/signin for someone signed in', () => {
 
       const page = await openPage({ error })
 
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        /^You're signed in as Aria\. Sign out first to use another Twitch account\.$/,
-      )
+      expect(screen.getByRole('alert')).toHaveTextContent(`You're signed in as Aria. ${WHAT_TO_DO}`)
       expect(page).not.toHaveTextContent('You are signed in as')
       expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
       expect(twitchButton()).toBeNull()
     },
   )
 
+  it.each(['MissingCSRF', 'Configuration'])(
+    'says who is still signed in and to try again after %s',
+    async (error) => {
+      signedInAs('Aria')
+
+      const page = await openPage({ error })
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /^That did not work, and you are still signed in\. Try again\.$/,
+      )
+      expect(page).toHaveTextContent('You are signed in as Aria')
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+      expect(twitchButton()).toBeNull()
+    },
+  )
+
   it.each([
-    ['Configuration'],
     ['OAuthCallbackError'],
     ['<b>call 555</b>'],
     ['constructor'],
@@ -120,17 +135,15 @@ describe('/signin for someone signed in', () => {
     expect(page).toHaveTextContent('You are signed in as Aria')
   })
 
-  it.each([null, ''])('never falls back to the email for the name %j', async (name) => {
+  it.each([null, '', '  '])('never falls back to the email for the name %j', async (name) => {
     signedInAs(name)
 
     const plain = await openPage()
-    expect(plain).toHaveTextContent('You are signed in.')
+    expect(screen.getByText('You are signed in.')).toBeInTheDocument()
     expect(plain).not.toHaveTextContent(EMAIL)
 
     const refused = await openPage({ error: 'AccountNotLinked' })
-    expect(refused).toHaveTextContent(
-      "You're signed in. Sign out first to use another Twitch account.",
-    )
+    expect(refused).toHaveTextContent(`You're signed in. ${WHAT_TO_DO}`)
   })
 
   it.each(['dark', 'light'])('has no accessibility violations in %s', async (theme) => {

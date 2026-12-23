@@ -14,10 +14,7 @@ interface LeavingAction {
  * resolves as the browser starts to go, so the status stays pending, and it
  * throws when the browser is going nowhere.
  */
-export function useLeavingAction(
-  leave: () => Promise<void>,
-  onFailure?: () => void,
-): LeavingAction {
+export function useLeavingAction(leave: () => Promise<void>): LeavingAction {
   const [status, setStatus] = useState<LeavingStatus>('idle')
   // State only updates on the next render; a double click is faster than that.
   const started = useRef(false)
@@ -42,7 +39,6 @@ export function useLeavingAction(
     } catch {
       started.current = false
       setStatus('failed')
-      onFailure?.()
     }
   }
 

@@ -12,7 +12,7 @@ import { SigninButton } from '@/components/shell/signin-button'
 import { SignoutButton } from '@/components/shell/signout-button'
 import { auth } from '@/lib/auth'
 import type { RawSearchParams } from '@/lib/search-params'
-import { signedInRefusal, signinErrorMessage } from '@/lib/signin-error'
+import { isRefusal, signedInMessage, signinErrorMessage } from '@/lib/signin-error'
 
 interface SigninPageProps {
   readonly searchParams: Promise<RawSearchParams>
@@ -28,7 +28,8 @@ export default async function SigninPage({
   const { error } = await searchParams
   // Null when signed out, and when the session cannot be read.
   const user = (await auth())?.user
-  const message = user ? signedInRefusal(error, user.name) : signinErrorMessage(error)
+  const name = user?.name?.trim()
+  const message = user ? signedInMessage(error, name) : signinErrorMessage(error)
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center p-8">
@@ -41,9 +42,9 @@ export default async function SigninPage({
           </h1>
           {!user && <CardDescription>Connect your Twitch account to continue.</CardDescription>}
           {/* A refusal names the person itself. */}
-          {user && !message && (
+          {user && !isRefusal(error) && (
             <CardDescription className="break-words">
-              {user.name ? `You are signed in as ${user.name}` : 'You are signed in.'}
+              {name ? `You are signed in as ${name}` : 'You are signed in.'}
             </CardDescription>
           )}
         </CardHeader>

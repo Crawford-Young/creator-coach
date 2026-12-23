@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext } from '@playwright/test'
 import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
+import { hideDevIndicator } from './helpers/dev-indicator'
 import {
   countSessions,
   seedCreator,
@@ -12,14 +13,6 @@ import {
 const BASE_URL = 'http://localhost:3000'
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const PHONE = { width: 390, height: 844 }
-
-// The badge `next dev` pins to the bottom-left corner lies over the sidebar's
-// footer. A production build has none, so it is taken out as it appears.
-function removeDevOverlay(): void {
-  new MutationObserver(() => {
-    document.querySelectorAll('nextjs-portal').forEach((overlay) => overlay.remove())
-  }).observe(document, { childList: true, subtree: true })
-}
 
 // Never leaves for Twitch: requests to our own Auth.js routes are cut off instead.
 const START_FAILED = /could not start the sign-in/i
@@ -66,7 +59,7 @@ test.describe('signed in', () => {
     await page.goto('/signin?error=Configuration')
 
     await expect(page.getByText('You are signed in as E2E Creator')).toBeVisible()
-    await expect(page.getByText(/failed on our side/i)).toBeHidden()
+    await expect(page.getByText(/still signed in\. try again/i)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeHidden()
 
     await page.getByRole('link', { name: 'Continue' }).click()
@@ -82,7 +75,7 @@ test.describe('signed in', () => {
   ] as const) {
     test(`Sign out on ${place} ends the session`, async ({ page, context }) => {
       if (viewport) await page.setViewportSize(viewport)
-      await page.addInitScript(removeDevOverlay)
+      await page.addInitScript(hideDevIndicator)
       await page.goto(path)
 
       await page.getByRole('button', { name: 'Sign out' }).click()
@@ -112,6 +105,40 @@ test.describe('signed in', () => {
 
       await expect(page.getByText(/could not sign out/i)).toBeVisible()
       await expectNoAxeViolations(page, theme)
+    })
+
+    test(`a failed sign-out in the collapsed sidebar on a phone in the ${theme} theme`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(PHONE)
+      await page.addInitScript(hideDevIndicator)
+      await preferTheme(page, theme)
+      await page.route('**/api/auth/**', (route) => route.abort())
+      await page.goto('/content')
+      const signOut = page.getByRole('button', { name: 'Sign out' })
+      const toast = page.locator('[data-sonner-toast]', { hasText: /could not sign out/i })
+
+      await signOut.click()
+
+      // An icon and words, so that it reads as an error without colour.
+      await expect(toast).toBeVisible()
+      await expect(toast.locator('[data-icon] svg')).toBeVisible()
+      // A toast stays up while the pointer is on it.
+      await toast.hover()
+      await expectNoAxeViolations(page, theme)
+
+      // Meanwhile the heading can be read and the button pressed.
+      const heading = page.getByRole('heading', { level: 1 })
+      const [headingBox, toastBox, buttonBox] = await Promise.all(
+        [heading, toast, signOut].map((part) => part.boundingBox()),
+      )
+      if (!headingBox || !toastBox || !buttonBox) throw new Error('a part is not on the page')
+      expect(toastBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
+      expect(toastBox.y + toastBox.height).toBeLessThan(buttonBox.y)
+
+      await page.unroute('**/api/auth/**')
+      await signOut.click()
+      await expect(page).toHaveURL(`${BASE_URL}/signin`)
     })
   }
 })

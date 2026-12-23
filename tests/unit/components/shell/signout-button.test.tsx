@@ -8,28 +8,30 @@ import { SignoutButton } from '@/components/shell/signout-button'
 import { SidebarContext } from '@/lib/ui'
 
 vi.mock('next-auth/react', () => ({ getCsrfToken: vi.fn(), signOut: vi.fn() }))
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }))
 
 const mockGetCsrfToken = vi.mocked(getCsrfToken)
 const mockSignOut = vi.mocked(signOut)
 const FAILED = /could not sign out\. check your connection, then try again\./i
+const TOAST_ID = 'toast-1'
 
 beforeEach(() => {
   mockGetCsrfToken.mockReset().mockResolvedValue('token')
   mockSignOut.mockReset().mockResolvedValue(undefined as never)
-  vi.mocked(toast.error).mockReset()
+  vi.mocked(toast.error).mockReset().mockReturnValue(TOAST_ID)
+  vi.mocked(toast.dismiss).mockReset()
 })
 
 const idleButton = (): HTMLElement => screen.getByRole('button', { name: 'Sign out' })
 const pendingButton = (): Promise<HTMLElement> =>
   screen.findByRole('button', { name: 'Signing out' })
 
-const renderCollapsed = (): ReturnType<typeof render> =>
-  render(
-    <SidebarContext.Provider value={{ collapsed: true }}>
-      <SignoutButton />
-    </SidebarContext.Provider>,
-  )
+const inSidebar = (collapsed: boolean): React.JSX.Element => (
+  <SidebarContext.Provider value={{ collapsed }}>
+    <SignoutButton />
+  </SidebarContext.Provider>
+)
+const renderCollapsed = (): ReturnType<typeof render> => render(inSidebar(true))
 
 describe.each([
   ['with a label', () => render(<SignoutButton />)],
@@ -81,6 +83,20 @@ describe.each([
     expect(mockSignOut).toHaveBeenCalledTimes(2)
   })
 
+  it('stops listening for Back when it leaves the page', () => {
+    const added = vi.spyOn(window, 'addEventListener')
+    const removed = vi.spyOn(window, 'removeEventListener')
+    const pageshow = (spy: typeof added | typeof removed): unknown[] =>
+      spy.mock.calls.filter(([type]) => type === 'pageshow').map(([, listener]) => listener)
+
+    renderButton().unmount()
+
+    expect(pageshow(added)).toHaveLength(1)
+    expect(pageshow(removed)).toEqual(pageshow(added))
+    added.mockRestore()
+    removed.mockRestore()
+  })
+
   it.each(['dark', 'light'])('has no accessibility violations in %s', async (theme) => {
     document.documentElement.className = theme
     const { container } = renderButton()
@@ -128,7 +144,69 @@ describe('SignoutButton when our server does not answer', () => {
 
     await userEvent.click(idleButton())
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(FAILED)))
+    // At the top: at the bottom of a phone the toast would lie over the button.
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(FAILED), {
+        position: 'top-center',
+      }),
+    )
+    expect(toast.error).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('takes the toast away when the button is pressed again', async () => {
+    mockSignOut.mockRejectedValueOnce(new TypeError('fetch failed'))
+    renderCollapsed()
+    await userEvent.click(idleButton())
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+
+    await userEvent.click(idleButton())
+
+    await pendingButton()
+    expect(toast.dismiss).toHaveBeenCalledWith(TOAST_ID)
+  })
+
+  describe.each([
+    ['collapsed', true],
+    ['expanded', false],
+  ])('when the sidebar ends up %s', (_label, collapsed) => {
+    async function expectFailureShown(): Promise<void> {
+      if (collapsed) {
+        await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+        expect(screen.queryByRole('alert')).toBeNull()
+      } else {
+        expect(await screen.findByRole('alert')).toHaveTextContent(FAILED)
+      }
+    }
+
+    it('shows a failure that came after the toggle there, and only there', async () => {
+      let fail = (): void => undefined
+      mockSignOut.mockReturnValue(
+        new Promise<never>((_resolve, reject) => {
+          fail = () => reject(new TypeError('fetch failed'))
+        }),
+      )
+      const { rerender } = render(inSidebar(!collapsed))
+      await userEvent.click(idleButton())
+      await pendingButton()
+
+      rerender(inSidebar(collapsed))
+      await act(async () => fail())
+
+      await expectFailureShown()
+      if (!collapsed) expect(toast.error).not.toHaveBeenCalled()
+    })
+
+    it('shows a failure that came before the toggle there, and only there', async () => {
+      mockSignOut.mockRejectedValue(new TypeError('fetch failed'))
+      const { rerender } = render(inSidebar(!collapsed))
+      await userEvent.click(idleButton())
+      await waitFor(() => expect(idleButton()).toHaveAttribute('aria-disabled', 'false'))
+
+      rerender(inSidebar(collapsed))
+
+      await expectFailureShown()
+      if (!collapsed) expect(toast.dismiss).toHaveBeenCalledWith(TOAST_ID)
+    })
   })
 })

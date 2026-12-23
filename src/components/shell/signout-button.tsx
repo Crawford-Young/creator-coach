@@ -1,6 +1,6 @@
 'use client'
 
-import { useContext } from 'react'
+import { useContext, useEffect } from 'react'
 import { LogOut } from 'lucide-react'
 import { getCsrfToken, signOut } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -23,14 +23,24 @@ interface SignoutButtonProps {
   readonly className?: string
 }
 
-/** Signs out. In a collapsed sidebar it is an icon, and a failure is a toast. */
+/**
+ * Signs out. In a collapsed sidebar it is an icon, and a failure is a toast; the
+ * failure moves along when the sidebar is toggled.
+ */
 export function SignoutButton({ variant, className }: SignoutButtonProps): React.JSX.Element {
   const { collapsed } = useContext(SidebarContext)
-  const { status, start } = useLeavingAction(endSession, () => {
-    if (collapsed) toast.error(FAILED)
-  })
+  const { status, start } = useLeavingAction(endSession)
 
   const isPending = status === 'pending'
+  const hasFailed = status === 'failed'
+
+  useEffect(() => {
+    if (!hasFailed || !collapsed) return
+    // At the top: at the bottom of a phone it would lie over the button.
+    const id = toast.error(FAILED, { position: 'top-center' })
+    return () => void toast.dismiss(id)
+  }, [hasFailed, collapsed])
+
   const label = isPending ? 'Signing out' : 'Sign out'
   const icon = isPending ? (
     <Spinner size="sm" aria-hidden="true" />
@@ -52,7 +62,7 @@ export function SignoutButton({ variant, className }: SignoutButtonProps): React
         {icon}
         {!collapsed && label}
       </Button>
-      {status === 'failed' && !collapsed && (
+      {hasFailed && !collapsed && (
         <p role="alert" className="mt-3 basis-full text-sm text-destructive-text">
           {FAILED}
         </p>
