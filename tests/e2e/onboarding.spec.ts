@@ -83,6 +83,29 @@ async function fillVoice(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 }
 
+test('takes no answers before the page can keep them', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  let release = (): void => undefined
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/_next/static/**/*.js*', async (route) => {
+    await released
+    await route.continue()
+  })
+
+  await page.goto('/onboarding', { waitUntil: 'commit' })
+  await expect(page.getByLabel('Main draw')).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  release()
+  await fillIdentity(page)
+
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).toBeInViewport()
+  await expect(page).toHaveURL(`${BASE_URL}/onboarding`)
+})
+
 test('full wizard walk persists a persona profile and re-gates onboarding', async ({
   page,
   context,

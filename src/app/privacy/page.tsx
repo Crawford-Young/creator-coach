@@ -170,7 +170,11 @@ export default function PrivacyPage(): React.JSX.Element {
             Local storage remembers the theme you choose. Until you choose one, the dark theme is
             used.
           </li>
-          <li>Unsaved setup answers stay in the browser tab until you save or close it.</li>
+          <li>
+            Unsaved setup answers are kept in the browser tab’s storage, so a reload does not lose
+            them. They go once a save in that tab is confirmed. Otherwise they stay, even after you
+            sign out, until the browser clears the tab’s storage, normally when you close it.
+          </li>
         </ul>
       </LegalSection>
 

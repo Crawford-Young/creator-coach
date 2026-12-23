@@ -26,7 +26,7 @@ export default async function OnboardingPage(): Promise<React.JSX.Element> {
           </p>
         </div>
       </div>
-      <PersonaWizard userId={session.user.id} />
+      <PersonaWizard key={session.user.id} userId={session.user.id} />
     </main>
   )
 }
