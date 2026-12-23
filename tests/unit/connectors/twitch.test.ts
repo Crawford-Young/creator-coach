@@ -724,6 +724,46 @@ describe('syncMetrics', () => {
     })
     expect(snapshot).toBeNull()
   })
+
+  it('still measures clips when Twitch has none of the stored streams any more', async () => {
+    const account = await seedAccount()
+    const vodExternalId = `vod-expired-${account.creatorId}`
+    const clipExternalId = `clip-kept-${account.creatorId}`
+    const vodItem = await seedContentItem(account.creatorId, {
+      type: 'vod',
+      externalId: vodExternalId,
+    })
+    const clipItem = await seedContentItem(account.creatorId, {
+      type: 'clip',
+      externalId: clipExternalId,
+    })
+    const router = createFetchRouter()
+    queueValidateOk(router)
+    router.queue(`${HELIX_BASE}/videos?id=${vodExternalId}`, { ok: false, status: 404, body: {} })
+    router.queue(`${HELIX_BASE}/clips?id=${clipExternalId}`, {
+      body: fixtureWithId('clips-metrics', clipExternalId),
+    })
+
+    await twitchConnector.syncMetrics(account, [vodItem, clipItem])
+
+    const snapshots = await collections()
+      .metricSnapshots.find({ 'meta.creatorId': account.creatorId, 'meta.scope': 'item' })
+      .toArray()
+    expect(snapshots.map((snapshot) => snapshot.meta.itemExternalId)).toEqual([clipExternalId])
+  })
+
+  it('fails on any other error from the batch endpoint', async () => {
+    const account = await seedAccount()
+    const vodItem = await seedContentItem(account.creatorId, {
+      type: 'vod',
+      externalId: 'vod-server-error',
+    })
+    const router = createFetchRouter()
+    queueValidateOk(router)
+    router.queue(`${HELIX_BASE}/videos?id=vod-server-error`, { ok: false, status: 500, body: {} })
+
+    await expect(twitchConnector.syncMetrics(account, [vodItem])).rejects.toThrow(TwitchApiError)
+  })
 })
 
 describe('checkLive', () => {

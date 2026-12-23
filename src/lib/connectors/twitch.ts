@@ -11,6 +11,7 @@ const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
 const HELIX_PAGE_SIZE = 100
 const RATE_LIMIT_RESET_HEADER = 'Ratelimit-Reset'
+const HTTP_NOT_FOUND = 404
 const HTTP_TOO_MANY_REQUESTS = 429
 const SECONDS_TO_MS = 1000
 const RECENT_CLIPS_WINDOW_MS = 30 * 24 * 60 * 60 * SECONDS_TO_MS
@@ -32,9 +33,12 @@ export class TwitchRateLimitError extends Error {
 }
 
 export class TwitchApiError extends Error {
+  readonly status: number
+
   constructor(status: number) {
     super(`Twitch API request failed with status ${status}`)
     this.name = 'TwitchApiError'
+    this.status = status
   }
 }
 
@@ -372,7 +376,9 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
 /**
  * Fetches current view_count for a batch of externalIds against a Twitch
  * id-batch endpoint (Videos or Clips), chunked to HELIX_PAGE_SIZE ids per
- * request, and merges results into the shared viewCounts map.
+ * request, and merges results into the shared viewCounts map. Twitch skips
+ * ids it no longer has but answers 404 when it has none of them, as when
+ * every stored stream has expired, so a 404 means "no counts", not a failure.
  */
 async function fetchViewCounts<T extends { id: string; view_count: number }>(
   account: PlatformAccountDoc,
@@ -385,7 +391,11 @@ async function fetchViewCounts<T extends { id: string; view_count: number }>(
 ): Promise<void> {
   for (const idsChunk of chunk(externalIds, HELIX_PAGE_SIZE)) {
     const url = buildHelixUrlMulti(path, 'id', idsChunk)
-    const envelope = listEnvelopeSchema.parse(await fetchHelixJson(url, accessToken))
+    const body = await fetchHelixJson(url, accessToken).catch((error: unknown) => {
+      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) return { data: [] }
+      throw error
+    })
+    const envelope = listEnvelopeSchema.parse(body)
     for (const parsed of parseListItems(envelope.data, schema, account.creatorId, itemKind)) {
       viewCounts.set(parsed.data.id, parsed.data.view_count)
     }
