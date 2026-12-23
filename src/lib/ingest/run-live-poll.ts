@@ -1,4 +1,5 @@
 import { collections } from '@/db'
+import { assertWritable } from '@/db/writable'
 import { checkLive } from '@/lib/connectors/twitch'
 import { runIsolated, type IngestSummary } from '@/lib/ingest/run-daily'
 
@@ -16,5 +17,12 @@ export async function runLivePoll(): Promise<IngestSummary> {
     .find({ status: ACTIVE_STATUS, platform: TWITCH_PLATFORM })
     .toArray()
 
-  return runIsolated(accounts, checkLive, 'runLivePoll: account check failed')
+  return runIsolated(
+    accounts,
+    async (account) => {
+      await assertWritable('metricSnapshots')
+      await checkLive(account)
+    },
+    'runLivePoll: account check failed',
+  )
 }

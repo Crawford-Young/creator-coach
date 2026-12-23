@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z, ZodError } from 'zod'
+import { CollectionNotWritableError } from '@/db/writable'
 import { classifyIngestError } from '@/lib/ingest/error-code'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import {
@@ -55,6 +56,12 @@ describe('classifyIngestError', () => {
 
   it('maps ZodError to envelope_invalid', () => {
     expect(classifyIngestError(realZodError())).toBe('envelope_invalid')
+  })
+
+  it('maps a missing index or collection to database_not_ready', () => {
+    expect(classifyIngestError(new CollectionNotWritableError('contentItems'))).toBe(
+      'database_not_ready',
+    )
   })
 
   it('maps a plain Error to internal_error', () => {

@@ -14,6 +14,7 @@ import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import type { PlatformConnector } from '@/lib/connectors/types'
 import { logger } from '@/lib/logger'
+import { assertWritable, CollectionNotWritableError } from '@/db/writable'
 import { classifyIngestError, type IngestErrorCode } from '@/lib/ingest/error-code'
 import { env } from '@/env'
 
@@ -149,8 +150,9 @@ async function ensureIndexesInTime(): Promise<void> {
 
 /**
  * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
- * without them). A failure or a slow build never
- * stops the ingest; a build goes on in the database. The report holds names and codes only: the driver's own error carries
+ * without them). A failure or a slow build stops
+ * the ingest only if its writes rely on what is missing; a build goes on in the
+ * database. The report holds names and codes only: the driver's own error carries
  * hosts and stored values.
  */
 async function updateIndexes(): Promise<IndexStepResult> {
@@ -165,6 +167,13 @@ async function updateIndexes(): Promise<IndexStepResult> {
 
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
+  try {
+    await assertWritable('contentItems', 'metricSnapshots')
+  } catch (error) {
+    if (!(error instanceof CollectionNotWritableError)) throw error
+    reportError(error)
+    return [{ step: 'indexes', ok: false, error: classifyIngestError(error) }]
+  }
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 

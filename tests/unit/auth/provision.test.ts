@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ObjectId } from 'mongodb'
 import { collections, type CreatorDoc } from '@/db'
@@ -17,12 +16,14 @@ describe('provisionCreator', () => {
   beforeAll(async () => {
     const { creators } = collections()
     await Promise.all(
-      Array.from({ length: WARM_POOL_READS }, () => creators.findOne({ userId: randomUUID() })),
+      Array.from({ length: WARM_POOL_READS }, () =>
+        creators.findOne({ userId: new ObjectId().toHexString() }),
+      ),
     )
   })
 
   it('creates a creator document for a new user and returns the mapped creator', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
 
     const creator = await provisionCreator(userId, 'Streamer')
 
@@ -44,7 +45,7 @@ describe('provisionCreator', () => {
   })
 
   it('is idempotent — a second call for the same user reuses the existing document', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
 
     const first = await provisionCreator(userId, 'Original')
     const second = await provisionCreator(userId, 'Renamed')
@@ -55,7 +56,7 @@ describe('provisionCreator', () => {
   })
 
   it('falls back to the default display name when displayName is blank', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
 
     const creator = await provisionCreator(userId, '')
 
@@ -66,7 +67,7 @@ describe('provisionCreator', () => {
 
   it('resolves both concurrent calls for the same user without a duplicate-key throw', async () => {
     for (let round = 0; round < RACE_ROUNDS; round++) {
-      const userId = randomUUID()
+      const userId = new ObjectId().toHexString()
 
       const [first, second] = await Promise.all([
         provisionCreator(userId, 'ConcurrentA'),
@@ -82,7 +83,7 @@ describe('provisionCreator', () => {
   // implementation would trip. This asserts the atomicity itself: a single
   // findOneAndUpdate upsert, never a separate findOne+insertOne.
   it('provisions via a single atomic findOneAndUpdate upsert, not check-then-insert', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
     const { creators } = collections()
     const findOneAndUpdateSpy = vi.spyOn(Object.getPrototypeOf(creators), 'findOneAndUpdate')
     const insertOneSpy = vi.spyOn(Object.getPrototypeOf(creators), 'insertOne')
@@ -101,7 +102,7 @@ describe('provisionCreator', () => {
   })
 
   it('leaves platforms untouched for an existing creator on re-provision', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
     const { creators } = collections()
     const seeded: CreatorDoc = {
       _id: new ObjectId(),
@@ -121,7 +122,7 @@ describe('provisionCreator', () => {
   })
 
   it('throws if findOneAndUpdate unexpectedly returns no document', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
     const { creators } = collections()
     const spy = vi
       .spyOn(Object.getPrototypeOf(creators), 'findOneAndUpdate')

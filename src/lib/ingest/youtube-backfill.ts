@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { PlatformAccountDoc } from '@/db'
+import { assertWritable } from '@/db/writable'
 import {
   addDays,
   authorizedGet,
@@ -62,6 +63,7 @@ async function fetchChannelPublishedAt(account: PlatformAccountDoc): Promise<Dat
  * duplicating the series.
  */
 export async function backfillYouTubeChannel(account: PlatformAccountDoc): Promise<BackfillResult> {
+  await assertWritable('metricSnapshots')
   const publishedAt = await fetchChannelPublishedAt(account)
   const startDate = toUtcDateOnly(publishedAt)
   // Stops at the settled boundary rather than at today: a day fetched while
