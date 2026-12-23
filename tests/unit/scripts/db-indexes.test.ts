@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Db } from 'mongodb'
+import { ObjectId, type Db } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
 import { NON_UNIQUE_INDEXES, UNIQUE_INDEXES } from '@/db/index-specs.mjs'
@@ -248,6 +248,29 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     expect(output).not.toContain('superseded')
     expect(output).not.toContain(userId)
     expect(await db.collection('creators').countDocuments()).toBe(2)
+  })
+
+  // Two people's worth of data may hang off such rows: which one stays is a person's call.
+  it.each([
+    ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates],
+    ['a production deploy', DEPLOY_SCRIPT, 0],
+  ])('leaves a Twitch account linked twice as it is: %s', async (_, script, status) => {
+    const key = { provider: 'twitch', providerAccountId: 'private-twitch-id' }
+    const rows = [
+      { ...key, userId: new ObjectId() },
+      { ...key, userId: new ObjectId() },
+    ]
+    await db.collection('accounts').insertMany(rows)
+
+    const { code, output } = await run(script, { VERCEL_ENV: 'production' })
+
+    expect(code).toBe(status)
+    expect(output).toContain(
+      'accounts.provider_1_providerAccountId_1 failed: MongoServerError 11000 DuplicateKey',
+    )
+    expect(output).not.toContain(key.providerAccountId)
+    for (const { userId } of rows) expect(output).not.toContain(userId.toHexString())
+    expect(await db.collection('accounts').find().toArray()).toEqual(rows)
   })
 
   it.each([

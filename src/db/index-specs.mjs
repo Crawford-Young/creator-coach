@@ -45,6 +45,9 @@ export const UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
+  // One user per Twitch account: src/lib/auth-adapter.ts handles the sign-in
+  // this turns away. Rows stored twice keep it from being built; a person decides.
+  { collection: 'accounts', key: { provider: 1, providerAccountId: 1 } },
 ]
 
 /**

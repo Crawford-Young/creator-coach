@@ -1,4 +1,5 @@
-import type { ObjectId } from 'mongodb'
+import { isDeepStrictEqual } from 'node:util'
+import { MongoServerError, ObjectId } from 'mongodb'
 import type { Adapter, AdapterUser } from 'next-auth/adapters'
 import { collections, getDb } from '@/db'
 import { logStepFailure, type AuthStep } from '@/lib/auth-log'
@@ -19,11 +20,35 @@ async function logged<T>(step: AuthStep, call: () => T | PromiseLike<T>): Promis
  */
 const UNLINKED_USER_GRACE_MS = 5 * 60 * 1000
 
+const DUPLICATE_KEY_CODE = 11000
+const ACCOUNT_INDEX_KEY = { provider: 1, providerAccountId: 1 }
+
 type AccountKey = Parameters<NonNullable<Adapter['getUserByAccount']>>[0]
+type AccountLink = Pick<
+  Parameters<Required<Adapter>['linkAccount']>[0],
+  'userId' | 'type' | 'provider' | 'providerAccountId'
+>
+
+/** A signed-in person tried to link an account that is someone else's. */
+class AccountTakenError extends Error {
+  /** The code Auth.js uses when it finds this out itself; the log shows it too. */
+  readonly type = 'OAuthAccountNotLinked'
+}
 
 /**
- * The user of the first account row whose user still exists. The base adapter
- * reads one row only, so a row left behind by a deleted user hid the live one.
+ * Auth.js wraps whatever an adapter throws, and /signin would then say the
+ * fault is ours. It passes the wrapper to its logger before it reads `type`
+ * for the redirect, which is the only place to put the refusal's code back.
+ */
+export function showRefusal(error: Error): void {
+  const { err } = (error.cause ?? {}) as { readonly err?: unknown }
+  if (err instanceof AccountTakenError) Object.assign(error, { type: err.type })
+}
+
+/**
+ * The user of the first account row whose user still exists. More than one row
+ * is possible only until the unique index exists; the base adapter reads one,
+ * so a row left behind by a deleted user would hide the live one.
  */
 async function findUserByAccount(
   base: Required<Adapter>,
@@ -38,6 +63,41 @@ async function findUserByAccount(
     if (user) return user
   }
   return null
+}
+
+/**
+ * Links the account to `userId`, or changes nothing and returns the user who
+ * has it already. The unique index decides, so of any number of calls at once
+ * one links. A row whose user is gone moves to `userId`, but only while it
+ * still names that user; whoever comes second starts over and finds the first.
+ */
+async function linkOrFindOwner(
+  base: Required<Adapter>,
+  link: AccountLink,
+): Promise<AdapterUser | null> {
+  try {
+    await base.linkAccount(link)
+    return null
+  } catch (error) {
+    const isTaken =
+      error instanceof MongoServerError &&
+      error.code === DUPLICATE_KEY_CODE &&
+      isDeepStrictEqual(error.keyPattern, ACCOUNT_INDEX_KEY)
+    if (!isTaken) throw error
+  }
+  const { userId, provider, providerAccountId } = link
+  const accounts = getDb().collection<{ userId: ObjectId }>('accounts')
+  const row = await accounts.findOne({ provider, providerAccountId })
+  if (row) {
+    const owner = await base.getUser(row.userId.toHexString())
+    if (owner) return owner.id === userId ? null : owner
+    const { modifiedCount } = await accounts.updateOne(
+      { _id: row._id, userId: row.userId },
+      { $set: { userId: new ObjectId(userId) } },
+    )
+    if (modifiedCount === 1) return null
+  }
+  return linkOrFindOwner(base, link)
 }
 
 /** What a sign-in that broke off before linking left: no account, no creator, not recent. */
@@ -65,21 +125,42 @@ async function findUserByEmail(
 
 /**
  * The MongoDB adapter as sign-in uses it: every call it makes is named in the
- * log when it fails, leftovers of broken sign-ins do not lock anyone out, and no
- * token reaches the account row.
+ * log when it fails, leftovers of broken sign-ins do not lock anyone out, two
+ * first sign-ins at once end as one user, and no token reaches the account row.
  * `users` and `accounts` belong to the adapter, hence no `collections()` entry.
  */
 export function signInAdapter(base: Required<Adapter>): Adapter {
+  /**
+   * The users made here and not linked yet, by id. Auth.js links a new user in
+   * the same request, right after making it, and an id is never used twice, so
+   * requests cannot meet here.
+   */
+  const unlinked = new Map<string, AdapterUser>()
+
   return {
     ...base,
     getUserByAccount: (key) => logged('load-user', () => findUserByAccount(base, key)),
     getUserByEmail: (email) => logged('load-user', () => findUserByEmail(base, email)),
-    createUser: (user) => logged('create-user', () => base.createUser(user)),
+    createUser: (data) =>
+      logged('create-user', async () => {
+        const user = await base.createUser(data)
+        unlinked.set(user.id, user)
+        return user
+      }),
     // Only the fields Auth.js reads back. An allow-list: the tokens live encrypted
     // in `platformAccounts`, and nothing reads a copy here.
     linkAccount: ({ userId, type, provider, providerAccountId }) =>
       logged('link-account', async () => {
-        await base.linkAccount({ userId, type, provider, providerAccountId })
+        const newUser = unlinked.get(userId)
+        unlinked.delete(userId)
+        const owner = await linkOrFindOwner(base, { userId, type, provider, providerAccountId })
+        if (!owner) return
+        // Not made by this sign-in: someone already signed in, who must stay who they are.
+        if (!newUser) throw new AccountTakenError()
+        // Lost to another first sign-in with this account. Auth.js ignores what
+        // this returns and goes on with the object createUser gave it, for the
+        // session and for events.signIn, so that object becomes the owner.
+        Object.assign(newUser, owner)
       }),
     createSession: (session) => logged('create-session', () => base.createSession(session)),
     getSessionAndUser: (token) => logged('load-session', () => base.getSessionAndUser(token)),

@@ -13,7 +13,8 @@ const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
 export interface FakePerson {
   readonly id: string
-  readonly email: string
+  /** Twitch leaves the claim out for an account without one. */
+  readonly email?: string
   readonly name: string
 }
 

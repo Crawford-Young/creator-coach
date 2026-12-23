@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
 import { MongoDBAdapter } from '@auth/mongodb-adapter'
-import { ObjectId } from 'mongodb'
+import { MongoServerError, ObjectId } from 'mongodb'
+import type { Adapter } from 'next-auth/adapters'
 import { describe, expect, it } from 'vitest'
 import { getClient, getDb } from '@/db'
 import { env } from '@/env'
+import { signInAdapter } from '@/lib/auth-adapter'
 
 // @auth/mongodb-adapter declares `mongodb: ^6` as its peer, and this repo runs
 // driver 7. The adapter is what stands between a sign-in and a session, so every
@@ -84,5 +86,78 @@ describe('MongoDBAdapter on the installed mongodb driver', () => {
 
     await adapter.deleteSession!(sessionToken)
     await expect(adapter.getSessionAndUser!(sessionToken)).resolves.toBeNull()
+  })
+})
+
+describe('signInAdapter linking an account', () => {
+  const base = adapter as Required<Adapter>
+  const signIn = signInAdapter(base)
+  const newLink = (userId: string) => ({
+    userId,
+    type: 'oidc' as const,
+    provider: 'twitch',
+    providerAccountId: randomUUID(),
+  })
+  const rowsOf = ({ providerAccountId }: { providerAccountId: string }) =>
+    getDb().collection('accounts').find({ providerAccountId }).toArray()
+  const serverError = (code: number, keyPattern: object) =>
+    new MongoServerError({ code, keyPattern })
+  const ACCOUNT_KEY = { provider: 1, providerAccountId: 1 }
+
+  it('points each user that lost its account at its own winner', async () => {
+    const winners = await Promise.all([1, 2, 3].map(() => signIn.createUser!(newUser())))
+    const links = winners.map(({ id }) => newLink(id))
+    for (const link of links) await signIn.linkAccount!(link)
+    const losers = await Promise.all([1, 2, 3].map(() => signIn.createUser!(newUser())))
+
+    await Promise.all(
+      losers.map(({ id }, i) => signIn.linkAccount!({ ...newLink(id), ...links[i], userId: id })),
+    )
+
+    expect(losers).toEqual(winners)
+  })
+
+  it('accepts the same link twice, as two tabs of one signed-in person send it', async () => {
+    const { id } = await base.createUser(newUser())
+    const link = newLink(id)
+
+    await signIn.linkAccount!(link)
+    await signIn.linkAccount!(link)
+
+    expect(await rowsOf(link)).toHaveLength(1)
+  })
+
+  it('links again when the row in the way is gone before it is read', async () => {
+    const { id } = await base.createUser(newUser())
+    const link = newLink(id)
+    let calls = 0
+    const linkAccount: typeof base.linkAccount = async (data) => {
+      calls += 1
+      if (calls === 1) throw serverError(11000, ACCOUNT_KEY)
+      await base.linkAccount(data)
+    }
+
+    await signInAdapter({ ...base, linkAccount }).linkAccount!(link)
+
+    expect(await rowsOf(link)).toMatchObject([{ userId: new ObjectId(id) }])
+  })
+
+  it.each([
+    ['a duplicate key on another index', serverError(11000, { _id: 1 })],
+    ['another server error', serverError(13, ACCOUNT_KEY)],
+  ])('fails on %s, and signs nobody in as the owner', async (_label, error) => {
+    const winner = await signIn.createUser!(newUser())
+    const link = newLink(winner.id)
+    await signIn.linkAccount!(link)
+    const linkAccount = async (): Promise<void> => {
+      throw error
+    }
+    const failing = signInAdapter({ ...base, linkAccount })
+    const loser = await failing.createUser!(newUser())
+    const { id } = loser
+
+    await expect(failing.linkAccount!({ ...link, userId: id })).rejects.toBe(error)
+
+    expect(loser.id).toBe(id)
   })
 })

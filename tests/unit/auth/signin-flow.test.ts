@@ -18,7 +18,7 @@ vi.mock('@/lib/token-crypto', async (importActual) => {
 const SECRET_URI = 'mongodb://admin:hunter2@db.example.test'
 let errorLog: MockInstance<typeof logger.error>
 
-function newPerson(): FakePerson {
+function newPerson(): Required<FakePerson> {
   const id = randomUUID()
   return { id, email: `${id}@example.test`, name: 'Streamer' }
 }
@@ -267,6 +267,8 @@ describe('sign-ins that used to be locked out', () => {
 
     expect(await first.signIn()).toBe('/')
     expect(await overtaker).toBe(NOT_LINKED)
+    expect(await second.session()).toBeNull()
+    expect(await usersWith(person.email)).toHaveLength(1)
 
     expect(await second.signIn()).toBe('/')
     expect(await second.userId()).toBe(await first.userId())
@@ -307,7 +309,7 @@ describe('sign-ins that used to be locked out', () => {
     expect(await usersWith(stranger.email)).toHaveLength(2)
   })
 
-  it('finds the living user behind an account row whose user is gone', async () => {
+  it('gives an account row whose user is gone to the person who signs in with it', async () => {
     const person = newPerson()
     fakeTwitch(person)
     const key = { provider: 'twitch', providerAccountId: person.id }
@@ -321,7 +323,6 @@ describe('sign-ins that used to be locked out', () => {
 
     expect(await browser.userId()).toBe(userId)
     const rows = await getDb().collection('accounts').find(key).toArray()
-    expect(rows).toHaveLength(2)
-    expect(rows).toContainEqual(orphan)
+    expect(rows).toEqual([{ ...orphan, userId: new ObjectId(userId) }])
   })
 })
