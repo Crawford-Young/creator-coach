@@ -5,7 +5,8 @@ import { DEFAULT_DB_NAME } from '@/db/indexes'
 
 function isParsable(uri: string): boolean {
   try {
-    new MongoClient(uri)
+    // As in createClient: the driver refuses this with a maxStalenessSeconds in the URI.
+    new MongoClient(uri, { readPreference: 'primary' })
     return true
   } catch {
     return false

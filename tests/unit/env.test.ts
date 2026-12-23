@@ -45,3 +45,11 @@ it('refuses a password with an unescaped @, without printing it', async () => {
   expect(printed).toContain('MONGODB_URI')
   expect(printed).not.toContain('hunter2')
 })
+
+it('refuses an address that createClient would throw on', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  await expect(loadWith('mongodb://db.example/?maxStalenessSeconds=120')).rejects.toThrow(
+    'Invalid environment variables',
+  )
+})
