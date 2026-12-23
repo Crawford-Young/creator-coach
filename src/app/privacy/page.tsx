@@ -172,8 +172,9 @@ export default function PrivacyPage(): React.JSX.Element {
           </li>
           <li>
             Unsaved setup answers are kept in the browser tab’s storage, so a reload does not lose
-            them. They go once a save in that tab is confirmed. Otherwise they stay, even after you
-            sign out, until the browser clears the tab’s storage, normally when you close it.
+            them. They go once your setup is confirmed as saved there. Otherwise they stay, even
+            after you sign out, until the browser clears the tab’s storage, normally when you close
+            it.
           </li>
         </ul>
       </LegalSection>

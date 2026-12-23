@@ -42,6 +42,7 @@ const toastSuccess = vi.mocked(toast.success)
 const toastError = vi.mocked(toast.error)
 
 afterEach(() => {
+  document.body.replaceChildren()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -395,7 +396,6 @@ describe('PersonaWizard draft', () => {
     expect(container).toHaveTextContent('Chapter 2 of 3')
     expect(document.body).toHaveFocus()
     act(() => root?.unmount())
-    container.remove()
   })
 
   it('takes no answers until it can keep them', () => {
