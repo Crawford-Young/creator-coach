@@ -47,7 +47,10 @@ export const UNIQUE_INDEXES = [
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
   // One user per Twitch account: src/lib/auth-adapter.ts handles the sign-in
   // this turns away, and without it signs people in as it did before. Rows
-  // stored twice keep it from being built until a person removes one.
+  // stored twice keep it from being built until a person removes one. The one
+  // exception to the rule above: it refuses the version before it a second row
+  // for an account (two first sign-ins at once, or a row whose user is gone).
+  // After two sign-ins at once a retry succeeds; the row waits for the new code.
   { collection: 'accounts', key: { provider: 1, providerAccountId: 1 } },
 ]
 

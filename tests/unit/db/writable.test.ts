@@ -146,4 +146,18 @@ describe('hasUniqueIndex', () => {
 
     expect(await hasUniqueIndex('accounts')).toBe(false)
   })
+
+  it('counts a listed index as there when the server refuses the stats', async () => {
+    await db
+      .collection('accounts')
+      .createIndex({ provider: 1, providerAccountId: 1 }, { unique: true })
+    const stats = vi.spyOn(Collection.prototype, 'aggregate').mockImplementation(() => {
+      throw new MongoServerError({ message: 'not allowed', code: 8000 })
+    })
+
+    expect(await hasUniqueIndex('accounts')).toBe(true)
+
+    expect(stats).toHaveBeenCalledTimes(1)
+    stats.mockRestore()
+  })
 })

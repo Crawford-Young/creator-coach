@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { Collection, ObjectId, type Document } from 'mongodb'
+import { Collection, MongoServerError, ObjectId, type Document } from 'mongodb'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { collections, getDb } from '@/db'
 import { logger } from '@/lib/logger'
@@ -12,7 +12,10 @@ import { Browser, fakeTwitch, type FakePerson, type FakeTokens } from '../../hel
 // Auth.js: an upgrade that changes it fails here.
 
 const NOT_LINKED = '/signin?error=OAuthAccountNotLinked'
+const FAILED = '/signin?error=Configuration'
 const UNFORCED_ROUNDS = 10
+const LINK_ATTEMPTS = 3
+const CONFIRM_LIMIT_MS = 2000
 const PAST_THE_GRACE_MS = 6 * 60 * 1000
 
 type Method = 'insertOne' | 'updateOne'
@@ -171,6 +174,59 @@ describe('two first sign-ins with one Twitch account at once', () => {
     }
   })
 
+  // The refusal shows that the index is enforced, so its build must be finished.
+  it('end as one user where the database lists the index but refuses its build state', async () => {
+    const person = newPerson()
+    const tokens = fakeTwitch(person)
+    const real = Collection.prototype.aggregate as (...args: unknown[]) => unknown
+    let refusals = 0
+    vi.spyOn(Collection.prototype, 'aggregate').mockImplementation(function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      if (this.collectionName !== 'accounts') return real.apply(this, args)
+      refusals += 1
+      throw new MongoServerError({ message: 'not allowed', code: 8000 })
+    } as never)
+    const pair = [new Browser(), new Browser()] as const
+
+    expect(await collide(pair, 'loser')).toEqual(['/', '/'])
+
+    expect(refusals).toBe(1)
+    await expectOneUser(person, tokens, pair)
+  })
+
+  it('stop the clock of the index check, and take a late failure of it quietly', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    const started = vi.spyOn(globalThis, 'setTimeout')
+    const stopped = vi.spyOn(globalThis, 'clearTimeout')
+    const clocks = (): unknown[] =>
+      started.mock.results
+        .filter((_, i) => started.mock.calls[i]?.[1] === CONFIRM_LIMIT_MS)
+        .map(({ value }) => value)
+    const cleared = (): unknown[] => stopped.mock.calls.map(([timer]) => timer)
+    try {
+      fakeTwitch(newPerson())
+      expect(await collide([new Browser(), new Browser()], 'loser')).toEqual(['/', '/'])
+      expect(clocks()).toHaveLength(1)
+      expect(cleared()).toEqual(expect.arrayContaining(clocks()))
+
+      const answer = Promise.withResolvers<never>()
+      const real = Collection.prototype.indexes
+      vi.spyOn(Collection.prototype, 'indexes').mockImplementation(function (this: Collection) {
+        return this.collectionName === 'accounts' ? answer.promise : real.call(this)
+      } as never)
+      fakeTwitch(newPerson())
+      expect(await collide([new Browser(), new Browser()], 'loser')).toContain(FAILED)
+      answer.reject(new Error('too late'))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+
   it('leave a user that locks nobody out of its email later', async () => {
     const person = newPerson()
     fakeTwitch(person)
@@ -217,6 +273,64 @@ describe('an account row whose user is gone', () => {
     const userId = await expectOneUser(person, tokens, pair)
     expect(await accountsOf(person)).toEqual([{ ...orphan, userId: new ObjectId(userId) }])
     expect(errorLog).not.toHaveBeenCalled()
+  })
+})
+
+describe('an account that stays taken without an owner to go on as', () => {
+  /** Counts the links tried, and runs `beforeFirst` ahead of the first of them. */
+  function countLinks(beforeFirst: () => Promise<unknown>): () => number {
+    let links = 0
+    intercept('insertOne', async (name, call) => {
+      if (name !== 'accounts') return call()
+      links += 1
+      // An endless loop would outlive this test.
+      if (links > 2 * LINK_ATTEMPTS) throw new Error('tried too often')
+      if (links === 1) await beforeFirst()
+      return call()
+    })
+    return () => links
+  }
+
+  it('is given up after three tries when the row already names the new user, who is gone', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    const links = countLinks(async () => {
+      const [user] = await usersOf(person)
+      await getDb().collection('users').deleteOne({ _id: user?._id })
+      await getDb()
+        .collection('accounts')
+        .bulkWrite([{ insertOne: { document: { userId: user?._id, ...keyOf(person) } } }])
+    })
+
+    expect(await new Browser().signIn()).toBe(FAILED)
+
+    expect(links()).toBe(LINK_ATTEMPTS)
+    expect(errorLog.mock.calls.map(([fields]) => fields)).toEqual([
+      { step: 'link-account', errors: ['MongoServerError 11000'] },
+    ])
+    expect(await accountsOf(person)).toHaveLength(1)
+  })
+
+  it('is given up after three tries when no row is found under it', async () => {
+    const person = newPerson()
+    fakeTwitch(person)
+    const accounts = getDb().collection('accounts')
+    const row = { _id: new ObjectId(), userId: new ObjectId(), ...keyOf(person) }
+    await accounts.insertOne(row)
+    // What an index that compares ids differently, such as by letter case, looks like.
+    const real = Collection.prototype.findOne as (...args: unknown[]) => Promise<unknown>
+    vi.spyOn(Collection.prototype, 'findOne').mockImplementation(function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      return this.collectionName === 'accounts' ? Promise.resolve(null) : real.apply(this, args)
+    } as never)
+    const links = countLinks(async () => {})
+
+    expect(await new Browser().signIn()).toBe(FAILED)
+
+    expect(links()).toBe(LINK_ATTEMPTS)
+    expect(await accountsOf(person)).toEqual([row])
   })
 })
 

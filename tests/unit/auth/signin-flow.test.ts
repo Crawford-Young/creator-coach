@@ -87,7 +87,7 @@ describe('Twitch sign-in through the real handler', () => {
     expect(errorLog).not.toHaveBeenCalled()
   })
 
-  it('asks about the index on accounts only to move a row whose user is gone', async () => {
+  it('asks about the index on accounts only once it has refused a link', async () => {
     const asked: string[] = []
     for (const method of ['indexes', 'aggregate'] as const) {
       const real = Collection.prototype[method] as (...args: unknown[]) => unknown

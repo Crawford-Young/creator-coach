@@ -1,7 +1,16 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
 import { Collection, MongoServerError, ObjectId, type Document } from 'mongodb'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest'
 import { getDb } from '@/db'
 import { logger } from '@/lib/logger'
 import { Browser, fakeTwitch, type FakePerson } from '../../helpers/fake-twitch'
@@ -48,6 +57,29 @@ async function signIn(person: FakePerson): Promise<string | undefined> {
   return browser.userId()
 }
 
+/** Two first sign-ins that have both found nobody when they make their users. */
+async function signInAtOnce(
+  person: FakePerson,
+): Promise<{ readonly pair: readonly Browser[]; readonly landings: readonly string[] }> {
+  fakeTwitch(person)
+  const bothFoundNobody = Promise.withResolvers<void>()
+  const real = Collection.prototype.insertOne
+  let made = 0
+  const inserts = vi.spyOn(Collection.prototype, 'insertOne')
+  inserts.mockImplementation(async function (this: Collection, doc) {
+    if (this.collectionName === 'users') {
+      made += 1
+      if (made === 2) bothFoundNobody.resolve()
+      await bothFoundNobody.promise
+    }
+    return real.call(this, doc)
+  })
+  const pair = [new Browser(), new Browser()]
+  const landings = await Promise.all(pair.map((browser) => browser.signIn()))
+  inserts.mockRestore()
+  return { pair, landings }
+}
+
 async function storeTwice(): Promise<void> {
   const person = newPerson()
   await storeRows(person, await storeUser(person), await storeUser(person))
@@ -90,25 +122,10 @@ describe.each([
 
   it('makes two users of two first sign-ins at once, then keeps to the older row', async () => {
     const person = newPerson()
-    fakeTwitch(person)
-    const bothFoundNobody = Promise.withResolvers<void>()
-    const real = Collection.prototype.insertOne
-    let made = 0
-    vi.spyOn(Collection.prototype, 'insertOne').mockImplementation(async function (
-      this: Collection,
-      doc,
-    ) {
-      if (this.collectionName === 'users') {
-        made += 1
-        if (made === 2) bothFoundNobody.resolve()
-        await bothFoundNobody.promise
-      }
-      return real.call(this, doc)
-    })
-    const pair = [new Browser(), new Browser()]
 
-    expect(await Promise.all(pair.map((browser) => browser.signIn()))).toEqual(['/', '/'])
+    const { pair, landings } = await signInAtOnce(person)
 
+    expect(landings).toEqual(['/', '/'])
     const rows = await rowsOf(person)
     const users = await Promise.all(pair.map((browser) => browser.userId()))
     expect(new Set(users).size).toBe(2)
@@ -145,39 +162,122 @@ describe('a person whose account is stored twice', () => {
   })
 })
 
-// These indexes do refuse the new link. Only the rule that no such row can be
-// stored twice allows moving the old one, so without proof it stays.
-describe('an account row whose user is gone, when the index cannot be confirmed', () => {
-  async function expectUntouched(): Promise<void> {
-    const person = newPerson()
+/** Answers the calls sign-in makes about `accounts` itself, and lets the others through. */
+function answerForAccounts(method: 'indexes' | 'aggregate', answer: () => unknown): void {
+  const real = Collection.prototype[method] as (...args: unknown[]) => unknown
+  vi.spyOn(Collection.prototype, method).mockImplementation(function (
+    this: Collection,
+    ...args: unknown[]
+  ) {
+    return this.collectionName === 'accounts' ? answer() : real.apply(this, args)
+  } as never)
+}
+
+const never = (): Promise<never> => new Promise(() => {})
+const buildUnique = (options = {}): Promise<string> =>
+  accounts().createIndex(ACCOUNT_KEY, { unique: true, ...options })
+
+// These indexes do refuse the second link. What the new code does after that
+// relies on the index being the right one, so without a clear yes the refusal stands.
+describe.each([
+  [
+    'it covers only some rows',
+    () => buildUnique({ partialFilterExpression: { provider: 'twitch' } }),
+  ],
+  ['it is sparse', () => buildUnique({ sparse: true })],
+  [
+    'the database refuses the question',
+    async () => {
+      await buildUnique()
+      const refused = new MongoServerError({ message: 'not allowed', code: 13 })
+      answerForAccounts('indexes', () => Promise.reject(refused))
+    },
+  ],
+  [
+    'the question fails',
+    async () => {
+      await buildUnique()
+      answerForAccounts('indexes', () => Promise.reject(new Error('gone')))
+    },
+  ],
+  [
+    'the list of indexes never comes',
+    async () => {
+      await buildUnique()
+      answerForAccounts('indexes', never)
+    },
+  ],
+  [
+    'the state of its build never comes',
+    async () => {
+      await buildUnique()
+      answerForAccounts('aggregate', () => ({ toArray: never }))
+    },
+  ],
+])('with an index on accounts that is not confirmed, because %s', (_reason, prepare) => {
+  const FAILED = '/signin?error=Configuration'
+  const SOON_MS = 5000
+  let log: MockInstance<typeof logger.error>
+  const linkFailures = (): unknown[] =>
+    log.mock.calls
+      .map(([fields]) => fields as { readonly step?: string })
+      .filter(({ step }) => step === 'link-account')
+
+  beforeEach(async () => {
+    await prepare()
+    log = vi.spyOn(logger, 'error')
+  })
+
+  it(
+    'leaves an account row whose user is gone as it is',
+    async () => {
+      const person = newPerson()
+      fakeTwitch(person)
+      const rows = await storeRows(person, await storeUser(person, true))
+
+      expect(await new Browser().signIn()).toBe(FAILED)
+
+      expect(linkFailures()).toEqual([{ step: 'link-account', errors: ['MongoServerError 11000'] }])
+      expect(await rowsOf(person)).toEqual(rows)
+    },
+    SOON_MS,
+  )
+
+  it(
+    'fails the second of two first sign-ins at once, and its next try succeeds',
+    async () => {
+      const person = newPerson()
+
+      const { pair, landings } = await signInAtOnce(person)
+
+      expect([...landings].sort()).toEqual(['/', FAILED])
+      expect(linkFailures()).toEqual([{ step: 'link-account', errors: ['MongoServerError 11000'] }])
+      const rows = await rowsOf(person)
+      const winner = pair[landings.indexOf('/')]
+      const loser = pair[landings.indexOf(FAILED)]
+      expect(rows).toHaveLength(1)
+      expect(await winner?.userId()).toBe(String(rows[0]?.userId))
+      expect(await loser?.userId()).toBeUndefined()
+
+      expect(await loser?.signIn()).toBe('/')
+      expect(await loser?.userId()).toBe(String(rows[0]?.userId))
+      expect(await rowsOf(person)).toEqual(rows)
+    },
+    SOON_MS,
+  )
+})
+
+describe('an index on accounts that takes two ids for one', () => {
+  it('fails the sign-in it refuses, and leaves the other row', async () => {
+    await buildUnique({ collation: { locale: 'en', strength: 2 } })
+    const other = { ...newPerson(), id: 'ABC' }
+    const rows = await storeRows(other, await storeUser(other))
+    const person = { ...newPerson(), id: 'abc' }
     fakeTwitch(person)
-    const rows = await storeRows(person, await storeUser(person, true))
-    const log = vi.spyOn(logger, 'error')
 
     expect(await new Browser().signIn()).toBe('/signin?error=Configuration')
 
-    expect(log.mock.calls.map(([fields]) => fields)).toEqual([
-      { step: 'link-account', errors: ['MongoServerError 11000'] },
-    ])
-    expect(await rowsOf(person)).toEqual(rows)
-  }
-
-  it('stays when the index covers only some rows', async () => {
-    await accounts().createIndex(ACCOUNT_KEY, {
-      unique: true,
-      partialFilterExpression: { provider: 'twitch' },
-    })
-
-    await expectUntouched()
-  })
-
-  it.each([
-    ['refuses the question', new MongoServerError({ message: 'not allowed', code: 13 })],
-    ['does not answer it', new Error('gone')],
-  ])('stays when the database %s', async (_label, error) => {
-    await accounts().createIndex(ACCOUNT_KEY, { unique: true })
-    vi.spyOn(Collection.prototype, 'indexes').mockRejectedValue(error)
-
-    await expectUntouched()
+    expect(await rowsOf(person)).toEqual([])
+    expect(await rowsOf(other)).toEqual(rows)
   })
 })

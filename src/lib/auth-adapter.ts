@@ -23,6 +23,9 @@ const UNLINKED_USER_GRACE_MS = 5 * 60 * 1000
 
 const DUPLICATE_KEY_CODE = 11000
 const ACCOUNT_INDEX_KEY = { provider: 1, providerAccountId: 1 }
+/** How long a refused sign-in waits for the database to confirm the index; no answer is a no. */
+const INDEX_CHECK_LIMIT_MS = 2000
+const MAX_LINK_ATTEMPTS = 3
 
 type AccountKey = Parameters<NonNullable<Adapter['getUserByAccount']>>[0]
 type AccountLink = Pick<
@@ -67,20 +70,23 @@ async function findUserByAccount(
 }
 
 /**
- * Links the account to `userId`, or changes nothing and returns the user who
- * has it already. The unique index decides, so of any number of calls at once
- * one links. A row whose user is gone moves to `userId`, but only while it
- * still names that user; whoever comes second starts over and finds the first.
- *
- * A database without that index takes every link, as it always did. Only the
- * index's own refusal leads past the insert, so an ordinary sign-in needs no
- * check. Moving a row asks once more, and without a clear yes the refusal stands.
+ * Whether the database confirms the unique index in time. A listed index whose
+ * build state it does not tell counts: it has just refused a link, so it is enforced.
  */
-async function linkOrFindOwner(
-  base: Required<Adapter>,
-  link: AccountLink,
-): Promise<AdapterUser | null> {
-  let refusal: MongoServerError
+async function isAccountIndexConfirmed(): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), INDEX_CHECK_LIMIT_MS)
+  })
+  try {
+    return await Promise.race([hasUniqueIndex('accounts').catch(() => false), limit])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Links the account, or returns the unique index's refusal. */
+async function tryLink(base: Required<Adapter>, link: AccountLink): Promise<Error | null> {
   try {
     await base.linkAccount(link)
     return null
@@ -89,23 +95,45 @@ async function linkOrFindOwner(
       error instanceof MongoServerError &&
       error.code === DUPLICATE_KEY_CODE &&
       isDeepStrictEqual(error.keyPattern, ACCOUNT_INDEX_KEY)
-    if (!isTaken) throw error
-    refusal = error
+    if (isTaken) return error
+    throw error
   }
+}
+
+/**
+ * Links the account to `userId`, or changes nothing and returns the user who
+ * has it already. The unique index decides, so of any number of calls at once
+ * one links. A row whose user is gone moves to `userId`, but only while it
+ * still names that user; whoever comes second starts over and finds the first.
+ *
+ * A database without that index takes every link, as it always did, and an
+ * ordinary sign-in is never refused, so it asks nothing more. After a refusal
+ * everything here relies on the index: unless the database confirms it, or
+ * when three tries do not settle who has the account, the refusal stands.
+ */
+async function linkOrFindOwner(
+  base: Required<Adapter>,
+  link: AccountLink,
+): Promise<AdapterUser | null> {
   const { userId, provider, providerAccountId } = link
   const accounts = getDb().collection<{ userId: ObjectId }>('accounts')
-  const row = await accounts.findOne({ provider, providerAccountId })
-  if (row) {
-    const owner = await base.getUser(row.userId.toHexString())
-    if (owner) return owner.id === userId ? null : owner
-    if (!(await hasUniqueIndex('accounts').catch(() => false))) throw refusal
-    const { modifiedCount } = await accounts.updateOne(
-      { _id: row._id, userId: row.userId },
-      { $set: { userId: new ObjectId(userId) } },
-    )
-    if (modifiedCount === 1) return null
+  let refusal = await tryLink(base, link)
+  for (let attempt = 1; refusal; attempt += 1) {
+    if (!(await isAccountIndexConfirmed())) throw refusal
+    const row = await accounts.findOne({ provider, providerAccountId })
+    if (row) {
+      const owner = await base.getUser(row.userId.toHexString())
+      if (owner) return owner.id === userId ? null : owner
+      const { modifiedCount } = await accounts.updateOne(
+        { _id: row._id, userId: row.userId },
+        { $set: { userId: new ObjectId(userId) } },
+      )
+      if (modifiedCount === 1) return null
+    }
+    if (attempt === MAX_LINK_ATTEMPTS) throw refusal
+    refusal = await tryLink(base, link)
   }
-  return linkOrFindOwner(base, link)
+  return null
 }
 
 /** What a sign-in that broke off before linking left: no account, no creator, not recent. */
