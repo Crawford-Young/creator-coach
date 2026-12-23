@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { ObjectId } from 'mongodb'
 import { z } from 'zod'
-import { PLAIN_SNAPSHOTS_DB } from '../../globalSetup'
+import { PLAIN_TIMESERIES_DB } from '../../globalSetup'
 import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
 import {
   lastCaptureStages,
@@ -551,7 +551,7 @@ describe('queryLatestItemMetrics — query plan on a long history (#73)', () => 
   // holds at most 5 buckets per item (4 full spans plus a straddle).
   const MAX_BUCKETS_PER_ITEM = 5
   // A plain collection has no buckets: its index holds one key per reading.
-  const isPlain = process.env.MONGODB_DB === PLAIN_SNAPSHOTS_DB
+  const isPlain = process.env.MONGODB_DB === PLAIN_TIMESERIES_DB
   const MAX_KEYS_PER_ITEM = isPlain ? HISTORY_DAYS : MAX_BUCKETS_PER_ITEM
   const FIRST_DAY = Date.UTC(2026, 0, 1)
   const HOUR_MS = 3600000

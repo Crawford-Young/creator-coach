@@ -4,9 +4,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { collections, ensureIndexes, getDb, type PlatformAccountDoc } from '@/db'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { linkPlatformAccount } from '@/lib/connections/link-account'
+import { checkRaidSubscriptions } from '@/lib/eventsub/subscriptions'
 import { runDailyIngest } from '@/lib/ingest/run-daily'
 import { logger } from '@/lib/logger'
 import { provisionCreator } from '@/lib/provision'
+import { excludeChannelFor } from '@/lib/raids/commands'
 import { reportError } from '@/lib/report-error'
 import { requireCreator } from '@/lib/tenant'
 import { Browser, fakeTwitch } from '../helpers/fake-twitch'
@@ -16,6 +18,10 @@ vi.hoisted(() => {
   process.env.MONGODB_DB = `no-indexes-${process.pid}-${Date.now()}`
 })
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
+vi.mock('@/lib/eventsub/subscriptions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/eventsub/subscriptions')>()
+  return { ...actual, checkRaidSubscriptions: vi.fn(actual.checkRaidSubscriptions) }
+})
 vi.mock('@/lib/tenant', () => ({ requireCreator: vi.fn() }))
 
 const RACERS = 8
@@ -117,6 +123,33 @@ describe('without the indexes', () => {
 
     await expect(savePersonaProfile({})).rejects.toMatchObject(REFUSED)
     expect(await collections().personaProfiles.countDocuments()).toBe(0)
+  })
+
+  it('stores one row for "don\'t suggest" clicks that race', async () => {
+    const { raidExclusions } = collections()
+    // Creating the collection inside the race would put the clicks in line.
+    await getDb().createCollection('raidExclusions')
+    await Promise.all(Array.from({ length: RACERS }, () => raidExclusions.findOne({})))
+
+    await Promise.all(Array.from({ length: RACERS }, () => excludeChannelFor(CREATOR_ID, '501')))
+
+    expect(await raidExclusions.find().toArray()).toMatchObject([
+      { _id: `${CREATOR_ID}:501`, creatorId: CREATOR_ID, broadcasterId: '501' },
+    ])
+  })
+
+  it('checks the raid subscriptions, and shows their rows, when no account can be synced', async () => {
+    const row = { platform: 'twitch', task: 'raid_subscription', ok: true } as const
+    vi.mocked(checkRaidSubscriptions).mockResolvedValueOnce([row])
+    const twin = { platform: 'twitch', externalId: 'same' }
+    await getDb()
+      .collection('contentItems')
+      .insertMany([{ ...twin }, { ...twin }])
+
+    expect(await runDailyIngest()).toEqual([
+      { step: 'indexes', ok: false, error: 'database_not_ready' },
+      row,
+    ])
   })
 
   it('syncs no account when contentItems has duplicates', async () => {

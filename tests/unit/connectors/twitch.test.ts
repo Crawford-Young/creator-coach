@@ -561,6 +561,53 @@ describe('syncContent', () => {
       expect(bulkWrite.mock.calls.flatMap(([operations]) => operations)).toHaveLength(1)
     })
 
+    it.each([
+      { failing: 'recent', stored: 'popular' },
+      { failing: 'all-time', stored: 'recent' },
+    ])('keeps the $stored clips when the $failing read fails, and still fails', async (read) => {
+      const account = await linkedOn(daysBefore(1))
+      const popular = [newClip(LONG_AGO, 900)]
+      const recent = [newClip(daysBefore(1), 0)]
+      fakeClipsApi([...popular, ...recent], 100, 1)
+      const answer = fetch
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) => {
+          const { pathname, searchParams } = new URL(input)
+          const isRead = searchParams.has('started_at') === (read.failing === 'recent')
+          if (pathname === '/helix/clips' && isRead) return new Response('{}', { status: 503 })
+          return answer(input)
+        }),
+      )
+
+      await expect(twitchConnector.syncContent(account)).rejects.toMatchObject({ status: 503 })
+
+      const kept = read.stored === 'popular' ? popular : recent
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf(kept))
+    })
+
+    it('throws the first failure and logs both when neither read works', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const statuses = [503, 500]
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) =>
+          new URL(input).pathname === '/helix/clips'
+            ? new Response('{}', { status: statuses.shift()! })
+            : Response.json({ data: [], pagination: {} }),
+        ),
+      )
+      const warn = vi.spyOn(logger, 'warn')
+
+      await expect(twitchConnector.syncContent(account)).rejects.toMatchObject({ status: 503 })
+
+      const logged = [503, 500].map((status) => [
+        { creatorId: account.creatorId, err: expect.objectContaining({ status }) },
+        'fetchAllClips: a read failed',
+      ])
+      expect(warn.mock.calls).toEqual(logged)
+    })
+
     it('stops paging a read that never runs out of cursors', async () => {
       const account = await linkedOn(daysBefore(1))
       const clips = Array.from({ length: PAGE_LIMIT + 5 }, (_, i) => newClip(LONG_AGO, i))
@@ -743,8 +790,13 @@ describe('syncMetrics', () => {
     router.queue(`${HELIX_BASE}/clips?id=${clipExternalId}`, {
       body: fixtureWithId('clips-metrics', clipExternalId),
     })
+    const warn = vi.spyOn(logger, 'warn')
 
     await twitchConnector.syncMetrics(account, [vodItem, clipItem])
+
+    expect(warn.mock.calls).toEqual([
+      [{ creatorId: account.creatorId, path: '/videos' }, 'fetchViewCounts: not found'],
+    ])
 
     const snapshots = await collections()
       .metricSnapshots.find({ 'meta.creatorId': account.creatorId, 'meta.scope': 'item' })

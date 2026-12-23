@@ -160,7 +160,7 @@ export async function queryChannelSeries(
 
 /**
  * One item's day series. The item is keyed on (platform, externalId) because
- * externalId is unique only per platform (scripts/db-indexes.mjs). `now`
+ * externalId is unique only per platform (src/db/index-specs.mjs). `now`
  * carries the same caller-owns-the-clock contract as `ChannelSeriesOptions`.
  */
 export async function queryItemSeries(

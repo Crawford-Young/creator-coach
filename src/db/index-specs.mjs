@@ -1,8 +1,9 @@
 // @ts-check
-// The one source of the MongoDB index lists and the metricSnapshots
-// time-series options. Plain .mjs so plain node can import it
-// (scripts/db-indexes.mjs, tests/e2e/start-server.mjs) without TypeScript,
-// @t3-oss/env or Next; src/db/indexes.ts re-exports it for the app and tests.
+// The one source of the MongoDB index lists and the time-series collections.
+// Plain .mjs so plain node can import it (scripts/db-indexes.mjs,
+// tests/e2e/start-server.mjs) without TypeScript, @t3-oss/env or Next.
+// src/db/indexes.ts re-exports what the app and the test setup use:
+// DEFAULT_DB_NAME, TIMESERIES_COLLECTIONS, UNIQUE_INDEXES and createIndexes.
 
 import { MongoServerError } from 'mongodb'
 
@@ -11,12 +12,24 @@ import { MongoServerError } from 'mongodb'
 /** The database when MONGODB_DB is unset, for the app and the index script. */
 export const DEFAULT_DB_NAME = 'creator-coach'
 
-export const METRIC_SNAPSHOTS_COLLECTION = 'metricSnapshots'
-
-/** @type {import('mongodb').CreateCollectionOptions} */
-export const METRIC_SNAPSHOTS_OPTIONS = {
-  timeseries: { timeField: 'capturedAt', metaField: 'meta', granularity: 'hours' },
-}
+/**
+ * Native time-series collections. Each must be created before anything inserts
+ * into it or indexes it: MongoDB would auto-create a missing one plain, and
+ * cannot convert it. A plain one is accepted, so code must be correct on both.
+ *
+ * @type {readonly { readonly name: string, readonly options: import('mongodb').CreateCollectionOptions }[]}
+ */
+export const TIMESERIES_COLLECTIONS = [
+  {
+    name: 'metricSnapshots',
+    options: { timeseries: { timeField: 'capturedAt', metaField: 'meta', granularity: 'hours' } },
+  },
+  // The raid finder's sightings (#40), read by the collab finder (#41).
+  {
+    name: 'channelSightings',
+    options: { timeseries: { timeField: 'seenAt', metaField: 'meta', granularity: 'hours' } },
+  },
+]
 
 /**
  * A production deploy normally builds these before its code is live, so a new
@@ -31,13 +44,15 @@ export const UNIQUE_INDEXES = [
   { collection: 'personaProfiles', key: { creatorId: 1 } },
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
+  { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
 ]
 
 /**
- * Read-path indexes. `metricSnapshots` can be a native time-series collection: it
- * takes secondary indexes on meta subfields and the time field, never a unique
- * one — so it must already exist as time-series before this list is built,
- * or createIndex would auto-create it as a plain collection.
+ * Read-path indexes. `metricSnapshots` and `channelSightings` can be native
+ * time-series collections: those take secondary indexes on meta subfields and
+ * the time field, never a unique one — so they must already exist as
+ * time-series before this list is built, or createIndex would auto-create them
+ * as plain collections.
  *
  * @type {readonly IndexSpec[]}
  */
@@ -45,9 +60,15 @@ export const NON_UNIQUE_INDEXES = [
   // /content's creator-scoped, newest-first bounded find (and the daily
   // ingest's recent-items read).
   { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
+  // The raid finder's "raided recently" read, newest first (#40).
+  { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
+  // The raid finder's "raided you" read, newest first (#42).
+  { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
+  // The collab finder's 30-day read of one creator's sightings (#41).
+  { collection: 'channelSightings', key: { 'meta.creatorId': 1, seenAt: -1 } },
   // Per-item snapshot reads: the latest-metrics phases and the item series.
   {
-    collection: METRIC_SNAPSHOTS_COLLECTION,
+    collection: 'metricSnapshots',
     key: {
       'meta.creatorId': 1,
       'meta.scope': 1,
@@ -73,10 +94,10 @@ export const SUPERSEDED_INDEXES = [
 ]
 
 /**
- * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. The metricSnapshots
- * collection must already exist (see NON_UNIQUE_INDEXES). An index the server
- * refuses does not keep the others from being built: the first error is thrown
- * at the end. Any other error is not about one index, and stops it at once.
+ * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. Every collection in
+ * TIMESERIES_COLLECTIONS must already exist. An index the server refuses does
+ * not keep the others from being built: the first error is thrown at the end.
+ * Any other error is not about one index, and stops it at once.
  *
  * @param {import('mongodb').Db} db
  * @param {(name: string, error?: MongoServerError) => void} [onResult] called with `collection.indexName`

@@ -9,12 +9,13 @@ import {
   type PlatformAccountDoc,
 } from '@/db'
 import { describeError } from '@/db/failure.mjs'
+import { assertWritable, CollectionNotWritableError } from '@/db/writable'
 import { twitchConnector } from '@/lib/connectors/twitch'
 import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import type { PlatformConnector } from '@/lib/connectors/types'
+import { checkRaidSubscriptions } from '@/lib/eventsub/subscriptions'
 import { logger } from '@/lib/logger'
-import { assertWritable, CollectionNotWritableError } from '@/db/writable'
 import { classifyIngestError, type IngestErrorCode } from '@/lib/ingest/error-code'
 import { env } from '@/env'
 
@@ -30,6 +31,8 @@ const AUTHORIZATION_HEADER = 'authorization'
 
 export interface AccountIngestResult {
   platform: Platform
+  /** Set on rows that are not the account's own ingest. */
+  task?: 'raid_subscription'
   ok: boolean
   error?: IngestErrorCode
 }
@@ -166,6 +169,10 @@ async function updateIndexes(): Promise<IndexStepResult> {
 
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
+  // Before the accounts, so slow or failing syncs cannot use up the run first.
+  // It inserts nothing, so a missing index does not stop it. Never rejects.
+  const raidSubscriptions = await checkRaidSubscriptions()
+
   try {
     await assertWritable('contentItems')
   } catch (error) {
@@ -176,8 +183,14 @@ export async function runDailyIngest(): Promise<DailyIngestSummary> {
     } else {
       throw error
     }
-    return [{ step: 'indexes', ok: false, error: classifyIngestError(error) }]
+    const refused: IndexStepResult = {
+      step: 'indexes',
+      ok: false,
+      error: classifyIngestError(error),
+    }
+    return [refused, ...raidSubscriptions]
   }
+
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 
@@ -193,5 +206,5 @@ export async function runDailyIngest(): Promise<DailyIngestSummary> {
     },
     'runDailyIngest: account sync failed',
   )
-  return [indexes, ...accountResults]
+  return [indexes, ...raidSubscriptions, ...accountResults]
 }

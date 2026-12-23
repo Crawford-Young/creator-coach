@@ -14,9 +14,8 @@ import { MongoClient, MongoServerError } from 'mongodb'
 import {
   createIndexes,
   DEFAULT_DB_NAME,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
+  TIMESERIES_COLLECTIONS,
 } from '../src/db/index-specs.mjs'
 import { classifyFailure, describeError, INDEX_STEP_STATUS } from '../src/db/failure.mjs'
 
@@ -30,18 +29,19 @@ const CONNECTING = 'connecting'
 const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
- * Creates metricSnapshots as a time-series collection if it is missing. It
- * creates first and looks second, so two runs at once cannot both create it.
- * Production's is a plain one: it is accepted, because the app is correct on
- * both kinds. A view fails at its index.
+ * Creates a time-series collection if it is missing. It creates first and looks
+ * second, so two runs at once cannot both create it. A plain one is accepted
+ * (production's metricSnapshots is one), because the app is correct on both
+ * kinds. A view fails at its index.
  *
  * @param {import('mongodb').Db} db
+ * @param {string} name
+ * @param {import('mongodb').CreateCollectionOptions} options
  * @returns {Promise<void>}
  */
-async function ensureMetricSnapshots(db) {
-  const name = METRIC_SNAPSHOTS_COLLECTION
+async function ensureTimeseries(db, name, options) {
   try {
-    await db.createCollection(name, METRIC_SNAPSHOTS_OPTIONS)
+    await db.createCollection(name, options)
   } catch (error) {
     if (!(error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_CODE)) throw error
   }
@@ -147,8 +147,10 @@ try {
 
   // Before any index: on a missing collection the secondary index would
   // auto-create it plain.
-  step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
-  await ensureMetricSnapshots(db)
+  for (const { name, options } of TIMESERIES_COLLECTIONS) {
+    step = `creating ${name}`
+    await ensureTimeseries(db, name, options)
+  }
 
   step = 'building indexes'
   await createIndexes(db, (name, error) => {

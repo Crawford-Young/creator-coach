@@ -1,6 +1,7 @@
 import type { Account } from 'next-auth'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { linkPlatformAccount } from '@/lib/connections/link-account'
+import { subscribeAfterSignIn } from '@/lib/eventsub/subscriptions'
 import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 
@@ -81,4 +82,6 @@ export async function syncTwitchAccount(
   }
 
   await creators.updateOne({ _id: creator._id }, { $addToSet: { platforms: TWITCH_PLATFORM } })
+
+  subscribeAfterSignIn(creatorId)
 }

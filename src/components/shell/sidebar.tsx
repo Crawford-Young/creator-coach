@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, ListVideo } from 'lucide-react'
+import { LayoutDashboard, ListVideo, RadioTower } from 'lucide-react'
 import { SignoutButton } from '@/components/shell/signout-button'
 import { Sidebar, SidebarBrand, SidebarItem } from '@/lib/ui'
 
@@ -18,6 +18,7 @@ const NAV_ICON_SIZE = 16
 const NAV_ITEMS: readonly NavItem[] = [
   { href: '/', label: 'Overview', icon: <LayoutDashboard size={NAV_ICON_SIZE} /> },
   { href: '/content', label: 'Content', icon: <ListVideo size={NAV_ICON_SIZE} /> },
+  { href: '/raids', label: 'Raids & collabs', icon: <RadioTower size={NAV_ICON_SIZE} /> },
 ]
 
 // A section owns its nested pages (/content/[id] lights Content), matched by

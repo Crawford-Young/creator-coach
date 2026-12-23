@@ -34,6 +34,15 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current')
   })
 
+  it('links to the raids page and marks it active there', () => {
+    pathname.current = '/raids'
+    render(<AppSidebar />)
+
+    const link = screen.getByRole('link', { name: 'Raids & collabs' })
+    expect(link).toHaveAttribute('href', '/raids')
+    expect(link).toHaveAttribute('aria-current', 'page')
+  })
+
   // P-11: an item drill-down lives under /content, so the section stays lit.
   it('keeps Content active on a nested /content/[id] page', () => {
     pathname.current = '/content/64b000000000000000000001'

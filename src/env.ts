@@ -30,6 +30,11 @@ export const env = createEnv({
     AUTH_GOOGLE_SECRET: z.string().min(1),
     TOKEN_ENC_KEY: z.string().min(1),
     CRON_SECRET: z.string().min(1),
+    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    // Set by Vercel itself: production, preview or development.
+    VERCEL_ENV: z.string().optional(),
+    // Set by Cloud Run itself, at runtime only: the name of the service.
+    K_SERVICE: z.string().optional(),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   },
   client: {
@@ -45,6 +50,9 @@ export const env = createEnv({
     AUTH_GOOGLE_SECRET: process.env.AUTH_GOOGLE_SECRET,
     TOKEN_ENC_KEY: process.env.TOKEN_ENC_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    K_SERVICE: process.env.K_SERVICE,
     NODE_ENV: process.env.NODE_ENV,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   },

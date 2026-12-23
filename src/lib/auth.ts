@@ -8,6 +8,7 @@ import { showRefusal, signInAdapter } from '@/lib/auth-adapter'
 import { logAuthError, logStepFailure } from '@/lib/auth-log'
 import { provisionCreator } from '@/lib/provision'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
+import { RAID_SCOPES } from '@/lib/raids/scopes'
 
 export const authConfig: NextAuthConfig = {
   adapter: signInAdapter(
@@ -22,7 +23,13 @@ export const authConfig: NextAuthConfig = {
           // openid is required: the provider is OIDC, and overriding `scope`
           // replaces (not extends) the default `openid user:read:email` set —
           // without it Twitch omits id_token and the callback route 500s.
-          scope: 'openid user:read:email channel:read:subscriptions moderator:read:followers',
+          scope: [
+            'openid',
+            'user:read:email',
+            'channel:read:subscriptions',
+            'moderator:read:followers',
+            ...RAID_SCOPES,
+          ].join(' '),
         },
       },
     }),

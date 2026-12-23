@@ -10,7 +10,6 @@ export interface IndexSpec {
 export {
   createIndexes,
   DEFAULT_DB_NAME,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
+  TIMESERIES_COLLECTIONS,
   UNIQUE_INDEXES,
 } from './index-specs.mjs'

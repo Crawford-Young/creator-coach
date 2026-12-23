@@ -19,7 +19,8 @@ const DEPLOY_SCRIPT = path.join(process.cwd(), 'scripts/deploy-indexes.mjs')
 const FAULTS = pathToFileURL(path.join(process.cwd(), 'tests/fixtures/driver-faults.mjs')).href
 const UNREACHABLE_URI = 'mongodb://someone:hunter2@127.0.0.1:1/?serverSelectionTimeoutMS=200'
 const OLD_READ_INDEX = 'creatorId_1_publishedAt_-1'
-const PLAIN_WARNING = 'Warning: metricSnapshots is a plain collection, not a time-series one'
+const plainWarning = (name: string): string =>
+  `Warning: ${name} is a plain collection, not a time-series one`
 const NEW_READ_INDEX = 'creatorId_1_publishedAt_-1__id_-1'
 const DROPPED = `contentItems.${OLD_READ_INDEX} dropped (superseded)`
 const NOT_PRESENT = `contentItems.${OLD_READ_INDEX} not present, nothing to drop (superseded)`
@@ -174,12 +175,15 @@ describe('scripts/db-indexes.mjs', () => {
     expect(output).not.toMatch(/private|mongodb:|127\.0\.0\.1/)
   })
 
-  it('creates metricSnapshots as a time-series collection, also when runs overlap', async () => {
-    await Promise.all([runScript(), runScript(), runScript()])
+  it.each(['metricSnapshots', 'channelSightings'])(
+    'creates %s as a time-series collection, also when runs overlap',
+    async (name) => {
+      await Promise.all([runScript(), runScript(), runScript()])
 
-    const [collection] = await db.listCollections({ name: 'metricSnapshots' }).toArray()
-    expect(collection).toHaveProperty('type', 'timeseries')
-  })
+      const [collection] = await db.listCollections({ name }).toArray()
+      expect(collection).toHaveProperty('type', 'timeseries')
+    },
+  )
 
   it('runs on an empty database, where there is nothing to drop', async () => {
     const output = await runScript()
@@ -188,6 +192,42 @@ describe('scripts/db-indexes.mjs', () => {
     expect(await contentIndexNames()).toEqual(
       ['_id_', NEW_READ_INDEX, 'platform_1_externalId_1'].sort(),
     )
+  })
+
+  // An insert that ran before this script creates the collection plain, and
+  // MongoDB cannot turn a plain collection into a time-series one.
+  it('accepts one plain collection with its rows, and creates the other as time-series', async () => {
+    const sighting = {
+      seenAt: new Date(),
+      meta: { creatorId: 'c', broadcasterId: '1' },
+      viewers: 3,
+    }
+    await db.collection('channelSightings').insertOne(sighting)
+
+    const output = await runScript()
+
+    expect(output).toContain(plainWarning('channelSightings'))
+    expect(output).toContain('metricSnapshots time-series collection ready')
+    expect(output).toContain('channelSightings.meta.creatorId_1_seenAt_-1 created')
+    const names = (await db.listCollections().toArray()).map(({ name, type }) => `${name}:${type}`)
+    expect(names).toEqual(
+      expect.arrayContaining(['channelSightings:collection', 'metricSnapshots:timeseries']),
+    )
+    expect(await db.collection('channelSightings').find().toArray()).toEqual([sighting])
+  })
+
+  it('goes on when an insert makes the collections plain during the run', async () => {
+    const { code, output } = await run(SCRIPT, {
+      NODE_OPTIONS: `--import=${FAULTS}`,
+      DRIVER_FAULT: 'insert-first',
+    })
+
+    expect(code).toBe(0)
+    for (const name of ['metricSnapshots', 'channelSightings']) {
+      expect(output).toContain(plainWarning(name))
+      expect(await db.collection(name).countDocuments()).toBe(1)
+    }
+    expect(output).not.toContain('ready')
   })
 })
 
@@ -256,14 +296,17 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     )
   })
 
-  it('stops at a metricSnapshots that is a view', async () => {
-    await db.createCollection('metricSnapshots', { viewOn: 'creators', pipeline: [] })
+  it.each([
+    ['metricSnapshots', 'metricSnapshots.meta.creatorId_1_meta.scope_1'],
+    ['channelSightings', 'channelSightings.meta.creatorId_1_seenAt_-1 failed'],
+  ])('fails at a %s that is a view', async (name, failedIndex) => {
+    await db.createCollection(name, { viewOn: 'creators', pipeline: [] })
 
     const { code, output } = await run(SCRIPT, {})
 
     expect(code).toBe(INDEX_STEP_STATUS.other)
-    expect(output).toContain('metricSnapshots.meta.creatorId_1_meta.scope_1')
-    expect(output).not.toContain(PLAIN_WARNING)
+    expect(output).toContain(failedIndex)
+    expect(output).not.toMatch(/plain collection/)
   })
 
   it.each([
@@ -321,7 +364,7 @@ describe('scripts/deploy-indexes.mjs', () => {
     for (const { code, output, published } of [first, second]) {
       expect(code).toBe(0)
       expect(published).toBe('{"code":"ok"}')
-      expect(output.split(PLAIN_WARNING)).toHaveLength(2)
+      expect(output.split(plainWarning('metricSnapshots'))).toHaveLength(2)
     }
     expect(second.output).toBe(first.output)
     for (const { collection, key } of [...UNIQUE_INDEXES, ...NON_UNIQUE_INDEXES]) {

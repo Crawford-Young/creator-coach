@@ -2,11 +2,13 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import react from '@vitejs/plugin-react'
 
-const SNAPSHOT_SUITES = [
-  'tests/unit/connectors/{twitch,youtube,youtube-analytics}.test.ts',
-  'tests/unit/db/metric-snapshots.test.ts',
+const TIMESERIES_SUITES = [
+  'tests/unit/collab/{finder,sightings}.test.ts',
+  'tests/unit/connectors/{twitch,twitch-raids,youtube,youtube-analytics}.test.ts',
+  'tests/unit/db/timeseries-collections.test.ts',
   'tests/unit/ingest/{run-*,youtube-backfill}.test.ts',
   'tests/unit/metrics/{query,live,content-list}.test.ts',
+  'tests/unit/raids/finder.test.ts',
 ]
 
 export default defineConfig({
@@ -31,15 +33,15 @@ export default defineConfig({
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
     },
     projects: [
-      { extends: true, test: { name: 'unit', provide: { snapshotsType: 'timeseries' } } },
+      { extends: true, test: { name: 'unit', provide: { timeseriesType: 'timeseries' } } },
       {
-        // The suites that write or read metricSnapshots, once more on a plain one.
+        // The suites that write or read a time-series collection, once more on plain ones.
         extends: true,
         test: {
-          name: 'plain-snapshots',
-          provide: { snapshotsType: 'collection' },
-          include: SNAPSHOT_SUITES,
-          setupFiles: ['./tests/plain-snapshots.ts'],
+          name: 'plain-timeseries',
+          provide: { timeseriesType: 'collection' },
+          include: TIMESERIES_SUITES,
+          setupFiles: ['./tests/plain-timeseries.ts'],
         },
       },
     ],
