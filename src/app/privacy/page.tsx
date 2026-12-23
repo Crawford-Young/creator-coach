@@ -170,6 +170,7 @@ export default function PrivacyPage(): React.JSX.Element {
             Local storage remembers the theme you choose. Until you choose one, the dark theme is
             used.
           </li>
+          <li>Unsaved setup answers stay in the browser tab until you save or close it.</li>
         </ul>
       </LegalSection>
 

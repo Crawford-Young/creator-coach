@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button, Card, CardContent, CardFooter, CardHeader, toast } from '@/lib/ui'
 import { cn } from '@/lib/utils'
 import { personaProfileSchema } from '@/lib/persona/schema'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { focusField } from './focus-field'
+import { clearDraft, readDraft, writeDraft } from './persona-draft'
 import { PersonaSections } from './persona-sections'
 import { PersonaSpecCard } from './persona-spec-card'
 import { browserTimezone } from './timezone-select'
@@ -24,37 +25,69 @@ import {
 // Not `disabled`, which would drop keyboard focus when a save fails.
 const PENDING_CLASS = 'aria-disabled:cursor-default aria-disabled:opacity-50'
 
-export function PersonaWizard(): React.JSX.Element {
+// False on the server and while hydrating, true from then on.
+const subscribeToNothing = (): (() => void) => () => undefined
+const onClient = (): boolean => true
+const onServer = (): boolean => false
+
+export interface PersonaWizardProps {
+  /** Keys the draft, so another account in the same tab never sees it. */
+  readonly userId: string
+}
+
+export function PersonaWizard({ userId }: PersonaWizardProps): React.JSX.Element {
   const router = useRouter()
   const idPrefix = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const shownChapter = useRef(0)
+  const movedByUser = useRef(false)
+  // Set by the first answer or chapter change: an untouched form is not written.
+  const touched = useRef(false)
   const [chapterIndex, setChapterIndex] = useState(0)
   const [state, setState] = useState<PersonaFormState>(INITIAL_STATE)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
+  const hydrated = useSyncExternalStore(subscribeToNothing, onClient, onServer)
+  const [restored, setRestored] = useState(false)
+
+  // Once, and only after hydration: the server has no tab storage, and its
+  // markup has to match.
+  if (hydrated && !restored) {
+    setRestored(true)
+    const draft = readDraft(userId)
+    if (draft !== null) {
+      setState(draft.state)
+      setChapterIndex(draft.chapterIndex)
+    }
+  }
 
   const chapter = CHAPTERS[chapterIndex]
   const isLastChapter = chapterIndex === CHAPTERS.length - 1
 
-  // The buttons sit under the fields, so a new chapter would open scrolled past
-  // its first question. Its heading takes focus, never on first render.
   useEffect(() => {
-    if (shownChapter.current === chapterIndex) return
-    shownChapter.current = chapterIndex
+    if (touched.current) writeDraft(userId, { chapterIndex, state })
+  }, [userId, chapterIndex, state])
+
+  // The buttons sit under the fields, so a new chapter would open scrolled past
+  // its first question. Its heading takes focus, but not for a restored chapter.
+  useEffect(() => {
+    if (!movedByUser.current) return
+    movedByUser.current = false
     headingRef.current?.focus()
   }, [chapterIndex])
 
   function setField(key: FieldKey, value: string): void {
     // Typed during a save, it would be lost when the page moves on.
     if (submitting) return
+    touched.current = true
     setState((prev) => ({ ...prev, [key]: value }))
     setErrors((prev) => ({ ...prev, [key]: undefined }))
   }
 
   function showChapter(index: number): void {
     if (submitting) return
+    touched.current = true
+    movedByUser.current = true
     setErrors({})
     setChapterIndex(index)
   }
@@ -63,6 +96,7 @@ export function PersonaWizard(): React.JSX.Element {
     setSubmitting(true)
     try {
       await savePersonaProfile(personaProfileSchema.parse(assembleProfile(state)))
+      clearDraft(userId)
       toast.success('Persona profile saved')
       router.push('/')
     } catch {

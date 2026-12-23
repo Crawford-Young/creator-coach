@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
+import { hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { PersonaWizard } from '@/components/onboarding/persona-wizard'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { toast } from '@/lib/ui'
@@ -18,6 +21,8 @@ function stubMachineTimezone(timeZone: string): void {
   })
 }
 
+const USER = 'user-1'
+
 const push = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
 
@@ -34,9 +39,13 @@ const savePersonaProfileMock = vi.mocked(savePersonaProfile)
 const toastSuccess = vi.mocked(toast.success)
 const toastError = vi.mocked(toast.error)
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 beforeEach(() => {
+  sessionStorage.clear()
   push.mockClear()
   savePersonaProfileMock.mockClear()
   savePersonaProfileMock.mockResolvedValue({ ok: true })
@@ -75,7 +84,7 @@ async function completeRhythm(user: WizardUser): Promise<void> {
 
 describe('PersonaWizard', () => {
   it('opens on the first of three chapters without taking focus', () => {
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Identity and draw' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Audience' })).toBeInTheDocument()
@@ -85,7 +94,7 @@ describe('PersonaWizard', () => {
 
   it('ties each error to its field, focuses the first, and clears it on typing', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
     await user.type(screen.getByLabelText('Who it serves'), '   ')
 
@@ -110,7 +119,7 @@ describe('PersonaWizard', () => {
 
   it('moves focus to the new chapter and keeps answers when going back', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
 
     expect(screen.getByRole('heading', { name: 'Voice and pillars' })).toHaveFocus()
@@ -122,7 +131,7 @@ describe('PersonaWizard', () => {
 
   it('advances on Enter and fills the preview while typing', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     const preview = within(screen.getByRole('region', { name: 'Persona preview' }))
     await completeIdentity(user)
     expect(preview.getByText('The Mentor')).toBeInTheDocument()
@@ -134,7 +143,7 @@ describe('PersonaWizard', () => {
 
   it.each(['11', '-1', '2.5', ''])('rejects %o on the wildcard dial', async (value) => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
     const dial = screen.getByLabelText('Wildcard dial')
     await user.clear(dial)
@@ -148,7 +157,7 @@ describe('PersonaWizard', () => {
 
   it('saves every answer in the shape of the profile', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
 
     await user.type(screen.getByLabelText(/^Rotation/), 'news, tips,')
@@ -207,7 +216,7 @@ describe('PersonaWizard', () => {
 
   it('suggests the timezone on its own chapter and keeps one that was picked', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     const timezoneName = Intl.DateTimeFormat().resolvedOptions().timeZone
     await completeIdentity(user)
     const preview = within(screen.getByRole('region', { name: 'Persona preview' }))
@@ -226,7 +235,7 @@ describe('PersonaWizard', () => {
     async (zone) => {
       stubMachineTimezone(zone)
       const user = userEvent.setup()
-      render(<PersonaWizard />)
+      render(<PersonaWizard userId={USER} />)
       await completeIdentity(user)
       await completeVoice(user)
       expect(screen.getByLabelText('Timezone')).toHaveValue('')
@@ -241,7 +250,7 @@ describe('PersonaWizard', () => {
 
   it('leaves the errors of a chapter behind when going back', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
     await user.click(next())
     expect(screen.getByText('Anchor name is required')).toBeVisible()
@@ -253,7 +262,7 @@ describe('PersonaWizard', () => {
 
   it('does not save an incomplete last chapter', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
     await completeVoice(user)
     await completeRhythm(user)
@@ -272,7 +281,7 @@ describe('PersonaWizard', () => {
       }),
     )
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
     await completeIdentity(user)
     await completeVoice(user)
     await completeRhythm(user)
@@ -298,5 +307,154 @@ describe('PersonaWizard', () => {
     expect(toastError).toHaveBeenCalledWith('Could not save your persona profile')
     expect(toastSuccess).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
+  })
+})
+
+/** A reload: the page goes and comes back, and only the tab's storage is left. */
+function reload(unmount: () => void, userId = USER): void {
+  unmount()
+  render(<PersonaWizard userId={userId} />)
+}
+
+function refuse(): never {
+  throw new DOMException('blocked', 'SecurityError')
+}
+
+describe('PersonaWizard draft', () => {
+  it('keeps the answers and the chapter through a reload, without moving focus', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await user.type(screen.getByLabelText('Anchor name'), 'Deep Dives')
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 2 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Anchor name')).toHaveValue('Deep Dives')
+    expect(document.body).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByLabelText('Main draw')).toHaveValue('Honest tutorials')
+    expect(screen.getByRole('heading', { name: 'Identity and draw' })).toHaveFocus()
+  })
+
+  it('restores under Strict Mode, which runs effects twice', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    unmount()
+
+    render(<PersonaWizard userId={USER} />, { wrapper: StrictMode })
+
+    expect(screen.getByText('Chapter 2 of 3')).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+  })
+
+  it('restores after hydrating the server markup, with no mismatch', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    unmount()
+    const container = document.body.appendChild(document.createElement('div'))
+    // The server has no storage, so its markup is the empty first chapter.
+    vi.stubGlobal('sessionStorage', undefined)
+    container.innerHTML = renderToString(<PersonaWizard userId={USER} />)
+    vi.unstubAllGlobals()
+    expect(container).toHaveTextContent('Chapter 1 of 3')
+
+    const onRecoverableError = vi.fn()
+    let root: Root | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <PersonaWizard userId={USER} />, { onRecoverableError })
+    })
+
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(container).toHaveTextContent('Chapter 2 of 3')
+    expect(document.body).toHaveFocus()
+    act(() => root?.unmount())
+    container.remove()
+  })
+
+  it('shows another account in the same tab nothing', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+
+    reload(unmount, 'user-2')
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Main draw')).toHaveValue('')
+  })
+
+  it('writes nothing for an untouched form', () => {
+    render(<PersonaWizard userId={USER} />)
+
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('keeps an answer that was typed and then erased erased', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await user.type(screen.getByLabelText('Main draw'), 'x')
+    await user.clear(screen.getByLabelText('Main draw'))
+
+    reload(unmount)
+
+    expect(screen.getByLabelText('Main draw')).toHaveValue('')
+  })
+
+  it('ignores a draft it cannot read', () => {
+    sessionStorage.setItem(`creator-coach:persona-draft:${USER}`, '{"chapterIndex":9}')
+
+    render(<PersonaWizard userId={USER} />)
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+  })
+
+  it('works when storage refuses every call', async () => {
+    vi.stubGlobal('sessionStorage', { getItem: refuse, setItem: refuse, removeItem: refuse })
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+
+    expect(push).toHaveBeenCalledWith('/')
+  })
+
+  it('drops the draft once the save succeeds, and not before', async () => {
+    let finish: () => void = () => undefined
+    savePersonaProfileMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ ok: true })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+    expect(sessionStorage).toHaveLength(1)
+
+    await act(async () => finish())
+
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('keeps the draft when the save fails', async () => {
+    savePersonaProfileMock.mockRejectedValueOnce(new Error('save failed'))
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+    expect(toastError).toHaveBeenCalled()
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 3 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Handle')).toHaveValue(' @mentor ')
   })
 })
