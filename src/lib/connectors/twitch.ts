@@ -437,19 +437,30 @@ async function fetchClips(
 /**
  * Two reads, because Twitch lists clips by views and stops early: all-time
  * finds the popular ones, the recent window finds new ones with few views.
- * The window names both ends: `started_at` alone covers one week.
+ * The window names both ends: `started_at` alone covers one week. One read
+ * can fail without losing the other's clips, so its error is returned.
  */
 async function fetchAllClips(
   account: PlatformAccountDoc,
   accessToken: string,
   now: Date,
-): Promise<ClipListItem[]> {
-  const allTime = await fetchClips(account, accessToken, {})
-  const recent = await fetchClips(account, accessToken, {
+): Promise<{ readonly clips: readonly ClipListItem[]; readonly errors: readonly unknown[] }> {
+  const recentWindow = {
     started_at: new Date(now.getTime() - RECENT_CLIPS_WINDOW_MS).toISOString(),
     ended_at: now.toISOString(),
-  })
-  return [...new Map([...allTime, ...recent].map((clip) => [clip.data.id, clip])).values()]
+  }
+  const clips = new Map<string, ClipListItem>()
+  const errors: unknown[] = []
+  for (const window of [{}, recentWindow]) {
+    try {
+      for (const clip of await fetchClips(account, accessToken, window)) {
+        clips.set(clip.data.id, clip)
+      }
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  return { clips: [...clips.values()], errors }
 }
 
 async function syncChannel(account: PlatformAccountDoc): Promise<void> {
@@ -498,7 +509,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
     now,
   )
 
-  const clips = await fetchAllClips(account, accessToken, now)
+  const { clips, errors } = await fetchAllClips(account, accessToken, now)
   await upsertContentItems(
     account,
     clips.map(({ data, raw }) => ({
@@ -512,6 +523,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
     })),
     now,
   )
+  if (errors.length > 0) throw errors[0]
 }
 
 /**
