@@ -1,7 +1,7 @@
 // @vitest-environment node
 import dns from 'node:dns'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
-import type { MongoClient } from 'mongodb'
+import { ReadPreference, type MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient } from '@/db/client'
@@ -197,10 +197,22 @@ it('drops idle sockets, and sets no limit on a slow query', () => {
   })
 })
 
-it('reads from the primary, whatever the address says', () => {
-  const client = open('mongodb://db.invalid/?readPreference=nearest')
+describe('reads from the primary', () => {
+  it.each([
+    'readPreference=nearest',
+    'maxStalenessSeconds=120',
+    'readPreference=secondary&maxStalenessSeconds=120',
+    'readPreference=primary&maxStalenessSeconds=120',
+    'readPreference=nearest&readPreferenceTags=dc:ny&readPreferenceTags=&maxStalenessSeconds=120',
+  ])('although the address says %s', async (options) => {
+    const { port } = new URL(process.env.MONGODB_URI!)
+    const client = open(`mongodb://127.0.0.1:${port}/?${options}`)
 
-  expect(client.readPreference.mode).toBe('primary')
+    expect({ ...client.db('x').readPreference }).toEqual({ ...ReadPreference.primary, tags: [] })
+    await expect(ping(client)).resolves.toMatchObject({ ok: 1 })
+    expect(await client.db('x').collection('y').findOne()).toBeNull()
+    expect(logger.error).not.toHaveBeenCalled()
+  })
 })
 
 describe('connection pool on Vercel', () => {

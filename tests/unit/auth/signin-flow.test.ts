@@ -87,6 +87,34 @@ describe('Twitch sign-in through the real handler', () => {
     expect(errorLog).not.toHaveBeenCalled()
   })
 
+  it('asks about the index on accounts only to move a row whose user is gone', async () => {
+    const asked: string[] = []
+    for (const method of ['indexes', 'aggregate'] as const) {
+      const real = Collection.prototype[method] as (...args: unknown[]) => unknown
+      vi.spyOn(Collection.prototype, method).mockImplementation(function (
+        this: Collection,
+        ...args: unknown[]
+      ) {
+        asked.push(this.collectionName)
+        return real.apply(this, args)
+      } as never)
+    }
+    fakeTwitch(newPerson())
+
+    expect(await new Browser().signIn()).toBe('/')
+    expect(await new Browser().signIn()).toBe('/')
+
+    expect(asked).not.toContain('accounts')
+
+    const next = newPerson()
+    fakeTwitch(next)
+    await getDb()
+      .collection('accounts')
+      .insertOne({ userId: new ObjectId(), provider: 'twitch', providerAccountId: next.id })
+    expect(await new Browser().signIn()).toBe('/')
+    expect(asked).toContain('accounts')
+  })
+
   it('stores no token on the account row, and encrypted ones on the platform account', async () => {
     const person = newPerson()
     const tokens = fakeTwitch(person)

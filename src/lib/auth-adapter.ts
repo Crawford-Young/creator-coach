@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { MongoServerError, ObjectId } from 'mongodb'
 import type { Adapter, AdapterUser } from 'next-auth/adapters'
 import { collections, getDb } from '@/db'
+import { hasUniqueIndex } from '@/db/writable'
 import { logStepFailure, type AuthStep } from '@/lib/auth-log'
 
 /** Runs one adapter call; a failure is logged under its step, then goes on to Auth.js. */
@@ -47,8 +48,8 @@ export function showRefusal(error: Error): void {
 
 /**
  * The user of the first account row whose user still exists. More than one row
- * is possible only until the unique index exists; the base adapter reads one,
- * so a row left behind by a deleted user would hide the live one.
+ * is possible only while the unique index is missing; the base adapter reads
+ * one, so a row left behind by a deleted user would hide the live one.
  */
 async function findUserByAccount(
   base: Required<Adapter>,
@@ -70,11 +71,16 @@ async function findUserByAccount(
  * has it already. The unique index decides, so of any number of calls at once
  * one links. A row whose user is gone moves to `userId`, but only while it
  * still names that user; whoever comes second starts over and finds the first.
+ *
+ * A database without that index takes every link, as it always did. Only the
+ * index's own refusal leads past the insert, so an ordinary sign-in needs no
+ * check. Moving a row asks once more, and without a clear yes the refusal stands.
  */
 async function linkOrFindOwner(
   base: Required<Adapter>,
   link: AccountLink,
 ): Promise<AdapterUser | null> {
+  let refusal: MongoServerError
   try {
     await base.linkAccount(link)
     return null
@@ -84,6 +90,7 @@ async function linkOrFindOwner(
       error.code === DUPLICATE_KEY_CODE &&
       isDeepStrictEqual(error.keyPattern, ACCOUNT_INDEX_KEY)
     if (!isTaken) throw error
+    refusal = error
   }
   const { userId, provider, providerAccountId } = link
   const accounts = getDb().collection<{ userId: ObjectId }>('accounts')
@@ -91,6 +98,7 @@ async function linkOrFindOwner(
   if (row) {
     const owner = await base.getUser(row.userId.toHexString())
     if (owner) return owner.id === userId ? null : owner
+    if (!(await hasUniqueIndex('accounts').catch(() => false))) throw refusal
     const { modifiedCount } = await accounts.updateOne(
       { _id: row._id, userId: row.userId },
       { $set: { userId: new ObjectId(userId) } },

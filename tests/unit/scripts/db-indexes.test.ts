@@ -71,16 +71,17 @@ async function runScript(): Promise<string> {
 }
 
 const publishedFile = (): string => path.join(cwd, 'public/index-step.json')
+/** What the site would serve, or null for a 404. */
+const readPublished = (): string | null =>
+  existsSync(publishedFile()) ? readFileSync(publishedFile(), 'utf8') : null
 
 interface DeployResult extends ScriptResult {
-  /** What the site would serve, or null for a 404. */
   readonly published: string | null
 }
 
 async function deployWith(env: Record<string, string>, ...args: string[]): Promise<DeployResult> {
   const result = await run(DEPLOY_SCRIPT, env, ...args)
-  const published = existsSync(publishedFile()) ? readFileSync(publishedFile(), 'utf8') : null
-  return { ...result, published }
+  return { ...result, published: readPublished() }
 }
 
 const deploy = (uri: string, ...args: string[]): Promise<DeployResult> =>
@@ -252,9 +253,9 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 
   // Two people's worth of data may hang off such rows: which one stays is a person's call.
   it.each([
-    ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates],
-    ['a production deploy', DEPLOY_SCRIPT, 0],
-  ])('leaves a Twitch account linked twice as it is: %s', async (_, script, status) => {
+    ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates, null],
+    ['a production deploy', DEPLOY_SCRIPT, 0, '{"code":"duplicates"}'],
+  ])('leaves a Twitch account linked twice as it is: %s', async (_, script, status, published) => {
     const key = { provider: 'twitch', providerAccountId: 'private-twitch-id' }
     const rows = [
       { ...key, userId: new ObjectId() },
@@ -265,6 +266,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     const { code, output } = await run(script, { VERCEL_ENV: 'production' })
 
     expect(code).toBe(status)
+    expect(readPublished()).toBe(published)
     expect(output).toContain(
       'accounts.provider_1_providerAccountId_1 failed: MongoServerError 11000 DuplicateKey',
     )

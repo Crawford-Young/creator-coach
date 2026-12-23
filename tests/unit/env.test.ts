@@ -30,6 +30,9 @@ afterEach(() => {
 it.each([
   'mongodb://a.example:27017,b.example:27017/app?replicaSet=rs0',
   'mongodb+srv://user:p%40ss@cluster.example/',
+  // createClient always reads from the primary, so these change nothing.
+  'mongodb://db.example/?readPreference=secondary&maxStalenessSeconds=120',
+  'mongodb://db.example/?readPreference=primary&maxStalenessSeconds=120',
 ])('accepts %s', async (uri) => {
   await expect(loadWith(uri)).resolves.toBe(uri)
 })
@@ -44,12 +47,4 @@ it('refuses a password with an unescaped @, without printing it', async () => {
   const printed = JSON.stringify(print.mock.calls)
   expect(printed).toContain('MONGODB_URI')
   expect(printed).not.toContain('hunter2')
-})
-
-it('refuses an address that createClient would throw on', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-
-  await expect(loadWith('mongodb://db.example/?maxStalenessSeconds=120')).rejects.toThrow(
-    'Invalid environment variables',
-  )
 })
