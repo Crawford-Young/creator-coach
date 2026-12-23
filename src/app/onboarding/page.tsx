@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: 'Set up your profile' }
 
 export default async function OnboardingPage(): Promise<React.JSX.Element> {
   const session = await auth()
-  if (!session?.user) redirect('/signin')
+  if (!session?.user?.id) redirect('/signin')
   const profile = await getPersonaProfile()
   if (profile) redirect('/')
 
@@ -27,10 +27,7 @@ export default async function OnboardingPage(): Promise<React.JSX.Element> {
           </p>
         </div>
       </div>
-      <PersonaWizard />
-      <div className="text-center">
-        <SignoutButton variant="ghost" />
-      </div>
+      <PersonaWizard userId={session.user.id} />
     </main>
   )
 }

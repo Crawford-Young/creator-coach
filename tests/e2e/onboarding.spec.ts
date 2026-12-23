@@ -138,6 +138,26 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
+test('a reload keeps the answers and the chapter', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto('/onboarding')
+  await fillIdentity(page)
+  await page.getByLabel('Anchor name').fill('CS2')
+
+  await page.reload()
+
+  await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByLabel('Main draw')).toHaveValue('community heart')
+  // A hydration mismatch would surface here.
+  expect(errors).toEqual([])
+})
+
 test('one long unbroken answer never makes the wizard scroll sideways', async ({
   page,
   context,
