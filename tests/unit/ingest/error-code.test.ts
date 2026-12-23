@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { z, ZodError } from 'zod'
 import { classifyIngestError } from '@/lib/ingest/error-code'
-import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
+import { ReauthRequiredError, TokenRefreshError } from '@/lib/connectors/token-refresh'
 import {
   TwitchApiError,
   TwitchRateLimitError,
@@ -52,6 +52,13 @@ describe('classifyIngestError', () => {
 
   it('maps YoutubeBackfillError without a status to envelope_invalid', () => {
     expect(classifyIngestError(new YoutubeBackfillError('bad envelope'))).toBe('envelope_invalid')
+  })
+
+  it.each([
+    [429, 'rate_limited'],
+    [HTTP_SERVER_ERROR, 'api_error'],
+  ])('maps a token refresh answered with %i to %s', (status, code) => {
+    expect(classifyIngestError(new TokenRefreshError('youtube', status))).toBe(code)
   })
 
   it('maps ZodError to envelope_invalid', () => {

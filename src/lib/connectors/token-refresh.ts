@@ -9,6 +9,10 @@ import type { FreshToken, RefreshOptions } from './types'
 export const TOKEN_EXPIRY_MARGIN_SEC = 300
 
 const SECONDS_TO_MS = 1000
+// The refresh's own limit, body included. Callers never cut it shorter: see createHelixSession.
+const REFRESH_TIMEOUT_MS = 10 * SECONDS_TO_MS
+const HTTP_BAD_REQUEST = 400
+const HTTP_UNAUTHORIZED = 401
 const TWITCH_TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
@@ -21,6 +25,19 @@ export class ReauthRequiredError extends Error {
     this.name = 'ReauthRequiredError'
     this.creatorId = creatorId
     this.platform = platform
+  }
+}
+
+/** The provider answered, but not about the grant: the connection may still be good. */
+export class TokenRefreshError extends Error {
+  readonly platform: Platform
+  readonly status: number
+
+  constructor(platform: Platform, status: number) {
+    super(`Token refresh for ${platform} failed with status ${status}`)
+    this.name = 'TokenRefreshError'
+    this.platform = platform
+    this.status = status
   }
 }
 
@@ -57,6 +74,11 @@ async function markReauthRequired(account: PlatformAccountDoc): Promise<never> {
   throw error
 }
 
+/**
+ * A refused grant, a missing refresh token or an answer without a usable token
+ * marks the account. A timeout or any other status leaves the row alone, so the
+ * next call tries again.
+ */
 async function refresh(
   account: PlatformAccountDoc,
   config: RefreshProviderConfig,
@@ -73,10 +95,12 @@ async function refresh(
       grant_type: 'refresh_token',
       refresh_token: decryptToken(account.refreshToken),
     }),
+    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   })
-  if (!response.ok) {
+  if (response.status === HTTP_BAD_REQUEST || response.status === HTTP_UNAUTHORIZED) {
     return markReauthRequired(account)
   }
+  if (!response.ok) throw new TokenRefreshError(account.platform, response.status)
 
   const parsed = refreshResponseSchema.safeParse(await response.json())
   if (!parsed.success) {

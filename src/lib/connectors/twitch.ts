@@ -274,8 +274,9 @@ export interface HelixSession {
 export interface HelixSessionOptions {
   /**
    * Bounds the whole session: past it, requests abort and a 429 is not waited
-   * out. A token refresh is left to finish, because aborting one could lose the
-   * rotated refresh token, but nothing is sent after it.
+   * out. A token refresh keeps to its own limit instead (token-refresh.ts),
+   * because aborting one early could lose the rotated refresh token, but nothing
+   * is sent after it.
    */
   readonly timeoutMs?: number
 }

@@ -5,9 +5,17 @@ import { Db, MongoClient, ObjectId, type Collection } from 'mongodb'
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
 import { collections, getDb, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
+import { loadRaidAccess } from '@/lib/raids/access'
 import { loadRaidFinder, type RaidFinder } from '@/lib/raids/finder'
 import { reportError } from '@/lib/report-error'
-import { helixStream, seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
+import {
+  helixStream,
+  seedTwitchAccount,
+  shortenRefreshTimeout,
+  stubHelix,
+  UNDECIDED_REFRESHES,
+  type HelixStub,
+} from '../../fixtures/helix'
 
 type ReadyFinder = Extract<RaidFinder, { status: 'ready' }>
 
@@ -511,6 +519,19 @@ describe('loadRaidFinder: failures', () => {
     await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
     expect(reportError).toHaveBeenCalledTimes(1)
   })
+
+  it.each(UNDECIDED_REFRESHES)(
+    'is unavailable, not signed out, when a token refresh fails: %s',
+    async (how) => {
+      shortenRefreshTimeout()
+      const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+      serve(account, { own: {} })
+      helix.failRefresh(how)
+      await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+      expect(reportError).toHaveBeenCalledTimes(1)
+      await expect(loadRaidAccess(account.creatorId)).resolves.toMatchObject({ status: 'ready' })
+    },
+  )
 
   it('does not report a dead refresh token a second time', async () => {
     const account = await seedTwitchAccount({

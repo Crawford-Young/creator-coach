@@ -15,7 +15,8 @@ vi.mock('@/lib/report-error', () => ({
 }))
 
 import { reportError } from '@/lib/report-error'
-import { runDailyIngest } from '@/lib/ingest/run-daily'
+import { youtubeConnector } from '@/lib/connectors/youtube'
+import { runDailyIngest, runIsolated } from '@/lib/ingest/run-daily'
 import channelFixture from '../../fixtures/youtube/channel.json'
 import videoItemFixture from '../../fixtures/youtube/video-item.json'
 
@@ -163,5 +164,28 @@ describe('runDailyIngest — YouTube analytics isolation (design decision 3)', (
       .mocked(reportError)
       .mock.calls.map(([error]) => (error as { status?: number }).status)
     expect(capturedStatuses).toContain(ANALYTICS_FORBIDDEN_STATUS)
+  })
+})
+
+describe('runIsolated, when Google does not decide on a token refresh', () => {
+  it.each([
+    [429, 'rate_limited'],
+    [503, 'api_error'],
+  ])('a %i is %s, and the account is still there for the next run', async (status, code) => {
+    createdAccount = await seedYoutubeAccount(uniqueAccessToken())
+    const { platformAccounts } = collections()
+    const expired = { ...createdAccount, tokenExpiresAt: new Date(0) }
+    await platformAccounts.replaceOne({ _id: expired._id }, expired)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({}, status)),
+    )
+
+    await expect(runIsolated([expired], youtubeConnector.syncChannel, 'test')).resolves.toEqual([
+      { platform: 'youtube', ok: false, error: code },
+    ])
+
+    expect(await platformAccounts.findOne({ _id: expired._id })).toEqual(expired)
+    expect(reportError).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,6 +1,8 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ObjectId } from 'mongodb'
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BSON, ObjectId } from 'mongodb'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { decryptToken, encryptToken } from '@/lib/token-crypto'
 import { env } from '@/env'
@@ -15,6 +17,7 @@ import {
   getFreshGoogleToken,
   TOKEN_EXPIRY_MARGIN_SEC,
   ReauthRequiredError,
+  TokenRefreshError,
 } from '@/lib/connectors/token-refresh'
 
 const TWITCH_REFRESH_URL = 'https://id.twitch.tv/oauth2/token'
@@ -83,6 +86,7 @@ async function readBack(id: ObjectId): Promise<PlatformAccountDoc> {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.mocked(reportError).mockClear()
 })
@@ -196,27 +200,33 @@ describe('freshness edge cases', () => {
 })
 
 describe('refresh failure -> reauth_required', () => {
-  it('twitch: 401 from the refresh endpoint flips status, reports via reportError, and throws ReauthRequiredError', async () => {
-    const account = await seedAccount({ platform: 'twitch', tokenExpiresAt: futureDate(-60) })
-    mockFetchSequence([{ ok: false, status: 401, body: { message: 'Invalid refresh token' } }])
+  it.each([400, 401])(
+    'twitch: %i from the refresh endpoint flips status, reports via reportError, and throws ReauthRequiredError',
+    async (status) => {
+      const account = await seedAccount({ platform: 'twitch', tokenExpiresAt: futureDate(-60) })
+      mockFetchSequence([{ ok: false, status, body: { message: 'Invalid refresh token' } }])
 
-    await expect(getFreshTwitchToken(account)).rejects.toThrow(ReauthRequiredError)
+      await expect(getFreshTwitchToken(account)).rejects.toThrow(ReauthRequiredError)
 
-    const doc = await readBack(account._id)
-    expect(doc.status).toBe('reauth_required')
-    expect(reportError).toHaveBeenCalledTimes(1)
-  })
+      const doc = await readBack(account._id)
+      expect(doc.status).toBe('reauth_required')
+      expect(reportError).toHaveBeenCalledTimes(1)
+    },
+  )
 
-  it('google: 401 from the refresh endpoint flips status, reports via reportError, and throws ReauthRequiredError', async () => {
-    const account = await seedAccount({ platform: 'youtube', tokenExpiresAt: futureDate(-60) })
-    mockFetchSequence([{ ok: false, status: 401, body: { error: 'invalid_grant' } }])
+  it.each([400, 401])(
+    'google: %i from the refresh endpoint flips status, reports via reportError, and throws ReauthRequiredError',
+    async (status) => {
+      const account = await seedAccount({ platform: 'youtube', tokenExpiresAt: futureDate(-60) })
+      mockFetchSequence([{ ok: false, status, body: { error: 'invalid_grant' } }])
 
-    await expect(getFreshGoogleToken(account)).rejects.toThrow(ReauthRequiredError)
+      await expect(getFreshGoogleToken(account)).rejects.toThrow(ReauthRequiredError)
 
-    const doc = await readBack(account._id)
-    expect(doc.status).toBe('reauth_required')
-    expect(reportError).toHaveBeenCalledTimes(1)
-  })
+      const doc = await readBack(account._id)
+      expect(doc.status).toBe('reauth_required')
+      expect(reportError).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('expired token with no stored refreshToken flips to reauth_required without calling fetch', async () => {
     const account = await seedAccount({
@@ -301,5 +311,121 @@ describe('request shape', () => {
     expect(body.get('client_id')).toBe(env.AUTH_GOOGLE_ID)
     expect(body.get('client_secret')).toBe(env.AUTH_GOOGLE_SECRET)
     expect(body.get('refresh_token')).toBe('old-refresh-token')
+  })
+})
+
+/**
+ * The provider's token endpoint as a real local server, so an abort has to end
+ * a real request. Only the address is swapped: the connector's own URL and
+ * options, the signal included, go through the real fetch.
+ */
+describe('a refresh the provider does not decide', () => {
+  const REFRESH_TIMEOUT_MS = 10_000
+  const SHORT_TIMEOUT_MS = 100
+  const BODY_SECRET = 'body-that-must-not-leak'
+  const realFetch = globalThis.fetch
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+
+  let server: Server
+  let answer: (response: ServerResponse) => void
+  let sentRefreshTokens: (string | null)[]
+
+  const succeed = (response: ServerResponse): void => {
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify(fixtureRefreshResponse()))
+  }
+
+  beforeAll(async () => {
+    server = createServer(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const form = new URLSearchParams(Buffer.concat(chunks).toString())
+      sentRefreshTokens.push(form.get('refresh_token'))
+      answer(response)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  })
+
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  beforeEach(() => {
+    sentRefreshTokens = []
+    const { port } = server.address() as AddressInfo
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      expect([TWITCH_REFRESH_URL, GOOGLE_REFRESH_URL]).toContain(url)
+      return realFetch(`http://127.0.0.1:${port}/`, init)
+    })
+    // Any limit but the intended one is left at full length and fails the test by its own timeout.
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+      realTimeout(ms === REFRESH_TIMEOUT_MS ? SHORT_TIMEOUT_MS : ms * REFRESH_TIMEOUT_MS),
+    )
+  })
+
+  async function storedBytes(id: ObjectId): Promise<string> {
+    return Buffer.from(BSON.serialize(await readBack(id))).toString('hex')
+  }
+
+  describe.each([
+    ['twitch', getFreshTwitchToken],
+    ['youtube', getFreshGoogleToken],
+  ] as const)('%s', (platform, getFreshToken) => {
+    async function expectRowUntouched(): Promise<unknown> {
+      const account = await seedAccount({ platform, tokenExpiresAt: futureDate(-60) })
+      const before = await storedBytes(account._id)
+
+      const error: unknown = await getFreshToken(account).then(
+        () => 'no error',
+        (reason: unknown) => reason,
+      )
+
+      expect(await storedBytes(account._id)).toBe(before)
+      expect(error).not.toBeInstanceOf(ReauthRequiredError)
+      expect(reportError).not.toHaveBeenCalled()
+
+      // The next call sends the same refresh token, and the connection still works.
+      answer = succeed
+      await expect(getFreshToken(await readBack(account._id))).resolves.toEqual({
+        accessToken: 'new-access-token',
+      })
+      expect(sentRefreshTokens).toEqual(['old-refresh-token', 'old-refresh-token'])
+      const after = await readBack(account._id)
+      expect(after.status).toBe('active')
+      expect(decryptToken(after.refreshToken!)).toBe('new-refresh-token')
+      return error
+    }
+
+    it.each([
+      ['before the headers', () => undefined],
+      [
+        'in the middle of the body',
+        (response: ServerResponse) => {
+          response.writeHead(200, { 'Content-Type': 'application/json' })
+          response.write('{"access_token":"half')
+        },
+      ],
+    ])('times out when the provider hangs %s, leaving the row as it was', async (_where, hang) => {
+      answer = hang
+      const error = await expectRowUntouched()
+      expect(error).toBeInstanceOf(DOMException)
+      expect(error).toMatchObject({ name: 'TimeoutError' })
+    })
+
+    it.each([403, 429, 500, 503])(
+      'throws the status of a %i, never its body, leaving the row as it was',
+      async (status) => {
+        answer = (response) => {
+          response.writeHead(status)
+          response.end(BODY_SECRET)
+        }
+        const error = await expectRowUntouched()
+        expect(error).toBeInstanceOf(TokenRefreshError)
+        expect(error).toMatchObject({ platform, status })
+        expect((error as Error).message).toContain(String(status))
+        expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(BODY_SECRET)
+      },
+    )
   })
 })

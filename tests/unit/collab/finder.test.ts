@@ -4,10 +4,13 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { collections, type ChannelSightingDoc, type PlatformAccountDoc } from '@/db'
 import { loadCollabTab, type CollabFinder, type ReadyCollabFinder } from '@/lib/collab/finder'
 import type { WeeklySlot } from '@/lib/collab/overlap'
+import { loadRaidAccess } from '@/lib/raids/access'
 import { scheduleSegment } from '../../fixtures/collab'
 import {
   seedTwitchAccount,
+  shortenRefreshTimeout,
   stubHelix,
+  UNDECIDED_REFRESHES,
   type HelixCall,
   type HelixReply,
   type HelixStub,
@@ -485,6 +488,17 @@ describe('loadCollabTab', () => {
     expect(writeDrafts).not.toHaveBeenCalled()
     expect(reportError).toHaveBeenCalledOnce()
   })
+
+  it.each(UNDECIDED_REFRESHES)(
+    'blames Twitch, not your sign-in, when a token refresh fails: %s',
+    async (how) => {
+      shortenRefreshTimeout()
+      account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+      helix.failRefresh(how)
+      expect(await load()).toEqual({ status: 'unavailable' })
+      await expect(loadRaidAccess(account.creatorId)).resolves.toMatchObject({ status: 'ready' })
+    },
+  )
 
   it.each(['personaProfiles', 'channelSightings', 'raidExclusions'])(
     'blames your saved data, not Twitch, when %s cannot be read',

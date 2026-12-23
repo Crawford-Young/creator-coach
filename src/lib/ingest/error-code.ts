@@ -1,5 +1,5 @@
 import { ZodError } from 'zod'
-import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
+import { ReauthRequiredError, TokenRefreshError } from '@/lib/connectors/token-refresh'
 import {
   TwitchApiError,
   TwitchRateLimitError,
@@ -21,6 +21,8 @@ export type IngestErrorCode =
   | 'envelope_invalid'
   | 'internal_error'
 
+const HTTP_TOO_MANY_REQUESTS = 429
+
 /** What a request cut off by `AbortSignal.timeout` throws: the provider didn't answer in time. */
 function isTimeout(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'TimeoutError'
@@ -30,6 +32,9 @@ export function classifyIngestError(error: unknown): IngestErrorCode {
   if (error instanceof ReauthRequiredError) return 'reauth_required'
   if (error instanceof TwitchValidationError) return 'refresh_failed'
   if (error instanceof TwitchRateLimitError) return 'rate_limited'
+  if (error instanceof TokenRefreshError) {
+    return error.status === HTTP_TOO_MANY_REQUESTS ? 'rate_limited' : 'api_error'
+  }
   if (error instanceof YoutubeApiError || error instanceof YoutubeBackfillError) {
     return error.status === undefined ? 'envelope_invalid' : 'api_error'
   }

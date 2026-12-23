@@ -385,7 +385,7 @@ describe('RaidsView raids', () => {
     expect(button('Cancel raid')).toBeInTheDocument()
   })
 
-  it.each(['rate_limited', 'read_limited', 'refused', 'target_offline'] as const)(
+  it.each(['rate_limited', 'read_limited', 'not_sent', 'refused', 'target_offline'] as const)(
     'shows the message for %s and lets you raid again',
     async (code) => {
       startRaid.mockResolvedValue({ ok: false, code })

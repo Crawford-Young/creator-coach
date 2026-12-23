@@ -47,12 +47,33 @@ export interface HelixStub {
   /** The abort signal each `/validate` call carried, in order. */
   readonly validationSignals: (AbortSignal | null)[]
   readonly refreshes: () => number
+  /** Makes a token refresh answer with this status, or hang until its signal aborts. */
+  readonly failRefresh: (how: number | 'hang') => void
   /** The refresh token each refresh sent, in order. */
   readonly refreshTokensSent: string[]
 }
 
 // The app token is cached across tests, so its numbers must not restart with each stub.
 let appTokenCount = 0
+
+function hangUntilAborted(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_resolve, reject) =>
+    signal?.addEventListener('abort', () => reject(signal.reason)),
+  )
+}
+
+const REFRESH_TIMEOUT_MS = 10_000
+
+/** The ways a refresh fails without saying anything about the sign-in. */
+export const UNDECIDED_REFRESHES = ['hang', 429, 503] as const
+
+/** Ends a hung refresh at once. Restored by `vi.restoreAllMocks()`. */
+export function shortenRefreshTimeout(): void {
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+    timeout(ms === REFRESH_TIMEOUT_MS ? 1 : ms),
+  )
+}
 
 export function stubHelix(): HelixStub {
   const handlers = new Map<string, HelixHandler>()
@@ -62,6 +83,7 @@ export function stubHelix(): HelixStub {
   const validationSignals: (AbortSignal | null)[] = []
   let validationStatus: number | undefined
   let refreshCount = 0
+  let refreshFailure: number | 'hang' | undefined
 
   vi.stubGlobal(
     'fetch',
@@ -80,6 +102,8 @@ export function stubHelix(): HelixStub {
         }
         refreshCount += 1
         refreshTokensSent.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '')
+        if (refreshFailure === 'hang') return hangUntilAborted(init?.signal)
+        if (refreshFailure !== undefined) return Response.json({}, { status: refreshFailure })
         return Response.json({
           access_token: `refreshed-${refreshCount}`,
           refresh_token: `next-refresh-${refreshCount}`,
@@ -117,6 +141,7 @@ export function stubHelix(): HelixStub {
     failValidation: (status) => void (validationStatus = status),
     validationSignals,
     refreshes: () => refreshCount,
+    failRefresh: (how) => void (refreshFailure = how),
     refreshTokensSent,
   }
 }

@@ -115,10 +115,13 @@ async function raidLiveTarget(
 ): Promise<RaidStartResult> {
   const { creatorId } = account
   const session = createHelixSession(account, { timeoutMs: COMMAND_TIMEOUT_MS })
-  const [own, [target]] = await Promise.all([
+  const live = await Promise.all([
     getOwnStream(account, session),
     getStreamsByUserIds(account, [toBroadcasterId], session),
-  ])
+  ]).catch(codeForError)
+  // Only reads so far, so this failure can't have reached the raid endpoint.
+  if (typeof live === 'string') return failure(live === 'failed' ? 'not_sent' : live)
+  const [own, [target]] = live
   if (!own) return failure('offline')
   if (!target) return failure('target_offline')
 

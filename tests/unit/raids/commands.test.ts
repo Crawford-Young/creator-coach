@@ -7,10 +7,18 @@ vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
 import { collections, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
 import { __setSleepForTesting } from '@/lib/connectors/twitch'
+import { loadRaidAccess } from '@/lib/raids/access'
 import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
 import { RAID_ERROR_MESSAGE } from '@/lib/raids/messages'
 import { reportError } from '@/lib/report-error'
-import { helixStream, seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
+import {
+  helixStream,
+  seedTwitchAccount,
+  shortenRefreshTimeout,
+  stubHelix,
+  UNDECIDED_REFRESHES,
+  type HelixStub,
+} from '../../fixtures/helix'
 
 const TARGET = '501'
 const OWN_VIEWERS = 33
@@ -82,7 +90,7 @@ async function claimOf(account: PlatformAccountDoc): Promise<Date | undefined> {
 }
 
 /** Makes one collection method reject, leaving every other collection alone. */
-function failOn(collection: string, method: 'insertOne' | 'updateOne', nth = 1): void {
+function failOn(collection: string, method: 'findOne' | 'insertOne' | 'updateOne', nth = 1): void {
   const original = Collection.prototype[method] as (...args: unknown[]) => Promise<unknown>
   let seen = 0
   vi.spyOn(Collection.prototype, method).mockImplementation(async function (
@@ -237,9 +245,10 @@ describe('startRaidFor', () => {
   })
 
   it.each([
-    [400, 'failed'],
+    [400, 'not_sent'],
     [401, 'reauth'],
     [429, 'read_limited'],
+    [500, 'not_sent'],
   ])('a %i from the live check is %s, not a verdict on the target', async (status, code) => {
     const account = await seedReady()
     helix.on('GET /streams', () => ({ status, body: {} }))
@@ -286,6 +295,16 @@ describe('startRaidFor', () => {
       await expect(startOn409((account) => seedRaid(account, ageSec, overrides))).resolves.toEqual(
         failure('already_raiding'),
       )
+    })
+
+    it('is failed, reported, and frees the claim when the raid log cannot be read', async () => {
+      const account = await seedTwitchAccount()
+      streamsLive(account)
+      failOn('raidLog', 'findOne')
+      await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('failed'))
+      expect(helix.callsTo('POST /raids')).toHaveLength(1)
+      expect(await claimOf(account)).toBeUndefined()
+      expect(reportError).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -459,6 +478,36 @@ describe('what a failed read says', () => {
     helix.failValidation(503)
     await expect(cancelRaidFor(account.creatorId)).resolves.toEqual(failure('failed'))
     expect(helix.refreshes()).toBe(0)
+  })
+
+  describe.each(UNDECIDED_REFRESHES)('when a token refresh fails: %s', (how) => {
+    async function seedExpired(): Promise<PlatformAccountDoc> {
+      shortenRefreshTimeout()
+      const account = await seedReady()
+      helix.failRefresh(how)
+      const expired = { tokenExpiresAt: new Date(0) }
+      await collections().platformAccounts.updateOne({ _id: account._id }, { $set: expired })
+      return account
+    }
+
+    it('a start says nothing was sent, frees the claim and keeps the sign-in', async () => {
+      const account = await seedExpired()
+      await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('not_sent'))
+      expect(helix.calls).toEqual([])
+      expect(reportError).toHaveBeenCalledTimes(1)
+      const stored = await collections().platformAccounts.findOne({ _id: account._id })
+      expect(stored).toEqual({ ...account, tokenExpiresAt: new Date(0) })
+    })
+
+    it('a cancel fails without marking the raid canceled or the sign-in dead', async () => {
+      const account = await seedExpired()
+      await seedRaid(account, 30)
+      await expect(cancelRaidFor(account.creatorId)).resolves.toEqual(failure('failed'))
+      expect(helix.calls).toEqual([])
+      expect(reportError).toHaveBeenCalledTimes(1)
+      expect((await raidRows(account))[0]!.canceledAt).toBeUndefined()
+      await expect(loadRaidAccess(account.creatorId)).resolves.toMatchObject({ status: 'ready' })
+    })
   })
 
   it('asks for a new sign-in when a read is refused after a refresh', async () => {
