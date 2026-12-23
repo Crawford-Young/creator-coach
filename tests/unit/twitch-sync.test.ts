@@ -184,6 +184,7 @@ describe('syncTwitchAccount', () => {
     const rows = await collections().platformAccounts.find({ creatorId }).toArray()
     expect(rows).toEqual([linked])
     expect(await collections().creators.findOne({ userId })).toEqual(creator)
+    expect(subscribeAfterSignIn).not.toHaveBeenCalledWith(creatorId)
     expect(warn.mock.calls).toEqual([
       [
         { creatorId, provider: 'twitch' },
