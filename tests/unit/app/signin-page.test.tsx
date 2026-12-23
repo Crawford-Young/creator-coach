@@ -19,7 +19,10 @@ describe('/signin', () => {
 
   it.each([
     ['OAuthCallbackError', /twitch did not finish/i],
-    ['OAuthAccountNotLinked', /belongs to another account/i],
+    [
+      'OAuthAccountNotLinked',
+      /^That Twitch account, or its email address, belongs to another account here\. Use the Twitch account you signed in with first\. If your first sign-in never finished, try again in a few minutes\.$/,
+    ],
     ['Configuration', /on our side/i],
   ])('says what happened and what to do for %s', async (error, sentence) => {
     await openPage({ error })

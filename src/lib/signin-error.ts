@@ -5,7 +5,7 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
   ['OAuthCallbackError', 'Twitch did not finish the sign-in. Try again and approve it on Twitch.'],
   [
     'OAuthAccountNotLinked',
-    'Your email address belongs to another account here. Use the Twitch account you signed in with first, or try again in a few minutes.',
+    'That Twitch account, or its email address, belongs to another account here. Use the Twitch account you signed in with first. If your first sign-in never finished, try again in a few minutes.',
   ],
   ['Configuration', 'Sign-in failed on our side. Wait a minute, then try again.'],
 ])
