@@ -33,8 +33,8 @@ export function isRefusal(code: ErrorCode): boolean {
 
 /**
  * What /signin tells someone signed in as `name` about its `error` query value.
- * Any other code gets no sentence: they are signed in, as when the return link
- * from Twitch is opened twice.
+ * Any other code gets no sentence: they are signed in. Opening the return link
+ * from Twitch a second time ends in `Configuration`.
  */
 export function signedInMessage(code: ErrorCode, name: string | undefined): string | null {
   if (isRefusal(code)) {
