@@ -84,7 +84,7 @@ export const SeveralYears: Story = {
 
 export const OneReading: Story = {
   args: {
-    title: 'Twitch followers (first day)',
+    title: 'Twitch followers (one day of readings)',
     series: [
       {
         id: 'twitch',

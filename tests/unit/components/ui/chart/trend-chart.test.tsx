@@ -210,10 +210,10 @@ describe('TrendChart', () => {
   })
 
   describe('one day of readings', () => {
-    const NOTE = 'One day so far. The line starts with the next.'
+    const NOTE = 'One day of readings in this range. A line needs two in a row.'
     const MARGIN_TOP = 8
-    // Two lines of text-xs, and the dot's radius.
-    const NOTE_HALF_HEIGHT = 16
+    // Half of three lines of text-xs, as on a 320px screen.
+    const NOTE_HALF_HEIGHT = 24
     const MARKER_RADIUS = 4
     const firstDay = [null, null, null, null, null, null, 120]
     const twitch = series('twitch', 'Twitch followers', firstDay)
@@ -243,7 +243,7 @@ describe('TrendChart', () => {
       expect(dot).toHaveAttribute('fill', SERIES_COLOR.twitch)
     })
 
-    it('says once, outside the slider, that the line starts with the next day', () => {
+    it('says once, outside the slider, that a line needs two days', () => {
       renderChart({ series: [twitch] })
 
       const note = screen.getByText(NOTE)
@@ -263,6 +263,21 @@ describe('TrendChart', () => {
     it.each([0, 5, 1234, 12000])('keeps the note clear of a lone %i', (value) => {
       const lone = series('twitch', 'Twitch followers', [null, null, value])
       const { container } = renderChart({ series: [lone] })
+
+      expectNoteClearOfDots(container)
+    })
+
+    // One dot a quarter of the way down, or three quarters: no one height clears both.
+    it.each([
+      [702, 850],
+      [750, 898],
+    ])('keeps the note clear of the dots at %i and %i', (followers, subscribers) => {
+      const { container } = renderChart({
+        series: [
+          series('twitch', 'Twitch followers', [null, null, followers]),
+          series('youtube', 'YouTube subscribers', [null, null, subscribers]),
+        ],
+      })
 
       expectNoteClearOfDots(container)
     })
