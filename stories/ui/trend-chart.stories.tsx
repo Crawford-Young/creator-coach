@@ -82,6 +82,20 @@ export const SeveralYears: Story = {
   },
 }
 
+export const OneReading: Story = {
+  args: {
+    title: 'Twitch followers (first day)',
+    series: [
+      {
+        id: 'twitch',
+        label: 'Twitch followers',
+        points: points([null, null, null, null, null, null, 12000]),
+      },
+    ],
+    range: '7d',
+  },
+}
+
 export const Empty: Story = {
   args: {
     title: 'Followers vs subscribers',

@@ -37,6 +37,7 @@ const X_LABEL_GAP = 20
 const LEGEND_MIN_SERIES = 2
 
 const GAP_LABEL = '—'
+const ONE_DAY_NOTE = 'One day so far. The line starts with the next.'
 
 interface DayStyle {
   /** How a tick names its day. */
@@ -177,6 +178,14 @@ function yTicks(y: ScaleLinear<number, number>, wholeNumbers: boolean): number[]
   return wholeNumbers ? ticks.filter(Number.isInteger) : ticks
 }
 
+/** The middle of the tallest band of the plot with no dot in it. */
+function clearHeight(dots: readonly number[]): number {
+  const edges = [0, ...dots, PLOT_HEIGHT].sort((a, b) => a - b)
+  const bands = edges.slice(1).map((end, index) => ({ size: end - edges[index], end }))
+  const tallest = bands.reduce((best, band) => (band.size > best.size ? band : best))
+  return tallest.end - tallest.size / 2
+}
+
 /**
  * A dated line chart that sizes its drawing to the box it is given, so axis
  * text stays the same size on a phone and a wide screen. The plot is a slider
@@ -265,6 +274,8 @@ export function TrendChart(props: TrendChartProps): React.JSX.Element {
   const active = activeIndex === -1 ? null : track[activeIndex]
   const readings = active === null ? [] : readingsAt(props.series, active.t)
   const lastIndex = track.length - 1
+  // Everyone's first day: a dot and no line yet, so the chart says why.
+  const oneDay = track.length === 1
   const sliderIndex = active === null ? lastIndex : activeIndex
   const sliderDay = track[sliderIndex].t
   const sliderText = [
@@ -340,141 +351,165 @@ export function TrendChart(props: TrendChartProps): React.JSX.Element {
         </div>
       </div>
 
-      <div
-        ref={measure}
-        role="slider"
-        tabIndex={0}
-        aria-label={`${props.title}, by day`}
-        aria-valuemin={0}
-        aria-valuemax={lastIndex}
-        aria-valuenow={sliderIndex}
-        aria-valuetext={sliderText}
-        onKeyDown={handleKeyDown}
-        onFocus={() => setActiveDay(sliderDay)}
-        onBlur={() => setActiveDay(null)}
-        className="rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <svg
-          aria-hidden="true"
-          viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
-          // Vertical drags still scroll the page and pinches still zoom it; sideways
-          // drags read the chart.
-          className="block w-full touch-pan-y touch-pinch-zoom overflow-visible"
-          style={{ height: CHART_HEIGHT }}
-          onPointerDown={(event) => {
-            dayBeforeTouch.current = activeDay
-            handlePointer(event)
-          }}
-          onPointerMove={handlePointer}
-          // The browser took the gesture over to scroll the page, so it was not a reading.
-          onPointerCancel={() => setActiveDay(dayBeforeTouch.current)}
-          // Focus keeps a finger's reading once it lifts, and a tap elsewhere
-          // drops it. The browser focuses only after a tap, not after a drag.
-          onPointerUp={(event) => {
-            if (event.pointerType === 'touch') slider.current?.focus({ preventScroll: true })
-          }}
-          // Focus keeps a mouse's reading too, so the arrow keys go on from it.
-          onPointerLeave={(event) => {
-            const focused = document.activeElement === slider.current
-            if (event.pointerType !== 'touch' && !focused) setActiveDay(null)
-          }}
+      {/* The note sits beside the slider, not in it: a slider's children are
+          not read out. */}
+      <div className="relative">
+        <div
+          ref={measure}
+          role="slider"
+          tabIndex={0}
+          aria-label={`${props.title}, by day`}
+          aria-valuemin={0}
+          aria-valuemax={lastIndex}
+          aria-valuenow={sliderIndex}
+          aria-valuetext={sliderText}
+          onKeyDown={handleKeyDown}
+          onFocus={() => setActiveDay(sliderDay)}
+          onBlur={() => setActiveDay(null)}
+          className="rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
-          <g transform={`translate(${marginLeft},${MARGIN_TOP})`}>
-            <g data-axis="y">
-              {yLabels.map(({ tick, label }) => (
-                <g key={tick}>
-                  <line
-                    x1={0}
-                    x2={plotWidth}
-                    y1={y(tick)}
-                    y2={y(tick)}
-                    stroke="var(--border)"
-                    strokeWidth={RULE_STROKE_WIDTH}
-                  />
+          <svg
+            aria-hidden="true"
+            viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
+            // Vertical drags still scroll the page and pinches still zoom it; sideways
+            // drags read the chart.
+            className="block w-full touch-pan-y touch-pinch-zoom overflow-visible"
+            style={{ height: CHART_HEIGHT }}
+            onPointerDown={(event) => {
+              dayBeforeTouch.current = activeDay
+              handlePointer(event)
+            }}
+            onPointerMove={handlePointer}
+            // The browser took the gesture over to scroll the page, so it was not a reading.
+            onPointerCancel={() => setActiveDay(dayBeforeTouch.current)}
+            // Focus keeps a finger's reading once it lifts, and a tap elsewhere
+            // drops it. The browser focuses only after a tap, not after a drag.
+            onPointerUp={(event) => {
+              if (event.pointerType === 'touch') slider.current?.focus({ preventScroll: true })
+            }}
+            // Focus keeps a mouse's reading too, so the arrow keys go on from it.
+            onPointerLeave={(event) => {
+              const focused = document.activeElement === slider.current
+              if (event.pointerType !== 'touch' && !focused) setActiveDay(null)
+            }}
+          >
+            <g transform={`translate(${marginLeft},${MARGIN_TOP})`}>
+              <g data-axis="y">
+                {yLabels.map(({ tick, label }) => (
+                  <g key={tick}>
+                    <line
+                      x1={0}
+                      x2={plotWidth}
+                      y1={y(tick)}
+                      y2={y(tick)}
+                      stroke="var(--border)"
+                      strokeWidth={RULE_STROKE_WIDTH}
+                    />
+                    <text
+                      x={-Y_LABEL_GAP}
+                      y={y(tick)}
+                      textAnchor="end"
+                      dominantBaseline="middle"
+                      fontSize={AXIS_FONT_SIZE}
+                      className="font-mono"
+                      fill="var(--muted-foreground)"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                ))}
+              </g>
+
+              <g data-axis="x">
+                {dayTicks.map((tick) => (
                   <text
-                    x={-Y_LABEL_GAP}
-                    y={y(tick)}
-                    textAnchor="end"
-                    dominantBaseline="middle"
+                    key={tick.getTime()}
+                    x={x(tick)}
+                    y={PLOT_HEIGHT + X_LABEL_GAP}
+                    textAnchor="middle"
                     fontSize={AXIS_FONT_SIZE}
                     className="font-mono"
                     fill="var(--muted-foreground)"
                   >
-                    {label}
+                    {style.tick.format(tick)}
                   </text>
-                </g>
-              ))}
-            </g>
-
-            <g data-axis="x">
-              {dayTicks.map((tick) => (
-                <text
-                  key={tick.getTime()}
-                  x={x(tick)}
-                  y={PLOT_HEIGHT + X_LABEL_GAP}
-                  textAnchor="middle"
-                  fontSize={AXIS_FONT_SIZE}
-                  className="font-mono"
-                  fill="var(--muted-foreground)"
-                >
-                  {style.tick.format(tick)}
-                </text>
-              ))}
-            </g>
-
-            {plotted.map((item) =>
-              item.segments.map((segment, index) =>
-                segment.length === 1 ? (
-                  <circle
-                    key={`${item.entry.id}-${index}`}
-                    cx={x(segment[0].t)}
-                    cy={y(segment[0].v as number)}
-                    r={LONE_POINT_RADIUS}
-                    fill={SERIES_COLOR[item.entry.id]}
-                  />
-                ) : (
-                  <path
-                    key={`${item.entry.id}-${index}`}
-                    // segmentSeries never emits an empty segment, so d3's line()
-                    // always has a defined point and never returns null here; a
-                    // `?? ''` fallback would be an unreachable branch.
-                    d={line(segment) as string}
-                    fill="none"
-                    stroke={SERIES_COLOR[item.entry.id]}
-                    strokeWidth={SERIES_STROKE_WIDTH}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                ),
-              ),
-            )}
-
-            {active !== null && (
-              <g>
-                <line
-                  data-testid="trend-crosshair"
-                  x1={x(active.t)}
-                  x2={x(active.t)}
-                  y1={0}
-                  y2={PLOT_HEIGHT}
-                  stroke="var(--muted-foreground)"
-                  strokeWidth={RULE_STROKE_WIDTH}
-                />
-                {readings.map((reading) => (
-                  <circle
-                    key={reading.series.id}
-                    cx={x(active.t)}
-                    cy={y(reading.value)}
-                    r={MARKER_RADIUS}
-                    fill={SERIES_COLOR[reading.series.id]}
-                    stroke="var(--card)"
-                    strokeWidth={MARKER_RING_WIDTH}
-                  />
                 ))}
               </g>
-            )}
-          </g>
-        </svg>
+
+              {plotted.map((item) =>
+                item.segments.map((segment, index) =>
+                  segment.length === 1 ? (
+                    <circle
+                      key={`${item.entry.id}-${index}`}
+                      cx={x(segment[0].t)}
+                      cy={y(segment[0].v as number)}
+                      r={oneDay ? MARKER_RADIUS : LONE_POINT_RADIUS}
+                      fill={SERIES_COLOR[item.entry.id]}
+                    />
+                  ) : (
+                    <path
+                      key={`${item.entry.id}-${index}`}
+                      // segmentSeries never emits an empty segment, so d3's line()
+                      // always has a defined point and never returns null here; a
+                      // `?? ''` fallback would be an unreachable branch.
+                      d={line(segment) as string}
+                      fill="none"
+                      stroke={SERIES_COLOR[item.entry.id]}
+                      strokeWidth={SERIES_STROKE_WIDTH}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ),
+                ),
+              )}
+
+              {active !== null && (
+                <g>
+                  <line
+                    data-testid="trend-crosshair"
+                    x1={x(active.t)}
+                    x2={x(active.t)}
+                    y1={0}
+                    y2={PLOT_HEIGHT}
+                    stroke="var(--muted-foreground)"
+                    strokeWidth={RULE_STROKE_WIDTH}
+                  />
+                  {readings.map((reading) => (
+                    <circle
+                      key={reading.series.id}
+                      cx={x(active.t)}
+                      cy={y(reading.value)}
+                      r={MARKER_RADIUS}
+                      fill={SERIES_COLOR[reading.series.id]}
+                      stroke="var(--card)"
+                      strokeWidth={MARKER_RING_WIDTH}
+                    />
+                  ))}
+                </g>
+              )}
+            </g>
+          </svg>
+        </div>
+        {oneDay && (
+          // Between the margins, so it never reaches the y labels.
+          <div
+            className="pointer-events-none absolute -translate-y-1/2 px-2 text-center"
+            style={{
+              top:
+                MARGIN_TOP +
+                clearHeight(
+                  plotted.flatMap((item) => item.segments).map(([point]) => y(point.v as number)),
+                ),
+              left: `${(marginLeft / width) * 100}%`,
+              right: `${(MARGIN_RIGHT / width) * 100}%`,
+            }}
+          >
+            {/* Backed by the card, so no gridline strikes through it. */}
+            <p className="mx-auto w-fit bg-card text-xs text-balance text-muted-foreground">
+              {ONE_DAY_NOTE}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* On a wrapper: a table never gets narrower than its text, so sr-only on
