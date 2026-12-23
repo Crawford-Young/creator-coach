@@ -37,6 +37,13 @@ export class StateMismatchError extends Error {
   }
 }
 
+export class ConsentCancelledError extends Error {
+  constructor(message = 'Google returned no consent code') {
+    super(message)
+    this.name = 'ConsentCancelledError'
+  }
+}
+
 export class TokenExchangeError extends Error {
   constructor(message = 'Google token exchange failed') {
     super(message)
@@ -132,6 +139,8 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
   if (!state || !stateCookie || state !== stateCookie) {
     throw new StateMismatchError()
   }
+  // Cancel comes back with `error` and no code.
+  if (!code) throw new ConsentCancelledError()
 
   const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',

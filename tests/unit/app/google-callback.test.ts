@@ -17,13 +17,15 @@ import {
   DifferentChannelError,
   handleGoogleCallback,
   ScopeDeniedError,
+  StateMismatchError,
 } from '@/lib/connections/google-link'
+import { requireCreator, UnauthorizedError } from '@/lib/tenant'
+
+const CALLBACK_URL = 'http://localhost:3000/api/connections/google/callback?code=c&state=s'
 
 async function redirectAfter(error: unknown): Promise<URL> {
   vi.mocked(handleGoogleCallback).mockRejectedValueOnce(error)
-  const response = await GET(
-    new NextRequest('http://localhost:3000/api/connections/google/callback?code=c&state=s'),
-  )
+  const response = await GET(new NextRequest(CALLBACK_URL))
   return new URL(response.headers.get('location') ?? '')
 }
 
@@ -40,9 +42,17 @@ describe('google callback failures', () => {
   it.each([
     ['a missing channel', new ChannelLookupError()],
     ['refused scopes', new ScopeDeniedError()],
+    ['a stale or foreign state', new StateMismatchError()],
     ['anything unexpected', new Error('boom')],
   ])('keeps the general value for %s', async (_label, error) => {
     const target = await redirectAfter(error)
     expect(target.searchParams.get('googleLinkError')).toBe('1')
+  })
+
+  it('sends an expired session back to the dashboard without linking anything', async () => {
+    vi.mocked(requireCreator).mockRejectedValueOnce(new UnauthorizedError())
+    const response = await GET(new NextRequest(CALLBACK_URL))
+    expect(response.headers.get('location')).toBe('http://localhost:3000/')
+    expect(handleGoogleCallback).not.toHaveBeenCalled()
   })
 })

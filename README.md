@@ -119,4 +119,4 @@ Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spin
 
 Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/raids` and its Collab tab) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
 
-Twitch and Claude are stubbed inside the server: `start-server.mjs` preloads `tests/e2e/helpers/stub-upstreams.mjs`, which answers their hosts and throws on any other non-local one (logged as `e2e stub: no answer for ...`). The first digit of the seeded Twitch id picks the scenario; the list is at the top of that file.
+Twitch, Google and Claude are stubbed inside the server: `start-server.mjs` preloads `tests/e2e/helpers/stub-upstreams.mjs`, which answers their hosts and throws on any other non-local one (logged as `e2e stub: no answer for ...`). The first digit of the seeded Twitch id picks the scenario; the list is at the top of that file.

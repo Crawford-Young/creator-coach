@@ -183,6 +183,7 @@ const CHANNEL_AGE_DAYS = 10
 
 async function googleToken(request) {
   const code = (await request.formData()).get('code')
+  if (!code) return Response.json({ error: 'invalid_request' }, { status: 400 })
   return Response.json({
     access_token: `e2e-google-${code}`,
     refresh_token: `e2e-google-refresh-${code}`,

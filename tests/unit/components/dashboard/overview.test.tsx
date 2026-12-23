@@ -170,7 +170,7 @@ describe('DashboardOverview', () => {
     expect(screen.getByRole('heading', { name: 'No data for this range yet' })).toBeInTheDocument()
     expect(
       screen.getByText(
-        'If you just connected an account, your first sync runs tonight — check back tomorrow.',
+        'If you just connected an account, its first numbers can take until tomorrow to show up.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()

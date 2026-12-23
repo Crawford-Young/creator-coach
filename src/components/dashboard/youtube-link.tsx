@@ -38,8 +38,8 @@ export function ConnectYouTubeCard(): React.JSX.Element {
       <CardHeader className="flex flex-col gap-2">
         <CardTitle>Add your YouTube channel</CardTitle>
         <CardDescription>
-          See your subscribers, views and watch time here too. Creator Coach can read your stats but
-          can&apos;t change anything on your channel.
+          Watch time shows up first; subscribers and views follow with the next daily update.
+          Creator Coach can read your channel, videos and stats, but can&apos;t change them.
         </CardDescription>
       </CardHeader>
       <CardContent>

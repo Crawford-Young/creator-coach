@@ -3,7 +3,6 @@ import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import {
   DifferentChannelError,
   handleGoogleCallback,
-  StateMismatchError,
   GOOGLE_STATE_COOKIE,
 } from '@/lib/connections/google-link'
 import { logger } from '@/lib/logger'
@@ -14,7 +13,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     creatorId = (await requireCreator()).id
   } catch (error) {
     if (error instanceof UnauthorizedError) {
-      return NextResponse.json({ error: error.message }, { status: 401 })
+      // The dashboard asks for a sign-in; an error body here would be a dead end.
+      return NextResponse.redirect(new URL('/', request.url))
     }
     throw error
   }
@@ -26,9 +26,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     await handleGoogleCallback({ code, state, stateCookie, creatorId })
   } catch (error) {
-    if (error instanceof StateMismatchError) {
-      return NextResponse.json({ error: error.message }, { status: 403 })
-    }
     logger.warn(
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',

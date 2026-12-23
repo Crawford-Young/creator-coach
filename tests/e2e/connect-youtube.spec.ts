@@ -30,17 +30,19 @@ async function seedTwitchCreator(context: BrowserContext): Promise<string> {
 
 /**
  * Plays Google's consent page: takes our redirect to Google and sends the browser straight
- * back with `code`. It answers the start route rather than Google's address, because
+ * back with `answer`: a code, or an error with no code on Cancel. It answers the start route rather than Google's address, because
  * Playwright doesn't route a request that follows a redirect.
  */
-async function answerConsent(page: Page, code: string): Promise<void> {
+async function answerConsent(page: Page, answer: Readonly<Record<string, string>>): Promise<void> {
   await page.route(START_ROUTE, async (route) => {
     const response = await route.fetch({ maxRedirects: 0 })
     const consent = new URL(response.headers().location)
     expect(consent.host).toBe('accounts.google.com')
     const callback = new URL(consent.searchParams.get('redirect_uri') ?? '')
-    callback.searchParams.set('code', code)
-    callback.searchParams.set('state', consent.searchParams.get('state') ?? '')
+    const state = consent.searchParams.get('state') ?? ''
+    for (const [name, value] of Object.entries({ state, ...answer })) {
+      callback.searchParams.set(name, value)
+    }
     await route.fulfill({ response, headers: { ...response.headers(), location: callback.href } })
   })
 }
@@ -56,7 +58,7 @@ test('connects a YouTube channel for the first time and brings in its history', 
   context,
 }) => {
   const creatorId = await seedTwitchCreator(context)
-  await answerConsent(page, 'granted')
+  await answerConsent(page, { code: 'granted' })
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Connect YouTube' }).click()
@@ -81,24 +83,37 @@ test('connects a YouTube channel for the first time and brings in its history', 
   }).toPass()
 })
 
-test('says what to do when Google access was refused, and offers another try', async ({
-  page,
-  context,
-}) => {
-  const creatorId = await seedTwitchCreator(context)
-  await answerConsent(page, 'refused')
+const FAILED_TRIES = [
+  ['consent was cancelled', { error: 'access_denied' }],
+  ['a permission was left unticked', { code: 'refused' }],
+  ['the try was too old to finish', { code: 'granted', state: 'stale' }],
+] as const
 
+for (const [reason, answer] of FAILED_TRIES) {
+  test(`says what to do when ${reason}, and offers another try`, async ({ page, context }) => {
+    const creatorId = await seedTwitchCreator(context)
+    await answerConsent(page, answer)
+
+    await page.goto('/')
+    await page.getByRole('link', { name: 'Connect YouTube' }).click()
+
+    await expect(page.getByRole('main').getByRole('alert')).toContainText("YouTube didn't connect.")
+    expect(await findYouTubeAccount(creatorId)).toBeNull()
+
+    await page.unroute(START_ROUTE)
+    await answerConsent(page, { code: 'granted' })
+    await page.getByRole('link', { name: 'Connect YouTube' }).click()
+    await expect(page.getByRole('heading', { name: 'YouTube', exact: true })).toBeVisible()
+    await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
+  })
+}
+
+test('asks for a sign-in when the session has run out', async ({ page, context }) => {
+  await seedTwitchCreator(context)
   await page.goto('/')
+  await context.clearCookies()
   await page.getByRole('link', { name: 'Connect YouTube' }).click()
-
-  await expect(page.getByRole('main').getByRole('alert')).toContainText("YouTube didn't connect.")
-  expect(await findYouTubeAccount(creatorId)).toBeNull()
-
-  await page.unroute(START_ROUTE)
-  await answerConsent(page, 'granted')
-  await page.getByRole('link', { name: 'Connect YouTube' }).click()
-  await expect(page.getByRole('heading', { name: 'YouTube', exact: true })).toBeVisible()
-  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
 })
 
 for (const theme of THEMES) {

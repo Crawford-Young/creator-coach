@@ -89,7 +89,7 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
   const charts = toOverviewCharts(props.series, platforms, rangeDays)
   const hasYouTube = platforms.includes('youtube')
 
-  // One attempt's outcome: shown once, not carried along by the range links.
+  // One attempt's outcome, so the range links drop it.
   const rangeParams = new URLSearchParams(props.params)
   const linkError = rangeParams.get(GOOGLE_LINK_ERROR_PARAM)
   rangeParams.delete(GOOGLE_LINK_ERROR_PARAM)
@@ -128,7 +128,7 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
         >
           <EmptyDashboard
             heading="No data for this range yet"
-            body="If you just connected an account, your first sync runs tonight — check back tomorrow."
+            body="If you just connected an account, its first numbers can take until tomorrow to show up."
           />
           {!hasYouTube && <ConnectYouTubeCard />}
         </Section>

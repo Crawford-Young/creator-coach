@@ -27,6 +27,7 @@ import {
   GOOGLE_AUTH_URL,
   GOOGLE_TOKEN_URL,
   GOOGLE_LINK_SCOPES,
+  ConsentCancelledError,
   StateMismatchError,
   ScopeDeniedError,
   TokenExchangeError,
@@ -155,6 +156,17 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 'a', stateCookie: '', creatorId }),
     ).rejects.toThrow(StateMismatchError)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it('stops before the token exchange when Google sends no code, as it does on Cancel', async () => {
+    const { creatorId } = await seedCreator()
+    const fetchMock = mockFetchSequence([])
+
+    await expect(
+      handleGoogleCallback({ code: '', state: 's', stateCookie: 's', creatorId }),
+    ).rejects.toThrow(ConsentCancelledError)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(after).not.toHaveBeenCalled()
   })
