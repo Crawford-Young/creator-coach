@@ -183,10 +183,10 @@ describe('TrendChart', () => {
     })
 
     it('draws a lone reading between two gaps as a dot', () => {
-      const lonely = series('twitch', 'Twitch followers', [null, null, 120, null, null, null, null])
+      const lonely = series('twitch', 'Twitch followers', [null, null, 120, null, 140, 150, null])
       const { container } = renderChart({ series: [lonely] })
 
-      expect(container.querySelector('path')).toBeNull()
+      expect(container.querySelectorAll('path')).toHaveLength(1)
       expect(container.querySelector('circle')).toHaveAttribute('r', '3')
     })
 
@@ -206,6 +206,82 @@ describe('TrendChart', () => {
         expect(Number.isFinite(Number(match[1]))).toBe(true)
         expect(Number.isFinite(Number(match[2]))).toBe(true)
       })
+    })
+  })
+
+  describe('one day of readings', () => {
+    const NOTE = 'One day so far. The line starts with the next.'
+    const MARGIN_TOP = 8
+    // Two lines of text-xs, and the dot's radius.
+    const NOTE_HALF_HEIGHT = 16
+    const MARKER_RADIUS = 4
+    const firstDay = [null, null, null, null, null, null, 120]
+    const twitch = series('twitch', 'Twitch followers', firstDay)
+    const youtube = series('youtube', 'YouTube subscribers', [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      80,
+    ])
+
+    function expectNoteClearOfDots(container: HTMLElement): void {
+      const center = parseFloat((screen.getByText(NOTE).parentElement as HTMLElement).style.top)
+      for (const circle of container.querySelectorAll('circle')) {
+        const dot = MARGIN_TOP + Number(circle.getAttribute('cy'))
+        expect(Math.abs(dot - center)).toBeGreaterThanOrEqual(NOTE_HALF_HEIGHT + MARKER_RADIUS)
+      }
+    }
+
+    it('draws the dot at marker size, in its series colour', () => {
+      const { container } = renderChart({ series: [twitch] })
+
+      const dot = container.querySelector('circle')
+      expect(dot).toHaveAttribute('r', '4')
+      expect(dot).toHaveAttribute('fill', SERIES_COLOR.twitch)
+    })
+
+    it('says once, outside the slider, that the line starts with the next day', () => {
+      renderChart({ series: [twitch] })
+
+      const note = screen.getByText(NOTE)
+      expect(screen.getAllByText(NOTE)).toHaveLength(1)
+      // A slider's children are not read out, nor is anything aria-hidden.
+      expect(note.closest('[role="slider"], [aria-hidden="true"]')).toBeNull()
+    })
+
+    it('says it once for two series that share the day', () => {
+      const { container } = renderChart({ series: [twitch, youtube] })
+
+      expect(screen.getAllByText(NOTE)).toHaveLength(1)
+      expect(container.querySelectorAll('circle[r="4"]')).toHaveLength(2)
+      expectNoteClearOfDots(container)
+    })
+
+    it.each([0, 5, 1234, 12000])('keeps the note clear of a lone %i', (value) => {
+      const lone = series('twitch', 'Twitch followers', [null, null, value])
+      const { container } = renderChart({ series: [lone] })
+
+      expectNoteClearOfDots(container)
+    })
+
+    it('keeps the note out of the y labels and lets the pointer through', () => {
+      renderChart({ series: [twitch] })
+
+      const box = screen.getByText(NOTE).parentElement as HTMLElement
+      expect(parseFloat(box.style.left)).toBeCloseTo((MARGIN_LEFT / RECT_WIDTH) * 100)
+      // Out of the flow, so the card is as tall as its neighbours.
+      expect(box).toHaveClass('absolute', 'pointer-events-none')
+    })
+
+    it('says nothing once two series have a reading on different days', () => {
+      const earlier = series('youtube', 'YouTube subscribers', [null, null, null, null, null, 80])
+      const { container } = renderChart({ series: [twitch, earlier] })
+
+      expect(screen.queryByText(NOTE)).toBeNull()
+      expect(container.querySelectorAll('circle[r="3"]')).toHaveLength(2)
     })
   })
 
