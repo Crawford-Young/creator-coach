@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { renderToString } from 'react-dom/server'
 import { Settings } from '@/components/settings/settings'
 import { assembleProfile, toFormState } from '@/components/onboarding/persona-fields'
 import type { PersonaProfile } from '@/lib/persona/schema'
@@ -62,6 +63,17 @@ beforeEach(() => {
 })
 
 describe('Settings', () => {
+  it('takes no persona edits until it can keep them', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    container.innerHTML = renderToString(
+      <Settings accounts={[]} profile={PROFILE} youtubeLinkError={undefined} />,
+    )
+
+    expect(within(container).getByLabelText('Main draw')).toBeDisabled()
+    expect(within(container).getByRole('button', { name: 'Save profile' })).toBeDisabled()
+    container.remove()
+  })
+
   it('survives a round trip through the form unchanged', () => {
     expect(assembleProfile(toFormState(PROFILE))).toEqual(PROFILE)
   })

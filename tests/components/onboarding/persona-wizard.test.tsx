@@ -5,6 +5,8 @@ import { StrictMode } from 'react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { PersonaWizard } from '@/components/onboarding/persona-wizard'
+import { writeDraft } from '@/components/onboarding/persona-draft'
+import { INITIAL_STATE } from '@/components/onboarding/persona-fields'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { toast } from '@/lib/ui'
 
@@ -311,9 +313,9 @@ describe('PersonaWizard', () => {
 })
 
 /** A reload: the page goes and comes back, and only the tab's storage is left. */
-function reload(unmount: () => void, userId = USER): void {
+function reload(unmount: () => void, userId = USER): () => void {
   unmount()
-  render(<PersonaWizard userId={userId} />)
+  return render(<PersonaWizard userId={userId} />).unmount
 }
 
 function refuse(): never {
@@ -335,6 +337,28 @@ describe('PersonaWizard draft', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.getByLabelText('Main draw')).toHaveValue('Honest tutorials')
     expect(screen.getByRole('heading', { name: 'Identity and draw' })).toHaveFocus()
+  })
+
+  it('keeps an answer typed on the first chapter', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
+
+    reload(unmount)
+
+    expect(screen.getByLabelText('Main draw')).toHaveValue('Honest tutorials')
+  })
+
+  it('keeps a step back made after a restore', async () => {
+    const user = userEvent.setup()
+    const first = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    const unmount = reload(first.unmount)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
   })
 
   it('restores under Strict Mode, which runs effects twice', async () => {
@@ -374,6 +398,20 @@ describe('PersonaWizard draft', () => {
     container.remove()
   })
 
+  it('takes no answers until it can keep them', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    container.innerHTML = renderToString(<PersonaWizard userId={USER} />)
+
+    expect(within(container).getByLabelText('Main draw')).toBeDisabled()
+    expect(within(container).getByRole('button', { name: 'Next' })).toBeDisabled()
+    container.remove()
+
+    render(<PersonaWizard userId={USER} />)
+
+    expect(screen.getByLabelText('Main draw')).toBeEnabled()
+    expect(next()).toBeEnabled()
+  })
+
   it('shows another account in the same tab nothing', async () => {
     const user = userEvent.setup()
     const { unmount } = render(<PersonaWizard userId={USER} />)
@@ -391,10 +429,11 @@ describe('PersonaWizard draft', () => {
     expect(sessionStorage).toHaveLength(0)
   })
 
-  it('keeps an answer that was typed and then erased erased', async () => {
+  it('keeps a restored answer that was then erased erased', async () => {
+    writeDraft(USER, { chapterIndex: 0, state: { ...INITIAL_STATE, mainDraw: 'x' } })
     const user = userEvent.setup()
     const { unmount } = render(<PersonaWizard userId={USER} />)
-    await user.type(screen.getByLabelText('Main draw'), 'x')
+    expect(screen.getByLabelText('Main draw')).toHaveValue('x')
     await user.clear(screen.getByLabelText('Main draw'))
 
     reload(unmount)

@@ -15,6 +15,7 @@ import {
   type FieldKey,
   type PersonaFormState,
 } from '@/components/onboarding/persona-fields'
+import { useHydrated } from '@/components/onboarding/use-hydrated'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { personaProfileSchema, type PersonaProfile } from '@/lib/persona/schema'
 import { Button, Card, CardContent, CardFooter, CardHeader, toast } from '@/lib/ui'
@@ -34,6 +35,7 @@ export function PersonaForm({ profile }: PersonaFormProps): React.JSX.Element {
   const [saved, setSaved] = useState(state)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
+  const hydrated = useHydrated()
 
   const edited = ALL_FIELDS.some(({ key }) => state[key] !== saved[key])
 
@@ -74,35 +76,37 @@ export function PersonaForm({ profile }: PersonaFormProps): React.JSX.Element {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
       <form ref={formRef} noValidate onSubmit={handleSubmit}>
-        <Card className="divide-y divide-border">
-          {CHAPTERS.map((chapter) => (
-            <div key={chapter.title}>
-              <CardHeader className="p-4">
-                <h3 className="text-base font-semibold">{chapter.title}</h3>
-              </CardHeader>
-              <CardContent className="p-4 pt-0">
-                <PersonaSections
-                  chapter={chapter}
-                  idPrefix={idPrefix}
-                  state={state}
-                  errors={errors}
-                  onChange={setField}
-                />
-              </CardContent>
-            </div>
-          ))}
-          <CardFooter className="items-center justify-end gap-4 p-4">
-            {edited && <p className="text-sm text-muted-foreground">Unsaved changes</p>}
-            <Button
-              type="submit"
-              // Not `disabled`, which would drop keyboard focus.
-              aria-disabled={submitting}
-              className="aria-disabled:cursor-default aria-disabled:opacity-50"
-            >
-              {submitting ? 'Saving…' : 'Save profile'}
-            </Button>
-          </CardFooter>
-        </Card>
+        <fieldset disabled={!hydrated} className="contents">
+          <Card className="divide-y divide-border">
+            {CHAPTERS.map((chapter) => (
+              <div key={chapter.title}>
+                <CardHeader className="p-4">
+                  <h3 className="text-base font-semibold">{chapter.title}</h3>
+                </CardHeader>
+                <CardContent className="p-4 pt-0">
+                  <PersonaSections
+                    chapter={chapter}
+                    idPrefix={idPrefix}
+                    state={state}
+                    errors={errors}
+                    onChange={setField}
+                  />
+                </CardContent>
+              </div>
+            ))}
+            <CardFooter className="items-center justify-end gap-4 p-4">
+              {edited && <p className="text-sm text-muted-foreground">Unsaved changes</p>}
+              <Button
+                type="submit"
+                // Not `disabled`, which would drop keyboard focus.
+                aria-disabled={submitting}
+                className="aria-disabled:cursor-default aria-disabled:opacity-50"
+              >
+                {submitting ? 'Saving…' : 'Save profile'}
+              </Button>
+            </CardFooter>
+          </Card>
+        </fieldset>
       </form>
       <div className="hidden lg:sticky lg:top-6 lg:block">
         <PersonaSpecCard state={state} />

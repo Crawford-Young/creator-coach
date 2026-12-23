@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { subscribeToNothing } from './use-hydrated'
 
 const UTC = 'UTC'
 // Chromium still lists these cities under their old names.
@@ -37,10 +38,6 @@ function getBrowserZones(): readonly string[] {
 export function browserTimezone(): string {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
   return getBrowserZones().includes(timeZone) ? timeZone : ''
-}
-
-function subscribeToNothing(): () => void {
-  return () => undefined
 }
 
 /** `America/Indiana/Knox` reads as `Knox, Indiana`, so typing a city finds it. */
