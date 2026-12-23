@@ -5,8 +5,7 @@
 // Production deploys run it too (scripts/deploy-indexes.mjs), so it changes
 // indexes and creates missing collections, never documents, and its output
 // (a build log) holds no connection details or stored values.
-// Every failure exits non-zero; an unreachable database has its own exit code,
-// which only the deploy step treats differently.
+// Every failure exits non-zero, with the status INDEX_STEP_STATUS gives it.
 // An optional argument replaces the time limit, in ms (the deploy step sets it).
 // The index lists live in src/db/index-specs.mjs, shared with the app and tests.
 // Keep this script and that module free of @t3-oss/env-nextjs and Next.js.
@@ -19,7 +18,7 @@ import {
   METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
 } from '../src/db/index-specs.mjs'
-import { describeError, isUnreachable, UNREACHABLE_EXIT_CODE } from '../src/db/failure.mjs'
+import { classifyFailure, describeError, INDEX_STEP_STATUS } from '../src/db/failure.mjs'
 
 // The server's "nothing to drop" verdicts: IndexNotFound, and NamespaceNotFound
 // for a missing collection.
@@ -48,7 +47,7 @@ async function createTimeseries(db, name, options) {
   const [collection] = await db.listCollections({ name }).toArray()
   if (collection?.type !== 'timeseries') {
     step = `checking that ${name} is a time-series collection`
-    throw new Error('plain collection')
+    fail(new Error('plain collection'), 'plain_collection')
   }
 }
 
@@ -81,16 +80,17 @@ const answered = new Set()
  * The one way out on failure, so the driver's own text never reaches the log.
  *
  * @param {unknown} error
+ * @param {import('../src/db/failure.mjs').IndexStepCode} [code]
  * @returns {never}
  */
-function fail(error) {
+function fail(error, code = classifyFailure(error, { answered, loggedIn: step !== CONNECTING })) {
   console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
-  process.exit(isUnreachable(error, answered) ? UNREACHABLE_EXIT_CODE : 1)
+  process.exit(INDEX_STEP_STATUS[code])
 }
 
 // Node would print the raw message of anything the driver throws, rejects or
 // warns about outside the `try` below. This also gets unhandled rejections.
-process.on('uncaughtException', fail)
+process.on('uncaughtException', (error) => fail(error))
 process.removeAllListeners('warning')
 process.on('warning', (warning) => console.warn(`Warning: ${describeError(warning)}`))
 
@@ -105,7 +105,7 @@ const dbName = process.env.MONGODB_DB || DEFAULT_DB_NAME
 
 if (!uri) {
   console.error('MONGODB_URI is not set — aborting')
-  process.exit(1)
+  process.exit(INDEX_STEP_STATUS.uri_missing)
 }
 
 // The driver waits forever on a server that accepts a command and never answers.
@@ -119,12 +119,24 @@ setTimeout(() => {
     : `not finished within ${seconds} s. The database answered, so it may still be working on it; ` +
       'a later run finds it done'
   console.error(`Failed to update indexes while ${step}: ${reason}`)
-  process.exit(isConnecting ? UNREACHABLE_EXIT_CODE : 1)
+  process.exit(isConnecting ? INDEX_STEP_STATUS.unreachable : INDEX_STEP_STATUS.timed_out)
 }, timeLimitMs).unref()
+
+/**
+ * @param {string} address
+ * @returns {MongoClient}
+ */
+function createClient(address) {
+  try {
+    return new MongoClient(address)
+  } catch (error) {
+    fail(error, 'uri_invalid')
+  }
+}
 
 try {
   step = CONNECTING
-  const client = new MongoClient(uri)
+  const client = createClient(uri)
   client.on('serverHeartbeatSucceeded', ({ connectionId }) => answered.add(connectionId))
   await client.connect()
   step = 'opening the database'

@@ -5,8 +5,44 @@
 
 import { MongoNetworkError, MongoServerSelectionError } from 'mongodb'
 
-/** How scripts/db-indexes.mjs tells the deploy step that it never got an answer. */
-export const UNREACHABLE_EXIT_CODE = 75
+/**
+ * Every way the index step of a deploy can end, with the exit status that
+ * tells scripts/deploy-indexes.mjs: a number cannot carry a driver's text. Any
+ * other status is a crash, and counts as `other`.
+ *
+ * @typedef {keyof typeof INDEX_STEP_STATUS} IndexStepCode
+ */
+export const INDEX_STEP_STATUS = Object.freeze({
+  ok: 0,
+  other: 1,
+  vercel_env_missing: 64, // found by the deploy step itself
+  uri_missing: 65,
+  uri_invalid: 66,
+  host_not_found: 67,
+  unreachable: 68,
+  auth_failed: 69,
+  not_permitted: 70,
+  duplicates: 71,
+  index_conflict: 72,
+  plain_collection: 73,
+  timed_out: 74, // connected, but not finished
+})
+
+const ATLAS_ERROR_CODE = 8000
+
+/** AuthenticationFailed, and Atlas's own "bad auth" @type {readonly unknown[]} */
+export const AUTH_FAILED_CODES = [18, ATLAS_ERROR_CODE]
+
+/** The domain has no such name, or no mongodb+srv records. */
+const NOT_FOUND_CODES = ['ENOTFOUND', 'ENODATA']
+
+/** @type {readonly (readonly [IndexStepCode, readonly unknown[]])[]} */
+const SERVER_VERDICTS = [
+  ['auth_failed', AUTH_FAILED_CODES],
+  ['not_permitted', [13]],
+  ['duplicates', [11000]],
+  ['index_conflict', [85, 86]],
+]
 
 /**
  * The codes of an outage. A closed list: a certificate this side rejects (a
@@ -83,6 +119,26 @@ export function isUnreachable(error, answered = new Set()) {
       ? acceptsAnswers(part, answered)
       : part instanceof MongoNetworkError || NETWORK_CODES.some((code) => code === codeOf(part)),
   )
+}
+
+/**
+ * The IndexStepCode of an error, from error types and codes only.
+ *
+ * @param {unknown} error
+ * @param {{ answered?: ReadonlySet<string>, loggedIn?: boolean }} [context] `answered` as in isUnreachable
+ * @returns {IndexStepCode}
+ */
+export function classifyFailure(error, { answered, loggedIn = false } = {}) {
+  if (!(error instanceof Error)) return 'other'
+  const codes = [error, ...causesOf(error)].map(codeOf).filter((code) => code !== undefined)
+  // Atlas has one code for a refused login and, later, a refused command.
+  if (loggedIn && codes.includes(ATLAS_ERROR_CODE)) return 'not_permitted'
+  const verdict = SERVER_VERDICTS.find(([, known]) => codes.some((code) => known.includes(code)))
+  if (verdict) return verdict[0]
+  if (codes.length > 0 && codes.every((code) => NOT_FOUND_CODES.some((known) => known === code))) {
+    return 'host_not_found'
+  }
+  return isUnreachable(error, answered) ? 'unreachable' : 'other'
 }
 
 /**

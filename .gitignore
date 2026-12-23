@@ -10,6 +10,9 @@ dist/
 build/
 storybook-static/
 
+# Written by scripts/deploy-indexes.mjs
+public/index-step.json
+
 # Environment variables — NEVER commit these
 .env
 .env.local

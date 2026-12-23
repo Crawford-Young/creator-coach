@@ -149,7 +149,7 @@ async function ensureIndexesInTime(): Promise<void> {
 
 /**
  * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
- * without them when the database is unreachable). A failure or a slow build never
+ * without them). A failure or a slow build never
  * stops the ingest; a build goes on in the database. The report holds names and codes only: the driver's own error carries
  * hosts and stored values.
  */
