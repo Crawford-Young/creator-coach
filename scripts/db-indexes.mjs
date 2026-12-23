@@ -30,24 +30,27 @@ const CONNECTING = 'connecting'
 const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
- * Creates a time-series collection unless it is there. It creates first and
- * looks second, so two runs at once cannot both find it missing and one fail.
+ * Creates metricSnapshots as a time-series collection if it is missing. It
+ * creates first and looks second, so two runs at once cannot both create it.
+ * Production's is a plain one that holds rows: it is accepted, because the app
+ * is correct on both kinds. A view fails at its index.
  *
  * @param {import('mongodb').Db} db
- * @param {string} name
- * @param {import('mongodb').CreateCollectionOptions} options
  * @returns {Promise<void>}
  */
-async function createTimeseries(db, name, options) {
+async function ensureMetricSnapshots(db) {
+  const name = METRIC_SNAPSHOTS_COLLECTION
   try {
-    await db.createCollection(name, options)
+    await db.createCollection(name, METRIC_SNAPSHOTS_OPTIONS)
   } catch (error) {
     if (!(error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_CODE)) throw error
   }
-  const [collection] = await db.listCollections({ name }).toArray()
-  if (collection?.type !== 'timeseries') {
-    step = `checking that ${name} is a time-series collection`
-    fail(new Error('plain collection'), 'plain_collection')
+  const [existing] = await db.listCollections({ name }).toArray()
+  if (existing?.type === 'timeseries') console.log(`${name} time-series collection ready`)
+  if (existing?.type === 'collection') {
+    console.warn(
+      `Warning: ${name} is a plain collection, not a time-series one. It stays as it is.`,
+    )
   }
 }
 
@@ -145,8 +148,7 @@ try {
   // Before any index: on a missing collection the secondary index would
   // auto-create it plain.
   step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
-  await createTimeseries(db, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-  console.log(`${METRIC_SNAPSHOTS_COLLECTION} time-series collection ready`)
+  await ensureMetricSnapshots(db)
 
   step = 'building indexes, before the first one'
   await createIndexes(db, (name) => {

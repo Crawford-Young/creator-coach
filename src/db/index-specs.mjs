@@ -30,7 +30,7 @@ export const UNIQUE_INDEXES = [
 ]
 
 /**
- * Read-path indexes. `metricSnapshots` is a native time-series collection: it
+ * Read-path indexes. `metricSnapshots` can be a native time-series collection: it
  * takes secondary indexes on meta subfields and the time field, never a unique
  * one — so it must already exist as time-series before this list is built,
  * or createIndex would auto-create it as a plain collection.

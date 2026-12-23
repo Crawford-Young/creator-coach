@@ -74,8 +74,9 @@ export interface ContentItemDoc {
   lastSyncAt: Date
 }
 
-// metricSnapshots is a native MongoDB time-series collection (see
-// ensureTimeseries below). Time-series collections support NO unique
+// metricSnapshots is a native MongoDB time-series collection wherever
+// ensureTimeseries (below) made it, but a plain one in production: code must be
+// correct on both kinds. Time-series collections support NO unique
 // indexes and no upserts — write-path idempotency here is a
 // query-before-insert design, owned by the ingestion tasks, not this file.
 export interface MetricSnapshotDoc {
@@ -166,7 +167,8 @@ function isNamespaceExistsError(error: unknown): boolean {
   return error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_ERROR_CODE
 }
 
-// Native time-series collection for metricSnapshots. Idempotent AND
+// Native time-series collection for metricSnapshots, if it is missing; an
+// existing plain one is accepted as it is. Idempotent AND
 // concurrency-safe: a listCollections pre-check would leave a
 // check-then-create window where two concurrent callers (parallel vitest
 // workers, simultaneous `just db-indexes` runs) both see "absent" and one

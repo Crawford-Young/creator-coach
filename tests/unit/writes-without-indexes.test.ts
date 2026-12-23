@@ -1,12 +1,10 @@
 // @vitest-environment node
-import { Collection, Db, MongoServerError, ObjectId } from 'mongodb'
+import { Collection, MongoServerError, ObjectId } from 'mongodb'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { collections, getDb, type PlatformAccountDoc } from '@/db'
+import { collections, ensureIndexes, getDb, type PlatformAccountDoc } from '@/db'
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { linkPlatformAccount } from '@/lib/connections/link-account'
 import { runDailyIngest } from '@/lib/ingest/run-daily'
-import { runLivePoll } from '@/lib/ingest/run-live-poll'
-import { backfillYouTubeChannel } from '@/lib/ingest/youtube-backfill'
 import { logger } from '@/lib/logger'
 import { provisionCreator } from '@/lib/provision'
 import { reportError } from '@/lib/report-error'
@@ -115,19 +113,11 @@ describe('without the indexes', () => {
     expect(await collections().personaProfiles.countDocuments()).toBe(0)
   })
 
-  it.each([
-    // The first case leaves nothing verified, so the order matters.
-    ['contentItems has duplicates', 'contentItems'],
-    ['metricSnapshots is a plain collection', 'metricSnapshots'],
-  ])('syncs no account when %s', async (_, broken) => {
-    if (broken === 'contentItems') {
-      const twin = { platform: 'twitch', externalId: 'same' }
-      await getDb()
-        .collection(broken)
-        .insertMany([{ ...twin }, { ...twin }])
-    } else {
-      await getDb().createCollection(broken)
-    }
+  it('syncs no account when contentItems has duplicates', async () => {
+    const twin = { platform: 'twitch', externalId: 'same' }
+    await getDb()
+      .collection('contentItems')
+      .insertMany([{ ...twin }, { ...twin }])
     await collections().platformAccounts.insertOne(account())
 
     expect(await runDailyIngest()).toEqual([
@@ -136,24 +126,16 @@ describe('without the indexes', () => {
     expect(reportError).toHaveBeenCalledWith(expect.objectContaining(REFUSED))
   })
 
-  it('fails the whole ingest, as an outage does, when the check gets no answer', async () => {
-    const outage = new Error('no server')
-    vi.spyOn(Db.prototype, 'listCollections').mockImplementation(() => {
-      throw outage
-    })
+  it('fails the index step when metricSnapshots is a view', async () => {
+    await getDb().createCollection('metricSnapshots', { viewOn: 'creators', pipeline: [] })
 
-    await expect(runDailyIngest()).rejects.toBe(outage)
+    await expect(ensureIndexes()).rejects.toThrow()
   })
 
-  it('does not poll for live channels, or backfill one', async () => {
-    await collections().platformAccounts.insertOne(account())
+  it('fails the whole ingest, as an outage does, when the check gets no answer', async () => {
+    const outage = new Error('no server')
+    vi.spyOn(Collection.prototype, 'indexes').mockRejectedValue(outage)
 
-    expect(await runLivePoll()).toEqual([
-      { platform: 'twitch', ok: false, error: 'database_not_ready' },
-    ])
-    await expect(backfillYouTubeChannel(account({ platform: 'youtube' }))).rejects.toMatchObject(
-      REFUSED,
-    )
-    expect(await getDb().listCollections({ name: 'metricSnapshots' }).toArray()).toEqual([])
+    await expect(runDailyIngest()).rejects.toBe(outage)
   })
 })

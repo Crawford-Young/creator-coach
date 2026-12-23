@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
+import { NON_UNIQUE_INDEXES, UNIQUE_INDEXES } from '@/db/index-specs.mjs'
 import { INDEX_STEP_STATUS } from '@/db/failure.mjs'
 import { SwitchableServer } from '../../helpers/switchable-server'
 
@@ -18,6 +19,7 @@ const DEPLOY_SCRIPT = path.join(process.cwd(), 'scripts/deploy-indexes.mjs')
 const FAULTS = pathToFileURL(path.join(process.cwd(), 'tests/fixtures/driver-faults.mjs')).href
 const UNREACHABLE_URI = 'mongodb://someone:hunter2@127.0.0.1:1/?serverSelectionTimeoutMS=200'
 const OLD_READ_INDEX = 'creatorId_1_publishedAt_-1'
+const PLAIN_WARNING = 'Warning: metricSnapshots is a plain collection, not a time-series one'
 const NEW_READ_INDEX = 'creatorId_1_publishedAt_-1__id_-1'
 const DROPPED = `contentItems.${OLD_READ_INDEX} dropped (superseded)`
 const NOT_PRESENT = `contentItems.${OLD_READ_INDEX} not present, nothing to drop (superseded)`
@@ -248,13 +250,14 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     )
   })
 
-  it('stops at a metricSnapshots that is not a time-series collection', async () => {
-    await db.createCollection('metricSnapshots')
+  it('stops at a metricSnapshots that is a view', async () => {
+    await db.createCollection('metricSnapshots', { viewOn: 'creators', pipeline: [] })
 
     const { code, output } = await run(SCRIPT, {})
 
-    expect(code).toBe(INDEX_STEP_STATUS.plain_collection)
-    expect(output).toContain('while checking that metricSnapshots is a time-series collection')
+    expect(code).toBe(INDEX_STEP_STATUS.other)
+    expect(output).toContain('Failed to update indexes while building the index after')
+    expect(output).not.toContain(PLAIN_WARNING)
   })
 
   it.each([
@@ -288,6 +291,39 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 })
 
 describe('scripts/deploy-indexes.mjs', () => {
+  it('accepts a plain metricSnapshots that holds rows, and changes no document', async () => {
+    const meta = { creatorId: 'c', platform: 'twitch', scope: 'channel' }
+    const row = { capturedAt: new Date(0), meta, metrics: { followers: 1 } }
+    await db.collection('metricSnapshots').insertMany([{ ...row }, { ...row }, { odd: 'shape' }])
+    await db.collection('creators').insertOne({ userId: 'someone' })
+    const state = async (): Promise<unknown> => ({
+      kinds: (await db.listCollections().toArray())
+        .map(({ name, type }) => `${name} ${type}`)
+        .sort(),
+      snapshots: await db.collection('metricSnapshots').find().sort({ _id: 1 }).toArray(),
+      creators: await db.collection('creators').find().toArray(),
+    })
+    const before = await state()
+
+    const first = await deployWith({ VERCEL_ENV: 'production' })
+    const after = await state()
+    const second = await deployWith({ VERCEL_ENV: 'production' })
+
+    expect(after).toMatchObject({ ...(before as object), kinds: expect.any(Array) })
+    expect(after).toHaveProperty('kinds', expect.arrayContaining(['metricSnapshots collection']))
+    expect(await state()).toEqual(after)
+    for (const { code, output, published } of [first, second]) {
+      expect(code).toBe(0)
+      expect(published).toBe('{"code":"ok"}')
+      expect(output.split(PLAIN_WARNING)).toHaveLength(2)
+    }
+    expect(second.output).toBe(first.output)
+    for (const { collection, key } of [...UNIQUE_INDEXES, ...NON_UNIQUE_INDEXES]) {
+      const keys = (await db.collection(collection).indexes()).map((index) => index.key)
+      expect(keys.map((built) => JSON.stringify(built))).toContain(JSON.stringify(key))
+    }
+  })
+
   it('updates the indexes on a production deploy, and replaces an older result', async () => {
     mkdirSync(path.dirname(publishedFile()))
     writeFileSync(publishedFile(), '{"code":"duplicates"}')
@@ -383,12 +419,6 @@ describe('scripts/deploy-indexes.mjs', () => {
 
     it('a malformed database address', () =>
       expectReason('mongodb://someone:hunter2@127.0.0.1:notaport/', 'uri_invalid'))
-
-    it('a plain metricSnapshots', async () => {
-      await db.createCollection('metricSnapshots')
-
-      await expectReason(process.env.MONGODB_URI!, 'plain_collection')
-    })
 
     it('duplicate keys on a unique index', async () => {
       await db.collection('creators').insertMany([{ userId: 'same' }, { userId: 'same' }])

@@ -3,13 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { MongoClient, MongoServerSelectionError, type Db } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
 import { server as msw } from '../../mocks/server'
 
 const KEY = { creatorId: 1, platform: 1 } as const
 const REFUSAL = {
   name: 'CollectionNotWritableError',
-  message: 'platformAccounts lacks what its writes rely on: run `just db-indexes`',
+  message: 'platformAccounts lacks the unique index its writes rely on: run `just db-indexes`',
 }
 const SERVER_TIMEOUT_MS = 60_000
 
@@ -49,7 +48,6 @@ afterEach(async () => {
 describe('assertWritable', () => {
   it('refuses a missing collection, and creates nothing', async () => {
     await expect(assertWritable('platformAccounts')).rejects.toMatchObject(REFUSAL)
-    await expect(assertWritable('metricSnapshots')).rejects.toMatchObject({ name: REFUSAL.name })
     expect(await db.listCollections().toArray()).toEqual([])
   })
 
@@ -75,15 +73,6 @@ describe('assertWritable', () => {
     await expect(assertWritable('platformAccounts', 'contentItems')).rejects.toMatchObject({
       name: REFUSAL.name,
     })
-  })
-
-  it('wants metricSnapshots to be a time-series collection', async () => {
-    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION)
-    await expect(assertWritable('metricSnapshots')).rejects.toMatchObject({ name: REFUSAL.name })
-
-    await db.dropCollection(METRIC_SNAPSHOTS_COLLECTION)
-    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-    await assertWritable('metricSnapshots')
   })
 
   it('passes an outage through as itself', async () => {

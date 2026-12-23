@@ -168,7 +168,7 @@ async function updateIndexes(): Promise<IndexStepResult> {
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
   try {
-    await assertWritable('contentItems', 'metricSnapshots')
+    await assertWritable('contentItems')
   } catch (error) {
     if (!(error instanceof CollectionNotWritableError)) throw error
     reportError(error)

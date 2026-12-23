@@ -24,8 +24,7 @@ export const INDEX_STEP_STATUS = Object.freeze({
   not_permitted: 70,
   duplicates: 71,
   index_conflict: 72,
-  plain_collection: 73,
-  timed_out: 74, // connected, but not finished
+  timed_out: 73, // connected, but not finished
 })
 
 const ATLAS_ERROR_CODE = 8000

@@ -2,6 +2,13 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import react from '@vitejs/plugin-react'
 
+const SNAPSHOT_SUITES = [
+  'tests/unit/connectors/{twitch,youtube,youtube-analytics}.test.ts',
+  'tests/unit/db/metric-snapshots.test.ts',
+  'tests/unit/ingest/{run-*,youtube-backfill}.test.ts',
+  'tests/unit/metrics/{query,live,content-list}.test.ts',
+]
+
 export default defineConfig({
   plugins: [tsconfigPaths(), react()],
   test: {
@@ -23,6 +30,18 @@ export default defineConfig({
     env: {
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
     },
+    projects: [
+      { extends: true, test: { name: 'unit' } },
+      {
+        // The suites that write or read metricSnapshots, once more on a plain one.
+        extends: true,
+        test: {
+          name: 'plain-snapshots',
+          include: SNAPSHOT_SUITES,
+          setupFiles: ['./tests/plain-snapshots.ts'],
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

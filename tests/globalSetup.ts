@@ -17,6 +17,8 @@ const TEST_ENV_DEFAULTS: Record<string, string> = {
   NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
 }
 
+export const PLAIN_SNAPSHOTS_DB = 'creator-coach-test-plain'
+
 export async function setup(): Promise<void> {
   // Load .env file into process.env before tests run.
   // process.loadEnvFile is available in Node 20.12+.
@@ -64,6 +66,16 @@ export async function setup(): Promise<void> {
     const db = client.db(process.env.MONGODB_DB)
     await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
     await createIndexes(db)
+
+    // Production's metricSnapshots is a plain collection: an insert made it
+    // before anything created it as time-series.
+    const plain = client.db(PLAIN_SNAPSHOTS_DB)
+    await plain.collection(METRIC_SNAPSHOTS_COLLECTION).insertOne({
+      capturedAt: new Date(0),
+      meta: { creatorId: 'someone-else', platform: 'twitch', scope: 'channel' },
+      metrics: { followers: 1 },
+    })
+    await createIndexes(plain)
   } finally {
     await client.close()
   }

@@ -1,30 +1,24 @@
 import { MongoServerError } from 'mongodb'
 import { getDb } from '@/db'
-import { METRIC_SNAPSHOTS_COLLECTION, UNIQUE_INDEXES } from '@/db/indexes'
+import { UNIQUE_INDEXES } from '@/db/indexes'
 
-/** Collections whose inserts are only right with their unique index, or as time-series. */
-export type GuardedCollection =
-  'personaProfiles' | 'platformAccounts' | 'contentItems' | 'metricSnapshots'
+/** Collections whose inserts are only right with their unique index. */
+export type GuardedCollection = 'personaProfiles' | 'platformAccounts' | 'contentItems'
 
 const NAMESPACE_NOT_FOUND = 26
 
-/** The database lacks something this write relies on. The text is fixed: safe to log. */
+/** The database lacks the unique index this write relies on. The text is fixed: safe to log. */
 export class CollectionNotWritableError extends Error {
   override readonly name = 'CollectionNotWritableError'
 
   constructor(collection: GuardedCollection) {
-    super(`${collection} lacks what its writes rely on: run \`just db-indexes\``)
+    super(`${collection} lacks the unique index its writes rely on: run \`just db-indexes\``)
   }
 }
 
 const verified = new Set<GuardedCollection>()
 
-async function isTimeseries(name: string): Promise<boolean> {
-  const [found] = await getDb().listCollections({ name }, { nameOnly: true }).toArray()
-  return found?.type === 'timeseries'
-}
-
-async function hasUniqueIndex(name: string): Promise<boolean> {
+async function hasUniqueIndex(name: GuardedCollection): Promise<boolean> {
   const wanted = JSON.stringify(UNIQUE_INDEXES.find(({ collection }) => collection === name)?.key)
   const collection = getDb().collection(name)
   try {
@@ -52,8 +46,7 @@ async function hasUniqueIndex(name: string): Promise<boolean> {
 export async function assertWritable(...names: readonly GuardedCollection[]): Promise<void> {
   for (const name of names) {
     if (verified.has(name)) continue
-    const check = name === METRIC_SNAPSHOTS_COLLECTION ? isTimeseries : hasUniqueIndex
-    if (!(await check(name))) throw new CollectionNotWritableError(name)
+    if (!(await hasUniqueIndex(name))) throw new CollectionNotWritableError(name)
     verified.add(name)
   }
 }
