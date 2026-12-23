@@ -3,8 +3,9 @@
 // Plain .mjs so plain node can import it (scripts/db-indexes.mjs,
 // tests/e2e/start-server.mjs) without TypeScript, @t3-oss/env or Next.
 // src/db/indexes.ts re-exports what the app and the test setup use:
-// DEFAULT_DB_NAME, TIMESERIES_COLLECTIONS, assertTimeseriesCollections and
-// createIndexes.
+// DEFAULT_DB_NAME, TIMESERIES_COLLECTIONS, UNIQUE_INDEXES and createIndexes.
+
+import { MongoServerError } from 'mongodb'
 
 /** @typedef {import('./indexes').IndexSpec} IndexSpec */
 
@@ -13,7 +14,8 @@ export const DEFAULT_DB_NAME = 'creator-coach'
 
 /**
  * Native time-series collections. Each must be created before anything inserts
- * into it or indexes it: MongoDB would auto-create a missing one plain.
+ * into it or indexes it: MongoDB would auto-create a missing one plain, and
+ * cannot convert it. A plain one is accepted, so code must be correct on both.
  *
  * @type {readonly { readonly name: string, readonly options: import('mongodb').CreateCollectionOptions }[]}
  */
@@ -29,39 +31,11 @@ export const TIMESERIES_COLLECTIONS = [
   },
 ]
 
-/** Names collections only, so `scripts/db-indexes.mjs` may print its message. */
-export class PlainTimeseriesCollectionError extends Error {
-  /** @param {readonly string[]} names */
-  constructor(names) {
-    super(
-      `${names.join(', ')}: not a time-series collection, and MongoDB cannot convert it. ` +
-        'Something wrote to it before `just db-indexes` ran on this database. ' +
-        'Move its rows out, drop it, then run `just db-indexes` again.',
-    )
-    this.name = 'PlainTimeseriesCollectionError'
-  }
-}
-
 /**
- * Throws when a collection in TIMESERIES_COLLECTIONS exists as another type,
- * which an insert into the missing collection causes. MongoDB cannot convert
- * it, so what happens to its rows is a person's call. Reads only.
- *
- * @param {import('mongodb').Db} db
- * @returns {Promise<void>}
- */
-export async function assertTimeseriesCollections(db) {
-  const existing = await db.listCollections().toArray()
-  const wrong = TIMESERIES_COLLECTIONS.map(({ name }) => name).filter((name) =>
-    existing.some((found) => found.name === name && found.type !== 'timeseries'),
-  )
-  if (wrong.length === 0) return
-  throw new PlainTimeseriesCollectionError(wrong)
-}
-
-/**
- * A production deploy builds these before its code is live, so a new one must
- * also accept the writes of the version it replaces.
+ * A production deploy normally builds these before its code is live, so a new
+ * one must also accept the writes of the version it replaces. The build can
+ * fail and the deploy goes on, so the new code must be correct without them
+ * too: see src/db/writable.ts.
  *
  * @type {readonly IndexSpec[]}
  */
@@ -74,8 +48,8 @@ export const UNIQUE_INDEXES = [
 ]
 
 /**
- * Read-path indexes. `metricSnapshots` and `channelSightings` are native
- * time-series collections: they take secondary indexes on meta subfields and
+ * Read-path indexes. `metricSnapshots` and `channelSightings` can be native
+ * time-series collections: those take secondary indexes on meta subfields and
  * the time field, never a unique one — so they must already exist as
  * time-series before this list is built, or createIndex would auto-create them
  * as plain collections.
@@ -108,8 +82,8 @@ export const NON_UNIQUE_INDEXES = [
 /**
  * Indexes an earlier version of the lists above built and a later one
  * replaced, by server name. Only scripts/db-indexes.mjs drops them, after
- * building their replacements; the app never drops an index. A production
- * deploy drops them before its code is live, so a replacement must also serve
+ * building every index above; the app never drops an index. A production deploy
+ * normally drops them before its code is live, so a replacement must also serve
  * the reads of the version it replaces.
  *
  * @type {readonly { readonly collection: string, readonly name: string }[]}
@@ -121,19 +95,32 @@ export const SUPERSEDED_INDEXES = [
 
 /**
  * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. Every collection in
- * TIMESERIES_COLLECTIONS must already exist.
+ * TIMESERIES_COLLECTIONS must already exist. An index the server refuses does
+ * not keep the others from being built: the first error is thrown at the end.
+ * Any other error is not about one index, and stops it at once.
  *
  * @param {import('mongodb').Db} db
- * @param {(name: string) => void} [onCreated] called with `collection.indexName`
+ * @param {(name: string, error?: MongoServerError) => void} [onResult] called with `collection.indexName`
  * @returns {Promise<void>}
  */
-export async function createIndexes(db, onCreated) {
-  for (const { collection, key } of UNIQUE_INDEXES) {
-    const name = await db.collection(collection).createIndex(key, { unique: true })
-    onCreated?.(`${collection}.${name}`)
+export async function createIndexes(db, onResult) {
+  const specs = [
+    ...UNIQUE_INDEXES.map((spec) => ({ ...spec, options: { unique: true } })),
+    ...NON_UNIQUE_INDEXES.map((spec) => ({ ...spec, options: {} })),
+  ]
+  /** @type {MongoServerError | undefined} */
+  let firstError
+  for (const { collection, key, options } of specs) {
+    // The name the server gives it.
+    const name = `${collection}.${Object.entries(key).flat().join('_')}`
+    try {
+      await db.collection(collection).createIndex(key, options)
+      onResult?.(name)
+    } catch (error) {
+      if (!(error instanceof MongoServerError)) throw error
+      firstError ??= error
+      onResult?.(name, error)
+    }
   }
-  for (const { collection, key } of NON_UNIQUE_INDEXES) {
-    const name = await db.collection(collection).createIndex(key)
-    onCreated?.(`${collection}.${name}`)
-  }
+  if (firstError) throw firstError
 }

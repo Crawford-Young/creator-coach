@@ -195,7 +195,7 @@ describe('who is suggested', () => {
   it('never suggests you or a channel you asked not to see', async () => {
     followed = [account.externalId, '501', '502']
     await collections().raidExclusions.insertOne({
-      _id: new ObjectId(),
+      _id: `${account.creatorId}:501`,
       creatorId: account.creatorId,
       broadcasterId: '501',
       createdAt: NOW,

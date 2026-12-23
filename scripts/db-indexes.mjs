@@ -5,21 +5,19 @@
 // Production deploys run it too (scripts/deploy-indexes.mjs), so it changes
 // indexes and creates missing collections, never documents, and its output
 // (a build log) holds no connection details or stored values.
-// Every failure exits non-zero; an unreachable database has its own exit code,
-// which only the deploy step treats differently.
+// Every failure exits non-zero, with the status INDEX_STEP_STATUS gives it.
 // An optional argument replaces the time limit, in ms (the deploy step sets it).
 // The index lists live in src/db/index-specs.mjs, shared with the app and tests.
 // Keep this script and that module free of @t3-oss/env-nextjs and Next.js.
 
 import { MongoClient, MongoServerError } from 'mongodb'
 import {
-  assertTimeseriesCollections,
   createIndexes,
   DEFAULT_DB_NAME,
   SUPERSEDED_INDEXES,
   TIMESERIES_COLLECTIONS,
 } from '../src/db/index-specs.mjs'
-import { describeError, isUnreachable, UNREACHABLE_EXIT_CODE } from '../src/db/failure.mjs'
+import { classifyFailure, describeError, INDEX_STEP_STATUS } from '../src/db/failure.mjs'
 
 // The server's "nothing to drop" verdicts: IndexNotFound, and NamespaceNotFound
 // for a missing collection.
@@ -31,19 +29,28 @@ const CONNECTING = 'connecting'
 const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
- * Creates a time-series collection unless it is there. It never looks first, so
- * two runs at once cannot both find it missing and one fail.
+ * Creates a time-series collection if it is missing. It creates first and looks
+ * second, so two runs at once cannot both create it. A plain one is accepted
+ * (production's metricSnapshots is one), because the app is correct on both
+ * kinds. A view fails at its index.
  *
  * @param {import('mongodb').Db} db
  * @param {string} name
  * @param {import('mongodb').CreateCollectionOptions} options
  * @returns {Promise<void>}
  */
-async function createTimeseries(db, name, options) {
+async function ensureTimeseries(db, name, options) {
   try {
     await db.createCollection(name, options)
   } catch (error) {
     if (!(error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_CODE)) throw error
+  }
+  const [existing] = await db.listCollections({ name }).toArray()
+  if (existing?.type === 'timeseries') console.log(`${name} time-series collection ready`)
+  if (existing?.type === 'collection') {
+    console.warn(
+      `Warning: ${name} is a plain collection, not a time-series one. It stays as it is.`,
+    )
   }
 }
 
@@ -76,16 +83,17 @@ const answered = new Set()
  * The one way out on failure, so the driver's own text never reaches the log.
  *
  * @param {unknown} error
+ * @param {import('../src/db/failure.mjs').IndexStepCode} [code]
  * @returns {never}
  */
-function fail(error) {
+function fail(error, code = classifyFailure(error, { answered, loggedIn: step !== CONNECTING })) {
   console.error(`Failed to update indexes while ${step}: ${describeError(error)}`)
-  process.exit(isUnreachable(error, answered) ? UNREACHABLE_EXIT_CODE : 1)
+  process.exit(INDEX_STEP_STATUS[code])
 }
 
 // Node would print the raw message of anything the driver throws, rejects or
 // warns about outside the `try` below. This also gets unhandled rejections.
-process.on('uncaughtException', fail)
+process.on('uncaughtException', (error) => fail(error))
 process.removeAllListeners('warning')
 process.on('warning', (warning) => console.warn(`Warning: ${describeError(warning)}`))
 
@@ -100,7 +108,7 @@ const dbName = process.env.MONGODB_DB || DEFAULT_DB_NAME
 
 if (!uri) {
   console.error('MONGODB_URI is not set — aborting')
-  process.exit(1)
+  process.exit(INDEX_STEP_STATUS.uri_missing)
 }
 
 // The driver waits forever on a server that accepts a command and never answers.
@@ -114,40 +122,42 @@ setTimeout(() => {
     : `not finished within ${seconds} s. The database answered, so it may still be working on it; ` +
       'a later run finds it done'
   console.error(`Failed to update indexes while ${step}: ${reason}`)
-  process.exit(isConnecting ? UNREACHABLE_EXIT_CODE : 1)
+  process.exit(isConnecting ? INDEX_STEP_STATUS.unreachable : INDEX_STEP_STATUS.timed_out)
 }, timeLimitMs).unref()
+
+/**
+ * @param {string} address
+ * @returns {MongoClient}
+ */
+function createClient(address) {
+  try {
+    return new MongoClient(address)
+  } catch (error) {
+    fail(error, 'uri_invalid')
+  }
+}
 
 try {
   step = CONNECTING
-  const client = new MongoClient(uri)
+  const client = createClient(uri)
   client.on('serverHeartbeatSucceeded', ({ connectionId }) => answered.add(connectionId))
   await client.connect()
   step = 'opening the database'
   const db = client.db(dbName)
 
-  step = 'checking the time-series collections'
-  // Before any write: a plain collection here needs a person, not a script.
-  await assertTimeseriesCollections(db)
-
   // Before any index: on a missing collection the secondary index would
   // auto-create it plain.
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
     step = `creating ${name}`
-    await createTimeseries(db, name, options)
-  }
-  step = 'checking the time-series collections again'
-  // An insert since the first check may have created one plain.
-  await assertTimeseriesCollections(db)
-  for (const { name } of TIMESERIES_COLLECTIONS) {
-    console.log(`${name} time-series collection ready`)
+    await ensureTimeseries(db, name, options)
   }
 
-  step = 'building indexes, before the first one'
-  await createIndexes(db, (name) => {
-    console.log(`${name} created`)
-    step = `building the index after ${name}`
+  step = 'building indexes'
+  await createIndexes(db, (name, error) => {
+    if (error) console.error(`${name} failed: ${describeError(error)}`)
+    else console.log(`${name} created`)
   })
-  // Last, so the replacements already serve reads.
+  // Last, and only after every index above, so the replacements already serve reads.
   for (const { collection, name } of SUPERSEDED_INDEXES) {
     step = `dropping ${collection}.${name}`
     const dropped = await dropIndexIfPresent(db.collection(collection), name)

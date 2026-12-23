@@ -8,10 +8,11 @@ import {
   type TopologyDescription,
 } from 'mongodb'
 import { describe, expect, it } from 'vitest'
-import { describeError, isUnreachable } from '@/db/failure.mjs'
+import { classifyFailure, describeError, INDEX_STEP_STATUS, isUnreachable } from '@/db/failure.mjs'
 import { SwitchableServer } from '../../helpers/switchable-server'
 
 const SECRET = 'db.example'
+const ATLAS_ERROR = 8000
 
 const withCode = (code: string): Error => Object.assign(new Error(SECRET), { code })
 const verdict = (code: number): Error => new MongoServerError({ message: SECRET, code })
@@ -114,5 +115,41 @@ describe('describeError', () => {
     [SECRET, 'unknown error'],
   ])('gives names and codes, never the message (%#)', (error, expected) => {
     expect(describeError(error)).toBe(expected)
+  })
+})
+
+describe('classifyFailure', () => {
+  const NOT_FOUND: FakeServer = { type: 'Unknown', error: network(withCode('ENOTFOUND')) }
+
+  it.each([
+    ['auth_failed', verdict(18)],
+    ['auth_failed', verdict(ATLAS_ERROR)],
+    ['auth_failed', failedSelection({ a: { ...DOWN, error: verdict(18) }, b: DOWN })],
+    ['not_permitted', verdict(13)],
+    ['duplicates', verdict(11000)],
+    ['index_conflict', verdict(85)],
+    ['index_conflict', verdict(86)],
+    ['host_not_found', withCode('ENOTFOUND')],
+    ['host_not_found', withCode('ENODATA')], // the name exists, without mongodb+srv records
+    ['host_not_found', failedSelection({ a: NOT_FOUND, b: NOT_FOUND })],
+    ['unreachable', failedSelection({ a: NOT_FOUND, b: DOWN })],
+    ['unreachable', failedSelection({ a: SILENT })],
+    ['unreachable', withCode('ESERVFAIL')],
+    ['other', network(withCode('DEPTH_ZERO_SELF_SIGNED_CERT'))],
+    ['other', verdict(67)],
+    // Only the type and the code count: a message can quote anything.
+    ['other', new Error('E11000 duplicate key, ENOTFOUND, bad auth')],
+    ['other', 'ENOTFOUND'],
+  ])('is %s (%#)', (expected, error) => {
+    expect(classifyFailure(error)).toBe(expected)
+  })
+
+  it("reads Atlas's catch-all code as a refused right once logged in", () => {
+    expect(classifyFailure(verdict(ATLAS_ERROR), { loggedIn: true })).toBe('not_permitted')
+  })
+
+  it('has one exit status per code', () => {
+    const statuses = Object.values(INDEX_STEP_STATUS)
+    expect(new Set(statuses).size).toBe(statuses.length)
   })
 })

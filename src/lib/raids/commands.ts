@@ -202,14 +202,17 @@ export async function cancelRaidFor(creatorId: string): Promise<RaidActionResult
   return OK
 }
 
-/** Idempotent: the unique index makes the loser of two concurrent upserts match the winner's row. */
+/**
+ * Idempotent: MongoDB keeps _id unique with no index of ours, so the loser of
+ * two concurrent upserts matches the winner's row.
+ */
 export async function excludeChannelFor(
   creatorId: string,
   broadcasterId: string,
 ): Promise<RaidActionResult> {
   await collections().raidExclusions.updateOne(
-    { creatorId, broadcasterId },
-    { $setOnInsert: { createdAt: new Date() } },
+    { _id: `${creatorId}:${broadcasterId}` },
+    { $setOnInsert: { creatorId, broadcasterId, createdAt: new Date() } },
     { upsert: true },
   )
   return OK

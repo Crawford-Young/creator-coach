@@ -4,7 +4,13 @@ import { Collection, Db, MongoClient, MongoServerError, ObjectId } from 'mongodb
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
-import { collections, getDb, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
+import {
+  collections,
+  getDb,
+  type PlatformAccountDoc,
+  type RaidExclusionDoc,
+  type RaidLogDoc,
+} from '@/db'
 import { loadRaidAccess } from '@/lib/raids/access'
 import { loadRaidFinder, type RaidFinder } from '@/lib/raids/finder'
 import { reportError } from '@/lib/report-error'
@@ -146,8 +152,8 @@ describe('loadRaidFinder: the pool', () => {
 
   it('leaves out channels marked "don\'t suggest", for this creator only', async () => {
     const account = await seedTwitchAccount()
-    const exclude = (creatorId: string, broadcasterId: string): object => ({
-      _id: new ObjectId(),
+    const exclude = (creatorId: string, broadcasterId: string): RaidExclusionDoc => ({
+      _id: `${creatorId}:${broadcasterId}`,
       creatorId,
       broadcasterId,
       createdAt: NOW,
@@ -155,7 +161,7 @@ describe('loadRaidFinder: the pool', () => {
     await collections().raidExclusions.insertMany([
       exclude(account.creatorId, '501'),
       exclude(new ObjectId().toHexString(), '502'),
-    ] as never)
+    ])
     serve(account, { own: {}, followed: [stream('501'), stream('502')] })
 
     const finder = await loadReady(account)
@@ -327,15 +333,19 @@ describe('loadRaidFinder: rows', () => {
       expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
     })
 
-    it('writes nothing to a plain one, and still lists the rows', async () => {
-      await fresh.createCollection('channelSightings')
+    it('writes to plain ones, and leaves them plain', async () => {
+      const names = ['metricSnapshots', 'channelSightings']
+      for (const name of names) await fresh.createCollection(name)
       const account = await seedTwitchAccount()
       serve(account, { own: {}, followed: [stream('501')] })
       expect(ids(await loadReady(account))).toEqual(['501'])
-      expect(await fresh.collection('channelSightings').countDocuments()).toBe(0)
-      expect(vi.mocked(reportError).mock.calls).toMatchObject([
-        [{ name: 'PlainTimeseriesCollectionError' }],
-      ])
+      for (const name of names) {
+        expect(await fresh.listCollections({ name }).toArray()).toMatchObject([
+          { type: 'collection' },
+        ])
+        expect(await fresh.collection(name).countDocuments()).toBe(1)
+      }
+      expect(reportError).not.toHaveBeenCalled()
     })
   })
 

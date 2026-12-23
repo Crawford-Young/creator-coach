@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { z, ZodError } from 'zod'
+import { CollectionNotWritableError } from '@/db/writable'
 import { classifyIngestError } from '@/lib/ingest/error-code'
 import { ReauthRequiredError, TokenRefreshError } from '@/lib/connectors/token-refresh'
 import {
@@ -73,6 +74,12 @@ describe('classifyIngestError', () => {
 
   it('maps any other abort to internal_error', () => {
     expect(classifyIngestError(AbortSignal.abort().reason)).toBe('internal_error')
+  })
+
+  it('maps a missing index or collection to database_not_ready', () => {
+    expect(classifyIngestError(new CollectionNotWritableError('contentItems'))).toBe(
+      'database_not_ready',
+    )
   })
 
   it('maps a plain Error to internal_error', () => {

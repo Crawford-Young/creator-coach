@@ -1,15 +1,17 @@
 // @vitest-environment node
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
-import { UNREACHABLE_EXIT_CODE } from '@/db/failure.mjs'
+import { NON_UNIQUE_INDEXES, UNIQUE_INDEXES } from '@/db/index-specs.mjs'
+import { INDEX_STEP_STATUS } from '@/db/failure.mjs'
 import { SwitchableServer } from '../../helpers/switchable-server'
 
 const SCRIPT = path.join(process.cwd(), 'scripts/db-indexes.mjs')
@@ -17,6 +19,8 @@ const DEPLOY_SCRIPT = path.join(process.cwd(), 'scripts/deploy-indexes.mjs')
 const FAULTS = pathToFileURL(path.join(process.cwd(), 'tests/fixtures/driver-faults.mjs')).href
 const UNREACHABLE_URI = 'mongodb://someone:hunter2@127.0.0.1:1/?serverSelectionTimeoutMS=200'
 const OLD_READ_INDEX = 'creatorId_1_publishedAt_-1'
+const plainWarning = (name: string): string =>
+  `Warning: ${name} is a plain collection, not a time-series one`
 const NEW_READ_INDEX = 'creatorId_1_publishedAt_-1__id_-1'
 const DROPPED = `contentItems.${OLD_READ_INDEX} dropped (superseded)`
 const NOT_PRESENT = `contentItems.${OLD_READ_INDEX} not present, nothing to drop (superseded)`
@@ -31,6 +35,8 @@ const SECRETS = /someone|hunter2|mongodb:|127\.0\.0\.1/
 const TLS_INTERNAL_ERROR_ALERT = Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x50])
 
 let db: Db
+/** Where the scripts run, so the deploy step's file never lands in this repo. */
+let cwd: string
 const cleanups: (() => unknown)[] = []
 
 interface ScriptResult {
@@ -47,9 +53,14 @@ async function run(
   // VERCEL_ENV cleared: the test process must not decide which branch runs.
   const childEnv = { ...process.env, VERCEL_ENV: '', MONGODB_DB: db.databaseName, ...env }
   return new Promise((resolve) => {
-    execFile(process.execPath, [script, ...args], { env: childEnv }, (error, stdout, stderr) => {
-      resolve({ code: Number(error?.code ?? 0), output: stdout + stderr })
-    })
+    execFile(
+      process.execPath,
+      [script, ...args],
+      { cwd, env: childEnv },
+      (error, stdout, stderr) => {
+        resolve({ code: Number(error?.code ?? 0), output: stdout + stderr })
+      },
+    )
   })
 }
 
@@ -59,8 +70,29 @@ async function runScript(): Promise<string> {
   return output
 }
 
-const deploy = (uri: string, ...args: string[]): Promise<ScriptResult> =>
-  run(DEPLOY_SCRIPT, { VERCEL_ENV: 'production', MONGODB_URI: uri }, ...args)
+const publishedFile = (): string => path.join(cwd, 'public/index-step.json')
+
+interface DeployResult extends ScriptResult {
+  /** What the site would serve, or null for a 404. */
+  readonly published: string | null
+}
+
+async function deployWith(env: Record<string, string>, ...args: string[]): Promise<DeployResult> {
+  const result = await run(DEPLOY_SCRIPT, env, ...args)
+  const published = existsSync(publishedFile()) ? readFileSync(publishedFile(), 'utf8') : null
+  return { ...result, published }
+}
+
+const deploy = (uri: string, ...args: string[]): Promise<DeployResult> =>
+  deployWith({ VERCEL_ENV: 'production', MONGODB_URI: uri }, ...args)
+
+/** The build goes on, and the site serves this code and nothing else. */
+function expectPublished({ code, published, output }: DeployResult, name: string): void {
+  expect(code).toBe(0)
+  expect(published).toBe(`{"code":"${name}"}`)
+  expect(output).toContain(`Warning: production indexes not updated (${name}).`)
+  expect(output).not.toMatch(SECRETS)
+}
 
 /** A local server that is not MongoDB, and its connection string. */
 async function fakeServer(onSocket: (socket: Socket) => void, options = ''): Promise<string> {
@@ -94,11 +126,13 @@ async function contentIndexNames(): Promise<string[]> {
 
 beforeEach(() => {
   db = getClient().db(`db-indexes-${randomUUID().slice(0, 8)}`)
+  cwd = mkdtempSync(path.join(tmpdir(), 'db-indexes-'))
 })
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
   await db.dropDatabase()
+  rmSync(cwd, { recursive: true })
 })
 
 describe('scripts/db-indexes.mjs', () => {
@@ -162,52 +196,56 @@ describe('scripts/db-indexes.mjs', () => {
 
   // An insert that ran before this script creates the collection plain, and
   // MongoDB cannot turn a plain collection into a time-series one.
-  it('stops with an error, and changes nothing, when a time-series collection is plain', async () => {
+  it('accepts one plain collection with its rows, and creates the other as time-series', async () => {
     const sighting = {
       seenAt: new Date(),
       meta: { creatorId: 'c', broadcasterId: '1' },
       viewers: 3,
     }
     await db.collection('channelSightings').insertOne(sighting)
-    await db.collection('contentItems').createIndex({ creatorId: 1, publishedAt: -1 })
-    const indexesBefore = await contentIndexNames()
 
-    const { code, output } = await run(SCRIPT, {})
+    const output = await runScript()
 
-    expect(code).toBe(1)
-    expect(output).toMatch(
-      /^Failed to update indexes while checking the time-series collections: channelSightings: not a time-series collection/,
-    )
-    expect(output).not.toContain('created')
+    expect(output).toContain(plainWarning('channelSightings'))
+    expect(output).toContain('metricSnapshots time-series collection ready')
+    expect(output).toContain('channelSightings.meta.creatorId_1_seenAt_-1 created')
     const names = (await db.listCollections().toArray()).map(({ name, type }) => `${name}:${type}`)
-    expect(names.sort()).toEqual(['channelSightings:collection', 'contentItems:collection'])
-    expect(await db.collection('channelSightings').countDocuments()).toBe(1)
-    expect(await contentIndexNames()).toEqual(indexesBefore)
+    expect(names).toEqual(
+      expect.arrayContaining(['channelSightings:collection', 'metricSnapshots:timeseries']),
+    )
+    expect(await db.collection('channelSightings').find().toArray()).toEqual([sighting])
   })
 
-  it('stops before any index when an insert makes a collection plain during the run', async () => {
+  it('goes on when an insert makes the collections plain during the run', async () => {
     const { code, output } = await run(SCRIPT, {
       NODE_OPTIONS: `--import=${FAULTS}`,
       DRIVER_FAULT: 'insert-first',
     })
 
-    expect(code).toBe(1)
-    expect(output).toContain(
-      'while checking the time-series collections again: metricSnapshots, channelSightings: not a time-series collection',
-    )
-    expect(output).not.toMatch(/ready|created/)
+    expect(code).toBe(0)
+    for (const name of ['metricSnapshots', 'channelSightings']) {
+      expect(output).toContain(plainWarning(name))
+      expect(await db.collection(name).countDocuments()).toBe(1)
+    }
+    expect(output).not.toContain('ready')
   })
 })
 
 describe('scripts/db-indexes.mjs, when it fails', () => {
-  it('names the step and the error, not the stored value that breaks a unique index', async () => {
+  it('names the index and the error, not the stored value, and still builds the others', async () => {
     const userId = 'private-user-id'
     await db.collection('creators').insertMany([{ userId }, { userId }])
 
     const { code, output } = await run(SCRIPT, {})
 
-    expect(code).toBe(1)
-    expect(output).toContain('building indexes, before the first one: MongoServerError 11000')
+    expect(code).toBe(INDEX_STEP_STATUS.duplicates)
+    expect(output).toContain('creators.userId_1 failed: MongoServerError 11000')
+    expect(output).toContain(
+      'Failed to update indexes while building indexes: MongoServerError 11000',
+    )
+    expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
+    // The replacements are not all there, so nothing superseded is dropped.
+    expect(output).not.toContain('superseded')
     expect(output).not.toContain(userId)
     expect(await db.collection('creators').countDocuments()).toBe(2)
   })
@@ -218,7 +256,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   ])('keeps the connection string out of its output when it is %s', async (_, uri) => {
     const { code, output } = await run(SCRIPT, { MONGODB_URI: uri })
 
-    expect(code).toBe(1)
+    expect(code).toBe(INDEX_STEP_STATUS.uri_invalid)
     expect(output).toContain('Failed to update indexes while connecting: Mongo')
     expect(output).not.toMatch(/someone|hunter2|127\.0\.0\.1|notaport/)
   })
@@ -231,7 +269,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   ])('exits with the unreachable code when the server %s', async (_, address, cause) => {
     const { code, output } = await run(SCRIPT, { MONGODB_URI: await address() })
 
-    expect(code).toBe(UNREACHABLE_EXIT_CODE)
+    expect(code).toBe(INDEX_STEP_STATUS.unreachable)
     expect(output).toContain(
       'Failed to update indexes while connecting: MongoServerSelectionError' + ` (${cause})`,
     )
@@ -241,7 +279,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   it('gives up at its time limit, with the unreachable code', async () => {
     const { code, output } = await run(SCRIPT, { MONGODB_URI: await silentServer() }, '1000')
 
-    expect(code).toBe(UNREACHABLE_EXIT_CODE)
+    expect(code).toBe(INDEX_STEP_STATUS.unreachable)
     expect(output).toBe('Failed to update indexes while connecting: no answer within 1 s\n')
   })
 
@@ -252,10 +290,23 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
       '3000',
     )
 
-    expect(code).toBe(1)
+    expect(code).toBe(INDEX_STEP_STATUS.timed_out)
     expect(output).toContain(
-      'while building indexes, before the first one: not finished within 3 s. The database answered',
+      'while building indexes: not finished within 3 s. The database answered',
     )
+  })
+
+  it.each([
+    ['metricSnapshots', 'metricSnapshots.meta.creatorId_1_meta.scope_1'],
+    ['channelSightings', 'channelSightings.meta.creatorId_1_seenAt_-1 failed'],
+  ])('fails at a %s that is a view', async (name, failedIndex) => {
+    await db.createCollection(name, { viewOn: 'creators', pipeline: [] })
+
+    const { code, output } = await run(SCRIPT, {})
+
+    expect(code).toBe(INDEX_STEP_STATUS.other)
+    expect(output).toContain(failedIndex)
+    expect(output).not.toMatch(/plain collection/)
   })
 
   it.each([
@@ -289,46 +340,101 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 })
 
 describe('scripts/deploy-indexes.mjs', () => {
-  it('updates the indexes on a production deploy', async () => {
-    const { code, output } = await run(DEPLOY_SCRIPT, { VERCEL_ENV: 'production' })
+  it('accepts a plain metricSnapshots that holds rows, and changes no document', async () => {
+    const meta = { creatorId: 'c', platform: 'twitch', scope: 'channel' }
+    const row = { capturedAt: new Date(0), meta, metrics: { followers: 1 } }
+    await db.collection('metricSnapshots').insertMany([{ ...row }, { ...row }, { odd: 'shape' }])
+    await db.collection('creators').insertOne({ userId: 'someone' })
+    const state = async (): Promise<unknown> => ({
+      kinds: (await db.listCollections().toArray())
+        .map(({ name, type }) => `${name} ${type}`)
+        .sort(),
+      snapshots: await db.collection('metricSnapshots').find().sort({ _id: 1 }).toArray(),
+      creators: await db.collection('creators').find().toArray(),
+    })
+    const before = await state()
+
+    const first = await deployWith({ VERCEL_ENV: 'production' })
+    const after = await state()
+    const second = await deployWith({ VERCEL_ENV: 'production' })
+
+    expect(after).toMatchObject({ ...(before as object), kinds: expect.any(Array) })
+    expect(after).toHaveProperty('kinds', expect.arrayContaining(['metricSnapshots collection']))
+    expect(await state()).toEqual(after)
+    for (const { code, output, published } of [first, second]) {
+      expect(code).toBe(0)
+      expect(published).toBe('{"code":"ok"}')
+      expect(output.split(plainWarning('metricSnapshots'))).toHaveLength(2)
+    }
+    expect(second.output).toBe(first.output)
+    for (const { collection, key } of [...UNIQUE_INDEXES, ...NON_UNIQUE_INDEXES]) {
+      const keys = (await db.collection(collection).indexes()).map((index) => index.key)
+      expect(keys.map((built) => JSON.stringify(built))).toContain(JSON.stringify(key))
+    }
+  })
+
+  it('updates the indexes on a production deploy, and replaces an older result', async () => {
+    mkdirSync(path.dirname(publishedFile()))
+    writeFileSync(publishedFile(), '{"code":"duplicates"}')
+
+    const { code, output, published } = await deployWith({ VERCEL_ENV: 'production' })
 
     expect(code).toBe(0)
     expect(output).toContain(NOT_PRESENT)
+    expect(output).not.toContain('Warning')
+    expect(published).toBe('{"code":"ok"}')
     expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
   })
 
-  it('runs in the Vercel build, before next build', () => {
+  it('runs in the Vercel build, which goes on whatever becomes of it', () => {
     const config: unknown = JSON.parse(readFileSync('vercel.json', 'utf8'))
 
-    expect(config).toHaveProperty('buildCommand', 'node scripts/deploy-indexes.mjs && pnpm build')
+    expect(config).toHaveProperty(
+      'buildCommand',
+      'node scripts/deploy-indexes.mjs || true; pnpm build',
+    )
   })
 
   it(
-    'lets the deploy go on with one warning when the database stays unreachable',
+    'tries an unreachable database three times',
     async () => {
-      const { code, output } = await deploy(UNREACHABLE_URI)
+      const result = await deploy(UNREACHABLE_URI)
 
-      expect(code).toBe(0)
-      expect(output.match(/^Attempt \d of 3: /gm)).toEqual(['Attempt 1 of 3: ', 'Attempt 2 of 3: '])
-      expect(output.match(/^Warning: .*$/gm)).toEqual([
-        'Warning: production indexes not updated, the database is unreachable (attempt 3 of 3). ' +
-          'Failed to update indexes while connecting: MongoServerSelectionError (ECONNREFUSED). ' +
-          'The deploy goes on. The next daily sync (/api/cron/daily-ingest) creates missing ' +
-          'indexes; the next deploy or `just db-indexes` also drops superseded ones.',
+      expectPublished(result, 'unreachable')
+      expect(result.output.match(/^Attempt \d of 3 /gm)).toEqual([
+        'Attempt 1 of 3 ',
+        'Attempt 2 of 3 ',
       ])
-      expect(output).not.toMatch(SECRETS)
+      expect(result.output.match(/^Failed .*$/gm)).toEqual(
+        Array(3).fill(
+          'Failed to update indexes while connecting: MongoServerSelectionError (ECONNREFUSED)',
+        ),
+      )
+    },
+    RETRY_TEST_TIMEOUT_MS,
+  )
+
+  it(
+    'tries a host name that is not found three times',
+    async () => {
+      const result = await deployWith({
+        VERCEL_ENV: 'production',
+        NODE_OPTIONS: `--import=${FAULTS}`,
+        DRIVER_FAULT: 'notfound',
+      })
+
+      expectPublished(result, 'host_not_found')
+      expect(result.output.match(/^Attempt \d of 3 /gm)).toHaveLength(2)
     },
     RETRY_TEST_TIMEOUT_MS,
   )
 
   it('stops trying at its time limit', async () => {
-    const { code, output } = await deploy(await silentServer(), '1500')
+    const result = await deploy(await silentServer(), '1500')
 
-    expect(code).toBe(0)
-    expect(output).toMatch(
-      /^Warning: .* \(attempt 1 of 3\)\. .* while connecting: no answer within/,
-    )
-    expect(output).not.toMatch(SECRETS)
+    expectPublished(result, 'unreachable')
+    expect(result.output).toContain('while connecting: no answer within')
+    expect(result.output).not.toContain('Attempt')
   })
 
   it(
@@ -343,69 +449,63 @@ describe('scripts/deploy-indexes.mjs', () => {
       await new Promise((resolve) => setTimeout(resolve, 3_000))
       await relay.up()
 
-      const { code, output } = await pending
+      const { code, output, published } = await pending
 
       expect(code).toBe(0)
-      expect(output).toContain('Attempt 1 of 3: ')
+      expect(published).toBe('{"code":"ok"}')
+      expect(output).toContain('Attempt 1 of 3 ')
       expect(output).not.toContain('Warning')
       expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
     },
     RETRY_TEST_TIMEOUT_MS,
   )
 
-  describe('fails the build at once on every other failure:', () => {
-    async function expectFailedBuild(uri: string, reason: string): Promise<void> {
-      const { code, output } = await deploy(uri)
+  describe('publishes the reason at once on every other failure:', () => {
+    async function expectReason(uri: string, name: string): Promise<void> {
+      const result = await deploy(uri)
 
-      expect(code).toBe(1)
-      expect(output).toContain(reason)
-      expect(output).not.toMatch(/Attempt|Warning/)
-      expect(output).not.toMatch(SECRETS)
+      expectPublished(result, name)
+      expect(result.output).not.toContain('Attempt')
     }
 
     it.each([
-      ['an index build that outlasts the limit', 'hang', 'not finished within 3 s'],
-      ['a script that is killed', 'kill', 'the script was stopped by SIGKILL'],
-    ])('%s', async (_, fault, reason) => {
-      const { code, output } = await run(
-        DEPLOY_SCRIPT,
+      ['an index build that outlasts the limit', 'hang', 'timed_out'],
+      ['a script that is killed', 'kill', 'other'],
+      ['a script that crashes', 'crash', 'other'],
+    ])('%s', async (_, fault, name) => {
+      const result = await deployWith(
         { VERCEL_ENV: 'production', NODE_OPTIONS: `--import=${FAULTS}`, DRIVER_FAULT: fault },
         '3000',
       )
 
-      expect(code).toBe(1)
-      expect(output).toContain(reason)
-      expect(output).not.toMatch(/Attempt|Warning/)
+      expectPublished(result, name)
+      expect(result.output).not.toContain('Attempt')
     })
 
-    it('no database address', () => expectFailedBuild('', 'MONGODB_URI is not set'))
+    it('no database address', () => expectReason('', 'uri_missing'))
 
-    it('a plain metricSnapshots', async () => {
-      await db.createCollection('metricSnapshots')
-
-      await expectFailedBuild(
-        process.env.MONGODB_URI!,
-        'metricSnapshots: not a time-series collection',
-      )
-    })
+    it('a malformed database address', () =>
+      expectReason('mongodb://someone:hunter2@127.0.0.1:notaport/', 'uri_invalid'))
 
     it('duplicate keys on a unique index', async () => {
       await db.collection('creators').insertMany([{ userId: 'same' }, { userId: 'same' }])
 
-      await expectFailedBuild(process.env.MONGODB_URI!, 'MongoServerError 11000')
+      await expectReason(process.env.MONGODB_URI!, 'duplicates')
+    })
+
+    it('an index with the same key and other options', async () => {
+      await db.collection('creators').createIndex({ userId: 1 })
+
+      await expectReason(process.env.MONGODB_URI!, 'index_conflict')
     })
 
     it.each([
-      ['an unknown value', 'tls=maybe', 'MongoParseError'],
-      ['the wrong server type', 'loadBalanced=true', 'MongoCompatibilityError'],
+      ['an unknown value', 'tls=maybe', 'uri_invalid'],
+      ['the wrong server type', 'loadBalanced=true', 'other'],
       // The server answers, but the driver may not use it: not an outage.
-      [
-        'a wrong replica set',
-        `replicaSet=other&${FAST_SELECTION}`,
-        'MongoServerSelectionError (ReplicaSetNoPrimary)',
-      ],
-    ])('an option with %s', async (_, options, reason) => {
-      await expectFailedBuild(`${process.env.MONGODB_URI}?${options}`, `connecting: ${reason}`)
+      ['a wrong replica set', `replicaSet=other&${FAST_SELECTION}`, 'other'],
+    ])('an option with %s', async (_, options, name) => {
+      await expectReason(`${process.env.MONGODB_URI}?${options}`, name)
     })
 
     it('a login or a right the server refuses', async () => {
@@ -425,29 +525,33 @@ describe('scripts/deploy-indexes.mjs', () => {
       cleanups.push(() => server.stop())
       const address = `127.0.0.1:${server.instanceInfo!.port}/?authSource=admin`
 
-      await expectFailedBuild(`mongodb://someone:wrong@${address}`, 'MongoServerError 18')
-      await expectFailedBuild(`mongodb://${CREDENTIALS}@${address}`, 'MongoServerError 13')
+      await expectReason(`mongodb://someone:wrong@${address}`, 'auth_failed')
+      await expectReason(`mongodb://${CREDENTIALS}@${address}`, 'not_permitted')
     })
   })
 
   it.each(['preview', 'development'])(
-    'leaves the database alone when VERCEL_ENV is "%s"',
+    'leaves the database alone and publishes nothing when VERCEL_ENV is "%s"',
     async (vercelEnv) => {
-      const { code, output } = await run(DEPLOY_SCRIPT, { VERCEL_ENV: vercelEnv })
+      mkdirSync(path.dirname(publishedFile()))
+      writeFileSync(publishedFile(), '{"code":"ok"}')
+
+      const { code, output, published } = await deployWith({ VERCEL_ENV: vercelEnv })
 
       expect(code).toBe(0)
       expect(output).toBe('Not a production deploy: database indexes left alone\n')
+      expect(published).toBeNull()
       expect(await db.listCollections().toArray()).toEqual([])
     },
   )
 
   it.each(['', 'staging'])(
-    'fails the build rather than skip when VERCEL_ENV is "%s"',
+    'leaves the database alone and says why when VERCEL_ENV is "%s"',
     async (vercelEnv) => {
-      const { code, output } = await run(DEPLOY_SCRIPT, { VERCEL_ENV: vercelEnv })
+      const result = await deployWith({ VERCEL_ENV: vercelEnv })
 
-      expect(code).toBe(1)
-      expect(output).toContain('Enable access to System Environment Variables')
+      expectPublished(result, 'vercel_env_missing')
+      expect(result.output).toContain('Enable access to System Environment Variables')
       expect(await db.listCollections().toArray()).toEqual([])
     },
   )

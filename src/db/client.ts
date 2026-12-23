@@ -1,7 +1,7 @@
 import { attachDatabasePool } from '@vercel/functions/db-connections'
 import { MongoClient, MongoServerSelectionError, type TopologyDescription } from 'mongodb'
 import { logger } from '@/lib/logger'
-import { NETWORK_CODES } from './failure.mjs'
+import { AUTH_FAILED_CODES, NETWORK_CODES } from './failure.mjs'
 
 const SERVER_SELECTION_TIMEOUT_MS = 5_000
 const CONNECT_TIMEOUT_MS = 5_000
@@ -12,8 +12,6 @@ const MAX_IDLE_TIME_MS = 5_000
 // The driver's own log message
 const SELECTION_FAILED = 'Server selection failed'
 const AUTH_FAILED = 'authentication failed'
-// AuthenticationFailed, and Atlas's own "bad auth"
-const AUTH_FAILED_CODES: readonly unknown[] = [18, 8000]
 
 function failureCode(error: Error): string {
   const codes = [error, error.cause].map((e) => (e as { code?: unknown } | undefined)?.code)

@@ -17,6 +17,8 @@ const TEST_ENV_DEFAULTS: Record<string, string> = {
   NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
 }
 
+export const PLAIN_TIMESERIES_DB = 'creator-coach-test-plain'
+
 export async function setup(): Promise<void> {
   // Load .env file into process.env before tests run.
   // process.loadEnvFile is available in Node 20.12+.
@@ -70,6 +72,15 @@ export async function setup(): Promise<void> {
       await db.createCollection(name, options)
     }
     await createIndexes(db)
+
+    // Production's metricSnapshots is a plain collection, and code must be
+    // correct on a plain one of each. These inserts make them: nothing has
+    // created them as time-series here.
+    const plain = client.db(PLAIN_TIMESERIES_DB)
+    for (const { name } of TIMESERIES_COLLECTIONS) {
+      await plain.collection(name).insertOne({ meta: { creatorId: 'someone-else' } })
+    }
+    await createIndexes(plain)
   } finally {
     await client.close()
   }
