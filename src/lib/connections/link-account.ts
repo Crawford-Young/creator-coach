@@ -1,4 +1,5 @@
 import { collections, type Platform, type PlatformAccountDoc } from '@/db'
+import { assertWritable } from '@/db/writable'
 
 export interface AccountLink {
   readonly creatorId: string
@@ -30,6 +31,7 @@ export async function linkPlatformAccount(link: AccountLink): Promise<boolean> {
   }
 
   if (await renew()) return true
+  await assertWritable('platformAccounts')
   const { upsertedCount } = await platformAccounts.updateOne(
     { creatorId, platform },
     { $setOnInsert: { ...fields, externalId, handle, linkedAt: new Date() } },

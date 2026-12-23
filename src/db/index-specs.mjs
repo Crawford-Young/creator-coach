@@ -4,6 +4,8 @@
 // (scripts/db-indexes.mjs, tests/e2e/start-server.mjs) without TypeScript,
 // @t3-oss/env or Next; src/db/indexes.ts re-exports it for the app and tests.
 
+import { MongoServerError } from 'mongodb'
+
 /** @typedef {import('./indexes').IndexSpec} IndexSpec */
 
 /** The database when MONGODB_DB is unset, for the app and the index script. */
@@ -17,8 +19,10 @@ export const METRIC_SNAPSHOTS_OPTIONS = {
 }
 
 /**
- * A production deploy builds these before its code is live, so a new one must
- * also accept the writes of the version it replaces.
+ * A production deploy normally builds these before its code is live, so a new
+ * one must also accept the writes of the version it replaces. The build can
+ * fail and the deploy goes on, so the new code must be correct without them
+ * too: see src/db/writable.ts.
  *
  * @type {readonly IndexSpec[]}
  */
@@ -30,7 +34,7 @@ export const UNIQUE_INDEXES = [
 ]
 
 /**
- * Read-path indexes. `metricSnapshots` is a native time-series collection: it
+ * Read-path indexes. `metricSnapshots` can be a native time-series collection: it
  * takes secondary indexes on meta subfields and the time field, never a unique
  * one — so it must already exist as time-series before this list is built,
  * or createIndex would auto-create it as a plain collection.
@@ -57,8 +61,8 @@ export const NON_UNIQUE_INDEXES = [
 /**
  * Indexes an earlier version of the lists above built and a later one
  * replaced, by server name. Only scripts/db-indexes.mjs drops them, after
- * building their replacements; the app never drops an index. A production
- * deploy drops them before its code is live, so a replacement must also serve
+ * building every index above; the app never drops an index. A production deploy
+ * normally drops them before its code is live, so a replacement must also serve
  * the reads of the version it replaces.
  *
  * @type {readonly { readonly collection: string, readonly name: string }[]}
@@ -70,19 +74,32 @@ export const SUPERSEDED_INDEXES = [
 
 /**
  * Builds UNIQUE_INDEXES and NON_UNIQUE_INDEXES. The metricSnapshots
- * time-series collection must already exist (see NON_UNIQUE_INDEXES).
+ * collection must already exist (see NON_UNIQUE_INDEXES). An index the server
+ * refuses does not keep the others from being built: the first error is thrown
+ * at the end. Any other error is not about one index, and stops it at once.
  *
  * @param {import('mongodb').Db} db
- * @param {(name: string) => void} [onCreated] called with `collection.indexName`
+ * @param {(name: string, error?: MongoServerError) => void} [onResult] called with `collection.indexName`
  * @returns {Promise<void>}
  */
-export async function createIndexes(db, onCreated) {
-  for (const { collection, key } of UNIQUE_INDEXES) {
-    const name = await db.collection(collection).createIndex(key, { unique: true })
-    onCreated?.(`${collection}.${name}`)
+export async function createIndexes(db, onResult) {
+  const specs = [
+    ...UNIQUE_INDEXES.map((spec) => ({ ...spec, options: { unique: true } })),
+    ...NON_UNIQUE_INDEXES.map((spec) => ({ ...spec, options: {} })),
+  ]
+  /** @type {MongoServerError | undefined} */
+  let firstError
+  for (const { collection, key, options } of specs) {
+    // The name the server gives it.
+    const name = `${collection}.${Object.entries(key).flat().join('_')}`
+    try {
+      await db.collection(collection).createIndex(key, options)
+      onResult?.(name)
+    } catch (error) {
+      if (!(error instanceof MongoServerError)) throw error
+      firstError ??= error
+      onResult?.(name, error)
+    }
   }
-  for (const { collection, key } of NON_UNIQUE_INDEXES) {
-    const name = await db.collection(collection).createIndex(key)
-    onCreated?.(`${collection}.${name}`)
-  }
+  if (firstError) throw firstError
 }

@@ -1,4 +1,5 @@
 import { ZodError } from 'zod'
+import { CollectionNotWritableError } from '@/db/writable'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import {
   TwitchApiError,
@@ -19,6 +20,7 @@ export type IngestErrorCode =
   | 'rate_limited'
   | 'api_error'
   | 'envelope_invalid'
+  | 'database_not_ready'
   | 'internal_error'
 
 export function classifyIngestError(error: unknown): IngestErrorCode {
@@ -30,5 +32,6 @@ export function classifyIngestError(error: unknown): IngestErrorCode {
   }
   if (error instanceof TwitchApiError) return 'api_error'
   if (error instanceof ZodError) return 'envelope_invalid'
+  if (error instanceof CollectionNotWritableError) return 'database_not_ready'
   return 'internal_error'
 }

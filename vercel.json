@@ -1,5 +1,5 @@
 {
   "git": { "deploymentEnabled": { "**": false, "main": true, "preview/**": true } },
-  "buildCommand": "node scripts/deploy-indexes.mjs && pnpm build",
+  "buildCommand": "node scripts/deploy-indexes.mjs || true; pnpm build",
   "crons": [{ "path": "/api/cron/daily-ingest", "schedule": "0 6 * * *" }]
 }

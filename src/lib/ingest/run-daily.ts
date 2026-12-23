@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'crypto'
-import type { Filter } from 'mongodb'
+import { MongoServerError, type Filter } from 'mongodb'
 import { reportError } from '@/lib/report-error'
 import {
   collections,
@@ -14,6 +14,7 @@ import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import type { PlatformConnector } from '@/lib/connectors/types'
 import { logger } from '@/lib/logger'
+import { assertWritable, CollectionNotWritableError } from '@/db/writable'
 import { classifyIngestError, type IngestErrorCode } from '@/lib/ingest/error-code'
 import { env } from '@/env'
 
@@ -149,9 +150,9 @@ async function ensureIndexesInTime(): Promise<void> {
 
 /**
  * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
- * without them when the database is unreachable). A failure or a slow build never
- * stops the ingest; a build goes on in the database. The report holds names and codes only: the driver's own error carries
- * hosts and stored values.
+ * without them). A failure or a slow build stops the ingest only if its writes
+ * rely on what is missing; a build goes on in the database. The report holds
+ * names and codes only: the driver's own error carries hosts and stored values.
  */
 async function updateIndexes(): Promise<IndexStepResult> {
   try {
@@ -165,6 +166,18 @@ async function updateIndexes(): Promise<IndexStepResult> {
 
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
+  try {
+    await assertWritable('contentItems')
+  } catch (error) {
+    if (error instanceof MongoServerError) {
+      reportError(new Error(`Index of contentItems not checked: ${describeError(error)}`))
+    } else if (error instanceof CollectionNotWritableError) {
+      reportError(error)
+    } else {
+      throw error
+    }
+    return [{ step: 'indexes', ok: false, error: classifyIngestError(error) }]
+  }
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 
