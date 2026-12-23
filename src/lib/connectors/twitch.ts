@@ -211,6 +211,9 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
   return response.json()
 }
 
+/** A failure of the token check, so its status is never read as the answer of a Helix endpoint. */
+export class TwitchValidateEndpointError extends TwitchApiError {}
+
 /** Only a 401 speaks about the token; any other failure is Twitch's, and thrown as such. */
 async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<boolean> {
   const response = await fetch(TWITCH_VALIDATE_URL, {
@@ -219,7 +222,7 @@ async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<
   })
   if (response.status === HTTP_UNAUTHORIZED) return false
   if (response.status === HTTP_TOO_MANY_REQUESTS) throw new TwitchRateLimitError()
-  if (!response.ok) throw new TwitchApiError(response.status)
+  if (!response.ok) throw new TwitchValidateEndpointError(response.status)
   return true
 }
 
@@ -530,7 +533,10 @@ async function fetchViewCounts<T extends { id: string; view_count: number }>(
   for (const idsChunk of chunk(externalIds, HELIX_PAGE_SIZE)) {
     const url = buildHelixUrlMulti(path, 'id', idsChunk)
     const body = await fetchHelixJson(url, accessToken).catch((error: unknown) => {
-      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) return { data: [] }
+      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) {
+        logger.warn({ creatorId: account.creatorId, path }, 'fetchViewCounts: not found')
+        return { data: [] }
+      }
       throw error
     })
     const envelope = listEnvelopeSchema.parse(body)

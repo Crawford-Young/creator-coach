@@ -9,6 +9,7 @@ import {
   queueRaid,
   TwitchApiError,
   TwitchRateLimitError,
+  TwitchValidateEndpointError,
   TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import { loadRaidAccess } from '@/lib/raids/access'
@@ -44,8 +45,8 @@ function pendingRaidCutoff(): Date {
 
 /**
  * The code for a failed call, reporting what a creator can't cause. Only the
- * raid endpoints pass a `codeForStatus`: the same status from a read says
- * nothing about the raid.
+ * raid endpoints pass a `codeForStatus`: the same status from a read or from
+ * the token check says nothing about the raid.
  */
 function codeForError(
   error: unknown,
@@ -55,7 +56,9 @@ function codeForError(
   if (error instanceof ReauthRequiredError) return 'reauth'
   if (error instanceof TwitchRateLimitError) return 'read_limited'
   if (error instanceof TwitchApiError) {
-    const code = error.status === HTTP_UNAUTHORIZED ? 'reauth' : codeForStatus(error.status)
+    let code: RaidErrorCode = 'failed'
+    if (error.status === HTTP_UNAUTHORIZED) code = 'reauth'
+    else if (!(error instanceof TwitchValidateEndpointError)) code = codeForStatus(error.status)
     // A 401 here outlived a forced refresh, so it is worth seeing.
     if (code === 'failed' || code === 'reauth') reportError(error)
     return code

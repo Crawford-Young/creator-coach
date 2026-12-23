@@ -359,6 +359,23 @@ describe('cancelRaidFor', () => {
     expect(reportError).not.toHaveBeenCalled()
   })
 
+  it('a 404 from the token check is not about the raid, even right after a cancel', async () => {
+    const account = await seedReady()
+    await seedRaid(account, 125, { canceledAt: new Date(Date.now() - SECOND_MS) })
+    helix.failValidation(404)
+    await expect(cancelRaidFor(account.creatorId)).resolves.toEqual(failure('failed'))
+    expect(helix.callsTo('DELETE /raids')).toHaveLength(0)
+    expect(reportError).toHaveBeenCalledOnce()
+  })
+
+  it('a 409 from the token check does not say a raid is pending', async () => {
+    const account = await seedReady()
+    await seedRaid(account, 10)
+    helix.failValidation(409)
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('failed'))
+    expect(helix.callsTo('POST /raids')).toHaveLength(0)
+  })
+
   it('a 404 right after a cancel is ok: a second click on Cancel', async () => {
     const account = await seedReady()
     await seedRaid(account, 125, { canceledAt: new Date(Date.now() - SECOND_MS) })

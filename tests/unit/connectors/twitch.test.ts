@@ -743,8 +743,13 @@ describe('syncMetrics', () => {
     router.queue(`${HELIX_BASE}/clips?id=${clipExternalId}`, {
       body: fixtureWithId('clips-metrics', clipExternalId),
     })
+    const warn = vi.spyOn(logger, 'warn')
 
     await twitchConnector.syncMetrics(account, [vodItem, clipItem])
+
+    expect(warn.mock.calls).toEqual([
+      [{ creatorId: account.creatorId, path: '/videos' }, 'fetchViewCounts: not found'],
+    ])
 
     const snapshots = await collections()
       .metricSnapshots.find({ 'meta.creatorId': account.creatorId, 'meta.scope': 'item' })
