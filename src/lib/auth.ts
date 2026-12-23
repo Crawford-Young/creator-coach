@@ -4,7 +4,7 @@ import type { Adapter } from 'next-auth/adapters'
 import { MongoDBAdapter } from '@auth/mongodb-adapter'
 import { getClient } from '@/db'
 import { env } from '@/env'
-import { signInAdapter } from '@/lib/auth-adapter'
+import { showRefusal, signInAdapter } from '@/lib/auth-adapter'
 import { logAuthError, logStepFailure } from '@/lib/auth-log'
 import { provisionCreator } from '@/lib/provision'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
@@ -39,7 +39,12 @@ export const authConfig: NextAuthConfig = {
   },
   // Every failure ends on /signin with an `error` code, never on Auth.js's own pages.
   pages: { signIn: '/signin', error: '/signin' },
-  logger: { error: logAuthError },
+  logger: {
+    error: (error) => {
+      showRefusal(error)
+      logAuthError(error)
+    },
+  },
   events: {
     // The session already exists here, and Auth.js swallows what an event
     // throws: each failure is logged and the person stays signed in.

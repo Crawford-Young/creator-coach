@@ -16,6 +16,9 @@ export const metadata: Metadata = {
   description: 'Your AI-powered creator coaching companion',
 }
 
+/** On a phone a toast is as wide as the page: one at the top starts below the page's heading. */
+const BELOW_HEADING_PX = 72
+
 interface RootLayoutProps {
   readonly children: React.ReactNode
 }
@@ -26,7 +29,7 @@ export default function RootLayout({ children }: RootLayoutProps): React.JSX.Ele
       <body className={inter.variable}>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
           {children}
-          <Toaster richColors />
+          <Toaster mobileOffset={{ top: BELOW_HEADING_PX }} />
         </ThemeProvider>
         <Analytics />
         <SpeedInsights />
