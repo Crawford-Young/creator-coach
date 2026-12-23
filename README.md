@@ -101,7 +101,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 - **Tokens** are encrypted at rest (`src/lib/token-crypto.ts`, `v1:` AES-256-GCM format) and refreshed through `getFreshTwitchToken`/`getFreshGoogleToken` (`src/lib/connectors/token-refresh.ts`). A provider 401 forces one refresh-and-retry; a second 401 is a hard error. When the refresh grant itself is rejected, `ReauthRequiredError` flips the account to `reauth_required` and reports to reportError — callers just skip the account.
 - **Storage**: `contentItems` upserts on the unique `(platform, externalId)` index; `metricSnapshots` is a native MongoDB **time-series** collection (no upserts, no unique indexes possible) — idempotency is query-before-insert, owned by each writer.
 - **Content types**: Twitch archives are `vod`, clips `clip`. A YouTube live broadcast (upcoming, live or finished) is also `vod`, so the VOD filter means past streams on both platforms; other YouTube uploads are `short` at 1-180 s, else `video`. Rules and the one-time reclassification of a broadcast first seen live: `CLAUDE.md` → YouTube content type.
-- **YouTube backfill**: linking a Google account fires `backfillYouTubeChannel` (fire-and-forget from the OAuth callback) — full channel-history day series from the YouTube Analytics API, chunked 365 days per request, skipping days already present so re-linking never duplicates the series.
+- **YouTube backfill**: connecting YouTube on the dashboard ("Connect YouTube") runs `backfillYouTubeChannel` once the OAuth callback has answered (`after()`) — full channel-history day series from the YouTube Analytics API, chunked 365 days per request, skipping days already present so re-linking never duplicates the series.
 
 ### Cron / live-poll ops
 
@@ -111,7 +111,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 
 ### Weekly Google re-link ritual
 
-The Google OAuth app runs in **Testing** status, so refresh tokens expire every 7 days. When YouTube sync starts failing with `reauth_required`, re-link via `/api/connections/google/start` — the backfill's skip-existing-days idempotency makes re-linking safe.
+The Google OAuth app runs in **Testing** status, so refresh tokens expire every 7 days. When YouTube sync starts failing with `reauth_required`, use "Reconnect YouTube" on the dashboard — the backfill's skip-existing-days idempotency makes re-linking safe.
 
 ## E2E pattern
 

@@ -106,6 +106,21 @@ export async function findPersonaProfile(creatorId: string): Promise<{ creatorId
   return database.collection<{ creatorId: string }>('personaProfiles').findOne({ creatorId })
 }
 
+export interface StoredAccount {
+  readonly externalId: string
+  readonly handle: string
+  readonly status: PlatformAccountStatus
+  readonly accessToken: string
+  readonly refreshToken?: string
+}
+
+export async function findYouTubeAccount(creatorId: string): Promise<StoredAccount | null> {
+  const database = await db()
+  return database
+    .collection<StoredAccount & { creatorId: string; platform: string }>('platformAccounts')
+    .findOne({ creatorId, platform: 'youtube' })
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const MIDDAY_OFFSET_MS = 12 * 60 * 60 * 1000
 

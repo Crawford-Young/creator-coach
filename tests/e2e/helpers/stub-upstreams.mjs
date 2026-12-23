@@ -1,5 +1,5 @@
 // Preloaded into the e2e dev server (start-server.mjs, NODE_OPTIONS), so no e2e run reaches
-// Twitch or Claude. Everything is derived from the signed-in channel's Twitch id, which the
+// Twitch, Claude or Google. Everything on Twitch is derived from the signed-in channel's Twitch id, which the
 // seeded access token carries (`e2e-<id>`); its first digit picks the scenario:
 //   1 live   2 offline   3 live, Twitch refuses raids with 429   4 live, Claude fails
 //   5 live, no Twitch schedule of your own
@@ -174,10 +174,50 @@ async function claude(request) {
   })
 }
 
+// A Google sign-in with this code grants no YouTube access; any other code grants all of it.
+const GOOGLE_ACCESS_REFUSED = 'refused'
+const GOOGLE_SCOPES = ['youtube.readonly', 'yt-analytics.readonly'].map(
+  (scope) => `https://www.googleapis.com/auth/${scope}`,
+)
+const CHANNEL_AGE_DAYS = 10
+
+async function googleToken(request) {
+  const code = (await request.formData()).get('code')
+  return Response.json({
+    access_token: `e2e-google-${code}`,
+    refresh_token: `e2e-google-refresh-${code}`,
+    expires_in: 3600,
+    scope: code === GOOGLE_ACCESS_REFUSED ? 'openid' : GOOGLE_SCOPES.join(' '),
+    token_type: 'Bearer',
+  })
+}
+
+// The channel is ten days old, with an hour watched on each day asked for.
+function youtube({ pathname, searchParams }) {
+  if (pathname === '/youtube/v3/channels') {
+    const publishedAt = new Date(Date.now() - CHANNEL_AGE_DAYS * 24 * HOUR_MS).toISOString()
+    return Response.json({
+      items: [{ id: 'e2e-channel', snippet: { title: 'E2E YouTube', publishedAt } }],
+    })
+  }
+  if (pathname !== '/v2/reports') return undefined
+  const rows = []
+  const end = Date.parse(searchParams.get('endDate'))
+  for (let at = Date.parse(searchParams.get('startDate')); at <= end; at += 24 * HOUR_MS) {
+    rows.push([new Date(at).toISOString().slice(0, 10), 60, 120, 1])
+  }
+  const names = ['day', 'estimatedMinutesWatched', 'averageViewDuration', 'subscribersGained']
+  return Response.json({ columnHeaders: names.map((name) => ({ name })), rows })
+}
+
 async function stubbed(request, url) {
   if (url.host === 'api.twitch.tv') return helix(request, url)
   if (url.host === 'api.anthropic.com') return claude(request)
   if (url.host === 'id.twitch.tv' && url.pathname === '/oauth2/validate') return Response.json({})
+  if (url.host === 'oauth2.googleapis.com' && url.pathname === '/token') return googleToken(request)
+  if (['www.googleapis.com', 'youtubeanalytics.googleapis.com'].includes(url.host)) {
+    return youtube(url)
+  }
   return undefined
 }
 

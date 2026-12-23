@@ -79,7 +79,7 @@ describe('DashboardOverview', () => {
     expect(screen.getByRole('heading', { name: 'Twitch' })).toBeInTheDocument()
   })
 
-  it('points a creator with nothing linked at onboarding', () => {
+  it('offers both platforms to a creator with nothing linked', () => {
     render(
       <DashboardOverview range="7d" accounts={[]} series={[]} live={OFFLINE} now={OVERVIEW_NOW} />,
     )
@@ -88,11 +88,69 @@ describe('DashboardOverview', () => {
     expect(
       screen.getByText('Link your Twitch or YouTube account to start seeing your numbers here.'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /link a platform/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Continue with Twitch' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect YouTube' })).toHaveAttribute(
       'href',
-      '/onboarding',
+      '/api/connections/google/start',
     )
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['with numbers', OVERVIEW_SERIES],
+    ['without numbers yet', []],
+  ])('offers to add YouTube next to a Twitch channel %s', (_label, series) => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Add your YouTube channel' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect YouTube' })).toHaveAttribute(
+      'href',
+      '/api/connections/google/start',
+    )
+  })
+
+  it.each([
+    ['with numbers', OVERVIEW_SERIES],
+    ['without numbers yet', []],
+  ])('stops offering YouTube once a channel is connected, %s', (_label, series) => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    expect(screen.queryByRole('link', { name: 'Connect YouTube' })).not.toBeInTheDocument()
+  })
+
+  it('reports a failed YouTube connection once, without the range links repeating it', () => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT]}
+        series={OVERVIEW_SERIES}
+        live={OFFLINE}
+        params={new URLSearchParams('googleLinkError=1&keep=me')}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent("YouTube didn't connect.")
+    expect(screen.getByRole('link', { name: '30 days' })).toHaveAttribute(
+      'href',
+      '?keep=me&range=30d',
+    )
   })
 
   // An empty series can mean "just connected" OR "picked a range that predates
