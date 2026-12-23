@@ -22,8 +22,7 @@ import {
 } from './persona-fields'
 
 // Not `disabled`, which would drop keyboard focus when a save fails.
-const PENDING_CLASS =
-  'aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:min-h-11'
+const PENDING_CLASS = 'aria-disabled:cursor-default aria-disabled:opacity-50'
 
 export function PersonaWizard(): React.JSX.Element {
   const router = useRouter()

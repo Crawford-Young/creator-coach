@@ -6,6 +6,7 @@ const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
 const PHONE = { width: 390, height: 844 }
 const MIN_TARGET_PX = 44
+const COLLAPSED_WIDTH_PX = 56
 // First navigation pays the dev-mode compile of the dashboard module graph.
 const FILE_TIMEOUT_MS = 60_000
 
@@ -103,5 +104,11 @@ test.describe('on a touch tablet', () => {
     for (const control of controls) {
       expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(MIN_TARGET_PX)
     }
+
+    // The two boxes are read one after the other, so the slide has to be over.
+    await expect(sidebar).toHaveCSS('width', `${COLLAPSED_WIDTH_PX}px`)
+    const row = await sidebar.getByRole('button', { name: 'Sign out' }).boundingBox()
+    const toggle = await sidebar.getByRole('button', { name: 'Toggle theme' }).boundingBox()
+    expect({ x: toggle?.x, width: toggle?.width }).toEqual({ x: row?.x, width: row?.width })
   })
 })

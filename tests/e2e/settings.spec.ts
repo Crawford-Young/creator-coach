@@ -67,11 +67,34 @@ test('a sign-out that fails stays signed in and says so', async ({ page }) => {
   await page.getByRole('main').getByRole('button', { name: 'Sign out' }).click()
 
   await expect(page.getByText('Could not sign out. Try again.')).toBeVisible()
+  await expect(page.locator('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'dark')
   await expect(page).toHaveURL(`${BASE_URL}/settings`)
+})
+
+test('the sidebar switches the theme and the choice survives a reload', async ({ page }) => {
+  const root = page.locator('html')
+  const toggle = page
+    .getByRole('complementary', { name: 'Main sidebar' })
+    .getByRole('button', { name: 'Toggle theme' })
+  await page.goto('/settings')
+  await expect(root).toHaveClass(/dark/)
+
+  await toggle.click()
+  await expect(root).toHaveClass(/light/)
+  await page.reload()
+  await expect(root).toHaveClass(/light/)
+  await toggle.click()
+  await expect(root).toHaveClass(/dark/)
 })
 
 test.describe('on a phone', () => {
   test.use({ viewport: PHONE })
+
+  test('the theme is switched in settings, where there is no sidebar', async ({ page }) => {
+    await page.goto('/settings')
+    await page.getByRole('button', { name: 'Toggle theme' }).click()
+    await expect(page.locator('html')).toHaveClass(/light/)
+  })
 
   test('settings is one tap away and signs out', async ({ page }) => {
     await page.goto('/')

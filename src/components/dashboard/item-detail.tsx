@@ -1,6 +1,6 @@
 import Link from 'next/link'
-import { ArrowLeft, ExternalLink } from 'lucide-react'
-import { Badge, Button, Card, CardDescription, CardHeader, CardTitle } from '@/lib/ui'
+import { ArrowLeft, CalendarClock, ExternalLink } from 'lucide-react'
+import { Badge, Button, EmptyPanel } from '@/lib/ui'
 import { ItemThumbnail } from '@/components/dashboard/item-thumbnail'
 import { PlatformLabel } from '@/components/dashboard/platform-label'
 import { RangePicker } from '@/components/dashboard/range-picker'
@@ -193,15 +193,11 @@ export function ItemDetail({
             ))}
           </div>
         ) : (
-          <Card>
-            <CardHeader className="flex flex-col gap-2">
-              <CardTitle>No metric history yet</CardTitle>
-              <CardDescription>
-                Nothing was recorded for this item in the selected range. Each nightly sync adds a
-                reading.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+          <EmptyPanel
+            icon={<CalendarClock />}
+            message="No metric history yet"
+            description="Nothing was recorded for this item in the selected range. Each nightly sync adds a reading."
+          />
         )}
       </section>
     </div>

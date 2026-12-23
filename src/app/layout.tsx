@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from 'next/font/google'
 import { ThemeProvider } from 'next-themes'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/next'
-import { Toaster } from 'sonner'
+import { Toasts } from '@/components/shell/toasts'
 import './globals.css'
 
 const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
@@ -32,7 +32,7 @@ export default function RootLayout({ children }: RootLayoutProps): React.JSX.Ele
       <body>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
           {children}
-          <Toaster mobileOffset={{ top: BELOW_HEADING_PX }} />
+          <Toasts />
         </ThemeProvider>
         <Analytics />
         <SpeedInsights />

@@ -97,7 +97,7 @@ export function PersonaForm({ profile }: PersonaFormProps): React.JSX.Element {
               type="submit"
               // Not `disabled`, which would drop keyboard focus.
               aria-disabled={submitting}
-              className="aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:min-h-11"
+              className="aria-disabled:cursor-default aria-disabled:opacity-50"
             >
               {submitting ? 'Saving…' : 'Save profile'}
             </Button>
