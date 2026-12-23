@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { personaProfileSchema } from '@/lib/persona/schema'
+import {
+  PERSONA_ITEM_MAX,
+  PERSONA_ITEMS_MAX,
+  PERSONA_TEXT_MAX,
+  personaInputSchema,
+  personaProfileSchema,
+} from '@/lib/persona/schema'
 
 const valid = {
   identity: { mainDraw: 'community heart', archetype: 'community-heart' },
@@ -110,4 +116,67 @@ describe('personaProfileSchema', () => {
       }),
     ).toThrow()
   })
+})
+
+interface Leaf {
+  readonly path: readonly string[]
+  readonly value: unknown
+}
+
+function leaves(value: unknown, path: readonly string[] = []): Leaf[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return [{ path, value }]
+  return Object.entries(value).flatMap(([key, child]) => leaves(child, [...path, key]))
+}
+
+function withValue(path: readonly string[], value: unknown): unknown {
+  const copy: unknown = structuredClone(valid)
+  const parent = path
+    .slice(0, -1)
+    .reduce<unknown>((node, key) => Reflect.get(Object(node), key), copy)
+  Reflect.set(Object(parent), path[path.length - 1] ?? '', value)
+  return copy
+}
+
+const fields = leaves(valid)
+const textPaths = fields.filter(({ value }) => typeof value === 'string').map(({ path }) => path)
+const listPaths = fields.filter(({ value }) => Array.isArray(value)).map(({ path }) => path)
+
+describe('personaInputSchema', () => {
+  it('covers every text and list field', () => {
+    expect(textPaths).toHaveLength(14)
+    expect(listPaths).toHaveLength(8)
+  })
+
+  it.each(textPaths.map((path) => [path.join('.'), path] as const))(
+    'limits %s, which a stored profile may still exceed',
+    (_, path) => {
+      const longest = withValue(path, 'a'.repeat(PERSONA_TEXT_MAX))
+      const tooLong = withValue(path, 'a'.repeat(PERSONA_TEXT_MAX + 1))
+
+      expect(personaInputSchema.safeParse(longest).success).toBe(true)
+      expect(personaInputSchema.safeParse(tooLong).error?.issues.map((i) => i.path)).toEqual([path])
+      expect(personaProfileSchema.safeParse(tooLong).success).toBe(true)
+      expect(personaInputSchema.safeParse(withValue(path, '')).success).toBe(false)
+    },
+  )
+
+  it.each(listPaths.map((path) => [path.join('.'), path] as const))(
+    'limits the entries of %s and their length, which a stored profile may still exceed',
+    (_, path) => {
+      const full = withValue(path, Array(PERSONA_ITEMS_MAX).fill('a'.repeat(PERSONA_ITEM_MAX)))
+      const tooMany = withValue(path, Array(PERSONA_ITEMS_MAX + 1).fill('a'))
+      const tooLong = withValue(path, ['a'.repeat(PERSONA_ITEM_MAX + 1)])
+
+      expect(personaInputSchema.safeParse(full).success).toBe(true)
+      for (const [input, issuePath] of [
+        [tooMany, path],
+        [tooLong, [...path, 0]],
+      ] as const) {
+        expect(personaInputSchema.safeParse(input).error?.issues.map((i) => i.path)).toEqual([
+          issuePath,
+        ])
+        expect(personaProfileSchema.safeParse(input).success).toBe(true)
+      }
+    },
+  )
 })
