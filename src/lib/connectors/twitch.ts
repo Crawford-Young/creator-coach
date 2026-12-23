@@ -283,15 +283,16 @@ async function fetchClips(
     const envelope = listEnvelopeSchema.parse(await fetchHelixJson(url, accessToken))
     items.push(...parseListItems(envelope.data, clipItemSchema, account.creatorId, 'clip'))
     cursor = envelope.pagination?.cursor
-    if (!cursor) break
+    if (!cursor) return items
   }
+  logger.warn({ creatorId: account.creatorId, clips: items.length }, 'fetchClips: stopped early')
   return items
 }
 
 /**
  * Two reads, because Twitch lists clips by views and stops early: all-time
- * finds the popular ones, the recent window finds new ones nobody has watched
- * yet. The window names both ends: `started_at` alone covers one week.
+ * finds the popular ones, the recent window finds new ones with few views.
+ * The window names both ends: `started_at` alone covers one week.
  */
 async function fetchAllClips(
   account: PlatformAccountDoc,

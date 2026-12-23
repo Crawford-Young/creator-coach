@@ -7,6 +7,7 @@ import { Collection, ObjectId } from 'mongodb'
 import { collections, type ContentItemDoc, type PlatformAccountDoc } from '@/db'
 import { decryptToken, encryptToken } from '@/lib/token-crypto'
 import { env } from '@/env'
+import { logger } from '@/lib/logger'
 
 vi.mock('@/lib/report-error', () => ({
   reportError: vi.fn(),
@@ -564,10 +565,35 @@ describe('syncContent', () => {
       const account = await linkedOn(daysBefore(1))
       const clips = Array.from({ length: PAGE_LIMIT + 5 }, (_, i) => newClip(LONG_AGO, i))
       const queries = fakeClipsApi(clips, 1)
+      const warn = vi.spyOn(logger, 'warn')
 
       await twitchConnector.syncContent(account)
 
       expect(queries.filter((query) => !query.has('started_at'))).toHaveLength(PAGE_LIMIT)
+      expect(warn.mock.calls).toEqual([
+        [{ creatorId: account.creatorId, clips: PAGE_LIMIT }, 'fetchClips: stopped early'],
+      ])
+    })
+
+    it('stores the other clips when the database refuses one', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const clips = [newClip(daysBefore(1), 3), newClip(daysBefore(2), 2), newClip(LONG_AGO, 1)]
+      fakeClipsApi(clips)
+      const bulkWrite = Collection.prototype.bulkWrite
+      vi.spyOn(Collection.prototype, 'bulkWrite').mockImplementation(function (
+        this: Collection,
+        operations,
+        options,
+      ) {
+        // Setting a field and its own parent is a conflict the server refuses.
+        const [first] = operations as unknown as { updateOne: { update: { $set: object } } }[]
+        Object.assign(first!.updateOne.update.$set, { 'raw.id': 'conflict' })
+        return bulkWrite.call(this, operations, options)
+      })
+
+      await expect(twitchConnector.syncContent(account)).rejects.toThrow()
+
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf(clips.slice(1)))
     })
   })
 })

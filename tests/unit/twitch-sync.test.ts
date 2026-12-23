@@ -40,7 +40,7 @@ function freshAccount(overrides: Partial<Account> = {}): Account {
 describe('syncTwitchAccount', () => {
   it('links a fresh account: encrypts tokens, sets scopes/status, adds twitch to platforms once', async () => {
     const userId = new ObjectId().toHexString()
-    const creator = await seedCreator(userId, ['twitch'])
+    const creator = await seedCreator(userId, ['youtube'])
     const account = freshAccount()
 
     await syncTwitchAccount(userId, 'StreamerName', account)
@@ -62,7 +62,7 @@ describe('syncTwitchAccount', () => {
     expect(doc!.tokenExpiresAt).toEqual(new Date(account.expires_at! * SECONDS_TO_MS))
 
     const updatedCreator = await creators.findOne({ userId })
-    expect(updatedCreator?.platforms.filter((p) => p === 'twitch')).toHaveLength(1)
+    expect(updatedCreator?.platforms).toEqual(['youtube', 'twitch'])
   })
 
   // THE regression test for W1 issue #6 (live-QA defect): syncTwitchAccount
