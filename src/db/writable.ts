@@ -18,21 +18,37 @@ export class CollectionNotWritableError extends Error {
 
 const verified = new Set<GuardedCollection>()
 
-async function hasUniqueIndex(name: GuardedCollection): Promise<boolean> {
-  const wanted = JSON.stringify(UNIQUE_INDEXES.find(({ collection }) => collection === name)?.key)
-  const collection = getDb().collection(name)
+type IndexState = 'missing' | 'listed' | 'finished'
+
+/**
+ * An index still being built is listed like a finished one, but duplicates get
+ * in. Only $collStats tells, and a shared Atlas tier may refuse it: then the
+ * index stays `listed`.
+ */
+async function buildState(name: GuardedCollection, indexName: unknown): Promise<IndexState> {
   try {
-    const index = (await collection.indexes()).find(
+    const [stats] = await getDb()
+      .collection(name)
+      .aggregate([{ $collStats: { storageStats: {} } }])
+      .toArray()
+    const unfinished: readonly unknown[] = stats?.storageStats?.indexBuilds ?? []
+    return unfinished.includes(indexName) ? 'missing' : 'finished'
+  } catch (error) {
+    if (error instanceof MongoServerError) return 'listed'
+    throw error
+  }
+}
+
+async function uniqueIndexState(name: GuardedCollection): Promise<IndexState> {
+  const wanted = JSON.stringify(UNIQUE_INDEXES.find(({ collection }) => collection === name)?.key)
+  try {
+    const index = (await getDb().collection(name).indexes()).find(
       ({ key, unique, sparse, partialFilterExpression }) =>
         JSON.stringify(key) === wanted && unique && !sparse && !partialFilterExpression,
     )
-    if (!index) return false
-    // An index still being built is listed like a finished one, but duplicates get in.
-    const [stats] = await collection.aggregate([{ $collStats: { storageStats: {} } }]).toArray()
-    const unfinished: readonly unknown[] = stats?.storageStats?.indexBuilds ?? []
-    return !unfinished.includes(index.name)
+    return index ? await buildState(name, index.name) : 'missing'
   } catch (error) {
-    if (error instanceof MongoServerError && error.code === NAMESPACE_NOT_FOUND) return false
+    if (error instanceof MongoServerError && error.code === NAMESPACE_NOT_FOUND) return 'missing'
     throw error
   }
 }
@@ -41,12 +57,13 @@ async function hasUniqueIndex(name: GuardedCollection): Promise<boolean> {
  * Call before an insert or upsert into these collections: throws
  * CollectionNotWritableError where the database cannot keep it right. It asks
  * the database, because a deploy goes on without its index step, and creates
- * nothing. Only a pass is remembered, so a later fix is picked up.
+ * nothing. Only a finished index is remembered, so a later fix is picked up.
  */
 export async function assertWritable(...names: readonly GuardedCollection[]): Promise<void> {
   for (const name of names) {
     if (verified.has(name)) continue
-    if (!(await hasUniqueIndex(name))) throw new CollectionNotWritableError(name)
-    verified.add(name)
+    const state = await uniqueIndexState(name)
+    if (state === 'missing') throw new CollectionNotWritableError(name)
+    if (state === 'finished') verified.add(name)
   }
 }

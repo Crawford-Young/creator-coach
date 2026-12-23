@@ -192,14 +192,20 @@ describe('scripts/db-indexes.mjs', () => {
 })
 
 describe('scripts/db-indexes.mjs, when it fails', () => {
-  it('names the step and the error, not the stored value that breaks a unique index', async () => {
+  it('names the index and the error, not the stored value, and still builds the others', async () => {
     const userId = 'private-user-id'
     await db.collection('creators').insertMany([{ userId }, { userId }])
 
     const { code, output } = await run(SCRIPT, {})
 
     expect(code).toBe(INDEX_STEP_STATUS.duplicates)
-    expect(output).toContain('building indexes, before the first one: MongoServerError 11000')
+    expect(output).toContain('creators.userId_1 failed: MongoServerError 11000')
+    expect(output).toContain(
+      'Failed to update indexes while building indexes: MongoServerError 11000',
+    )
+    expect(await contentIndexNames()).toContain(NEW_READ_INDEX)
+    // The replacements are not all there, so nothing superseded is dropped.
+    expect(output).not.toContain('superseded')
     expect(output).not.toContain(userId)
     expect(await db.collection('creators').countDocuments()).toBe(2)
   })
@@ -246,7 +252,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 
     expect(code).toBe(INDEX_STEP_STATUS.timed_out)
     expect(output).toContain(
-      'while building indexes, before the first one: not finished within 3 s. The database answered',
+      'while building indexes: not finished within 3 s. The database answered',
     )
   })
 
@@ -256,7 +262,7 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     const { code, output } = await run(SCRIPT, {})
 
     expect(code).toBe(INDEX_STEP_STATUS.other)
-    expect(output).toContain('Failed to update indexes while building the index after')
+    expect(output).toContain('metricSnapshots.meta.creatorId_1_meta.scope_1')
     expect(output).not.toContain(PLAIN_WARNING)
   })
 
@@ -340,7 +346,10 @@ describe('scripts/deploy-indexes.mjs', () => {
   it('runs in the Vercel build, which goes on whatever becomes of it', () => {
     const config: unknown = JSON.parse(readFileSync('vercel.json', 'utf8'))
 
-    expect(config).toHaveProperty('buildCommand', 'node scripts/deploy-indexes.mjs; pnpm build')
+    expect(config).toHaveProperty(
+      'buildCommand',
+      'node scripts/deploy-indexes.mjs || true; pnpm build',
+    )
   })
 
   it(
@@ -358,6 +367,21 @@ describe('scripts/deploy-indexes.mjs', () => {
           'Failed to update indexes while connecting: MongoServerSelectionError (ECONNREFUSED)',
         ),
       )
+    },
+    RETRY_TEST_TIMEOUT_MS,
+  )
+
+  it(
+    'tries a host name that is not found three times',
+    async () => {
+      const result = await deployWith({
+        VERCEL_ENV: 'production',
+        NODE_OPTIONS: `--import=${FAULTS}`,
+        DRIVER_FAULT: 'notfound',
+      })
+
+      expectPublished(result, 'host_not_found')
+      expect(result.output.match(/^Attempt \d of 3 /gm)).toHaveLength(2)
     },
     RETRY_TEST_TIMEOUT_MS,
   )

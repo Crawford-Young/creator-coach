@@ -150,12 +150,12 @@ try {
   step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
   await ensureMetricSnapshots(db)
 
-  step = 'building indexes, before the first one'
-  await createIndexes(db, (name) => {
-    console.log(`${name} created`)
-    step = `building the index after ${name}`
+  step = 'building indexes'
+  await createIndexes(db, (name, error) => {
+    if (error) console.error(`${name} failed: ${describeError(error)}`)
+    else console.log(`${name} created`)
   })
-  // Last, so the replacements already serve reads.
+  // Last, and only after every index above, so the replacements already serve reads.
   for (const { collection, name } of SUPERSEDED_INDEXES) {
     step = `dropping ${collection}.${name}`
     const dropped = await dropIndexIfPresent(db.collection(collection), name)

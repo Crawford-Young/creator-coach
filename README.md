@@ -47,7 +47,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    pnpm install
    ```
 
-3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Production deploys on Vercel do this themselves before `next build`. A failure never stops the deploy (an unreachable database gets 3 attempts); the next daily ingest creates missing indexes. How the step ended is served as `/index-step.json`: one code of `INDEX_STEP_STATUS` in `src/db/failure.mjs`, such as `{"code":"ok"}`. That file is temporary and goes away once production reads `ok`. On any other database, rerun after an index is added or changed: until then `/content` does a blocking sort (slower, not broken). It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
+3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Production deploys on Vercel do this themselves before `next build`. A failure never stops the deploy (an unreachable database gets 3 attempts); the next daily ingest creates missing indexes. How the step ended is served as `/index-step.json`: one code of `INDEX_STEP_STATUS` in `src/db/failure.mjs`, such as `{"code":"ok"}`. That file is temporary and goes away once production reads `ok`. On any other database, rerun after an index is added or changed: until then `/content` does a blocking sort (slower, not broken), and without the unique indexes the daily ingest, new platform links and persona saves refuse to write. It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
 
    ```bash
    just db-indexes

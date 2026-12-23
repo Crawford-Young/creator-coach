@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { MongoClient, MongoServerSelectionError, type Db } from 'mongodb'
+import {
+  Collection,
+  MongoClient,
+  MongoServerError,
+  MongoServerSelectionError,
+  type Db,
+} from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { server as msw } from '../../mocks/server'
@@ -73,6 +79,19 @@ describe('assertWritable', () => {
     await expect(assertWritable('platformAccounts', 'contentItems')).rejects.toMatchObject({
       name: REFUSAL.name,
     })
+  })
+
+  it('accepts a listed index when the server refuses the stats, and asks again next time', async () => {
+    await db.collection('platformAccounts').createIndex(KEY, { unique: true })
+    const stats = vi.spyOn(Collection.prototype, 'aggregate').mockImplementation(() => {
+      throw new MongoServerError({ message: 'not allowed', code: 8000 })
+    })
+
+    await assertWritable('platformAccounts')
+    await assertWritable('platformAccounts')
+
+    expect(stats).toHaveBeenCalledTimes(2)
+    stats.mockRestore()
   })
 
   it('passes an outage through as itself', async () => {

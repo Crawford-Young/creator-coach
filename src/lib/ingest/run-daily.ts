@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'crypto'
-import type { Filter } from 'mongodb'
+import { MongoServerError, type Filter } from 'mongodb'
 import { reportError } from '@/lib/report-error'
 import {
   collections,
@@ -150,10 +150,9 @@ async function ensureIndexesInTime(): Promise<void> {
 
 /**
  * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
- * without them). A failure or a slow build stops
- * the ingest only if its writes rely on what is missing; a build goes on in the
- * database. The report holds names and codes only: the driver's own error carries
- * hosts and stored values.
+ * without them). A failure or a slow build stops the ingest only if its writes
+ * rely on what is missing; a build goes on in the database. The report holds
+ * names and codes only: the driver's own error carries hosts and stored values.
  */
 async function updateIndexes(): Promise<IndexStepResult> {
   try {
@@ -170,8 +169,13 @@ export async function runDailyIngest(): Promise<DailyIngestSummary> {
   try {
     await assertWritable('contentItems')
   } catch (error) {
-    if (!(error instanceof CollectionNotWritableError)) throw error
-    reportError(error)
+    if (error instanceof MongoServerError) {
+      reportError(new Error(`Index of contentItems not checked: ${describeError(error)}`))
+    } else if (error instanceof CollectionNotWritableError) {
+      reportError(error)
+    } else {
+      throw error
+    }
     return [{ step: 'indexes', ok: false, error: classifyIngestError(error) }]
   }
   const { platformAccounts } = collections()

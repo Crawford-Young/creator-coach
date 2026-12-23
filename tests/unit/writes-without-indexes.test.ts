@@ -66,6 +66,12 @@ describe('without the indexes', () => {
 
     upsert.mockRejectedValue(collision)
     await expect(provisionCreator(userId, 'Loser')).rejects.toBe(collision)
+
+    upsert.mockClear()
+    const refused = new MongoServerError({ message: 'not allowed', code: 13 })
+    upsert.mockRejectedValue(refused)
+    await expect(provisionCreator(userId, 'Loser')).rejects.toBe(refused)
+    expect(upsert).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the id of a creator that exists', async () => {
@@ -137,5 +143,30 @@ describe('without the indexes', () => {
     vi.spyOn(Collection.prototype, 'indexes').mockRejectedValue(outage)
 
     await expect(runDailyIngest()).rejects.toBe(outage)
+  })
+  it('syncs no account, and answers, when the server refuses the check', async () => {
+    const secret = 'mongodb://someone:hunter2@db.example'
+    const refused = new MongoServerError({ message: secret, code: 13 })
+    vi.spyOn(Collection.prototype, 'indexes').mockRejectedValue(refused)
+    await collections().platformAccounts.insertOne(account())
+
+    expect(await runDailyIngest()).toEqual([
+      { step: 'indexes', ok: false, error: 'internal_error' },
+    ])
+    const reported = vi.mocked(reportError).mock.calls.map(([error]) => String(error))
+    expect(reported).toEqual(['Error: Index of contentItems not checked: MongoServerError 13'])
+  })
+
+  // Last: contentItems passes here, and a pass is remembered.
+  it('still syncs when only creators has duplicates', async () => {
+    await getDb()
+      .collection('creators')
+      .insertMany([{ userId: 'same' }, { userId: 'same' }])
+    await collections().platformAccounts.insertOne(account({ platform: 'youtube' }))
+
+    expect(await runDailyIngest()).toEqual([
+      { step: 'indexes', ok: false, error: 'internal_error' },
+      expect.objectContaining({ platform: 'youtube' }),
+    ])
   })
 })

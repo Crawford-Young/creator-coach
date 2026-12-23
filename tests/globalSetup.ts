@@ -67,8 +67,8 @@ export async function setup(): Promise<void> {
     await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
     await createIndexes(db)
 
-    // Production's metricSnapshots is a plain collection: an insert made it
-    // before anything created it as time-series.
+    // Production's metricSnapshots is a plain collection. This insert makes one:
+    // nothing has created it as time-series here.
     const plain = client.db(PLAIN_SNAPSHOTS_DB)
     await plain.collection(METRIC_SNAPSHOTS_COLLECTION).insertOne({
       capturedAt: new Date(0),

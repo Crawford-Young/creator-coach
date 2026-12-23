@@ -15,6 +15,10 @@ if (fault === 'close') {
   Collection.prototype.dropIndex = async () => {
     throw new Error(MESSAGE)
   }
+} else if (fault === 'notfound') {
+  MongoClient.prototype.connect = async () => {
+    throw Object.assign(new Error(MESSAGE), { code: 'ENOTFOUND' })
+  }
 } else if (fault === 'hang') {
   Collection.prototype.createIndex = () => new Promise(() => {})
 } else if (fault === 'kill') {
