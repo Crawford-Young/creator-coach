@@ -115,6 +115,9 @@ export function createClient(uri: string): MongoClient {
     serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS,
     connectTimeoutMS: CONNECT_TIMEOUT_MS,
     maxIdleTimeMS: MAX_IDLE_TIME_MS,
+    // Whatever the address says: a secondary can lag, and sign-in would take a
+    // user made a moment ago for one that is gone (src/lib/auth-adapter.ts).
+    readPreference: 'primary',
     mongodbLogComponentSeverities: { serverSelection: 'debug' },
     mongodbLogPath: laterFailures,
   })

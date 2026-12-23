@@ -197,6 +197,12 @@ it('drops idle sockets, and sets no limit on a slow query', () => {
   })
 })
 
+it('reads from the primary, whatever the address says', () => {
+  const client = open('mongodb://db.invalid/?readPreference=nearest')
+
+  expect(client.readPreference.mode).toBe('primary')
+})
+
 describe('connection pool on Vercel', () => {
   const REQUEST_CONTEXT = Symbol.for('@vercel/request-context')
 

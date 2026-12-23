@@ -142,6 +142,19 @@ describe('signInAdapter linking an account', () => {
     expect(await rowsOf(link)).toMatchObject([{ userId: new ObjectId(id) }])
   })
 
+  it('leaves the row with its owner when the owner cannot be read', async () => {
+    const winner = await signIn.createUser!(newUser())
+    const link = newLink(winner.id)
+    await signIn.linkAccount!(link)
+    const error = new Error('connection lost')
+    const failing = signInAdapter({ ...base, getUser: () => Promise.reject(error) })
+    const loser = await failing.createUser!(newUser())
+
+    await expect(failing.linkAccount!({ ...link, userId: loser.id })).rejects.toBe(error)
+
+    expect(await rowsOf(link)).toMatchObject([{ userId: new ObjectId(winner.id) }])
+  })
+
   it.each([
     ['a duplicate key on another index', serverError(11000, { _id: 1 })],
     ['another server error', serverError(13, ACCOUNT_KEY)],
