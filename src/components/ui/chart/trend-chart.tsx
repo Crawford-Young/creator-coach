@@ -37,7 +37,7 @@ const X_LABEL_GAP = 20
 const LEGEND_MIN_SERIES = 2
 
 const GAP_LABEL = '—'
-const ONE_DAY_NOTE = 'One day so far. The line starts with the next.'
+const ONE_DAY_NOTE = 'One day of readings in this range. A line needs two in a row.'
 
 interface DayStyle {
   /** How a tick names its day. */
@@ -274,7 +274,7 @@ export function TrendChart(props: TrendChartProps): React.JSX.Element {
   const active = activeIndex === -1 ? null : track[activeIndex]
   const readings = active === null ? [] : readingsAt(props.series, active.t)
   const lastIndex = track.length - 1
-  // Everyone's first day: a dot and no line yet, so the chart says why.
+  // Only one day in the days passed in has a reading: dots and no line, so the chart says why.
   const oneDay = track.length === 1
   const sliderIndex = active === null ? lastIndex : activeIndex
   const sliderDay = track[sliderIndex].t
