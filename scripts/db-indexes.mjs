@@ -27,6 +27,7 @@ const NOTHING_TO_DROP_CODES = [27, 26]
 const NAMESPACE_EXISTS_CODE = 48
 const MS_PER_SECOND = 1_000
 const DEFAULT_TIME_LIMIT_MS = 600_000
+const CONNECTING = 'connecting'
 const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
@@ -108,14 +109,21 @@ if (!uri) {
 }
 
 // The driver waits forever on a server that accepts a command and never answers.
+// Once connected that is no outage: the usual cause is an index build that is
+// slow, or waits for a replica set member that is down.
 setTimeout(() => {
   const seconds = Math.round(timeLimitMs / MS_PER_SECOND)
-  console.error(`Failed to update indexes while ${step}: no answer within ${seconds} s`)
-  process.exit(UNREACHABLE_EXIT_CODE)
+  const isConnecting = step === CONNECTING
+  const reason = isConnecting
+    ? `no answer within ${seconds} s`
+    : `not finished within ${seconds} s. The database answered, so it may still be working on it; ` +
+      'a later run finds it done'
+  console.error(`Failed to update indexes while ${step}: ${reason}`)
+  process.exit(isConnecting ? UNREACHABLE_EXIT_CODE : 1)
 }, timeLimitMs).unref()
 
 try {
-  step = 'connecting'
+  step = CONNECTING
   const client = new MongoClient(uri)
   client.on('serverHeartbeatSucceeded', ({ connectionId }) => answered.add(connectionId))
   await client.connect()

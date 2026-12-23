@@ -28,11 +28,16 @@ const TIME_LIMIT_MS = 115_000
 async function updateIndexes() {
   const deadline = Date.now() + (Number(process.argv[2]) || TIME_LIMIT_MS)
   for (let attempt = 1; ; attempt += 1) {
-    const { status, stderr } = spawnSync(
+    const { status, signal, error, stderr } = spawnSync(
       process.execPath,
       [INDEX_SCRIPT, String(deadline - Date.now())],
       { stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' },
     )
+    if (status === null) {
+      const { code } = /** @type {{ code?: unknown }} */ (error ?? {})
+      console.error(`Failed to update indexes: the script was stopped by ${signal ?? code}`)
+      return 1
+    }
     if (status !== UNREACHABLE_EXIT_CODE) {
       process.stderr.write(stderr)
       return status === 0 ? 0 : 1

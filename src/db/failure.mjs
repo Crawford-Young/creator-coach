@@ -88,7 +88,8 @@ export function isUnreachable(error, answered = new Set()) {
 /**
  * What went wrong, without the driver's message: that can name the hosts, or
  * hold the stored values that break a unique index. The codes of the errors
- * behind it follow in brackets.
+ * behind it follow in brackets, or, when no server gave one, what the driver
+ * took the servers for: that tells a silent server from a missing primary.
  *
  * @param {unknown} error
  * @returns {string}
@@ -98,6 +99,10 @@ export function describeError(error) {
   const { codeName } = /** @type {{ codeName?: unknown }} */ (error)
   const causes = new Set(causesOf(error).map(codeOf))
   causes.delete(undefined)
+  if (causes.size === 0 && error instanceof MongoServerSelectionError && error.reason) {
+    causes.add(error.reason.type)
+    for (const { type } of error.reason.servers.values()) causes.add(type)
+  }
   return [error.name, codeOf(error), codeName, causes.size > 0 && `(${[...causes].join(', ')})`]
     .filter((part) => part !== undefined && part !== false)
     .join(' ')

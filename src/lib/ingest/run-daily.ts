@@ -12,6 +12,10 @@ import { env } from '@/env'
 
 export const RECENT_ITEMS_SYNC_LIMIT = 50
 
+// An index build waits for as long as a replica set member is down. The ingest
+// must not wait with it, or the platform stops the whole run.
+export const INDEX_STEP_LIMIT_MS = 60_000
+
 const ACTIVE_STATUS = 'active'
 const BEARER_PREFIX = 'Bearer '
 const AUTHORIZATION_HEADER = 'authorization'
@@ -110,15 +114,31 @@ async function ingestAccount(
   await connector.syncMetrics(account, items)
 }
 
+class IndexStepTimeoutError extends Error {
+  override readonly name = 'IndexStepTimeoutError'
+}
+
+async function ensureIndexesInTime(): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new IndexStepTimeoutError()), INDEX_STEP_LIMIT_MS)
+  })
+  try {
+    await Promise.race([ensureIndexes(), limit])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Creates the indexes a deploy could not (scripts/deploy-indexes.mjs goes on
- * without them when the database is unreachable). A failure never stops the
- * ingest. The report holds names and codes only: the driver's own error carries
+ * without them when the database is unreachable). A failure or a slow build never
+ * stops the ingest; a build goes on in the database. The report holds names and codes only: the driver's own error carries
  * hosts and stored values.
  */
 async function updateIndexes(): Promise<IndexStepResult> {
   try {
-    await ensureIndexes()
+    await ensureIndexesInTime()
     return { step: 'indexes', ok: true }
   } catch (error) {
     reportError(new Error(`Database indexes not updated: ${describeError(error)}`))

@@ -186,14 +186,13 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   it.each([
     ['refuses the connection', async () => UNREACHABLE_URI, 'ECONNREFUSED'],
     ['refuses the TLS handshake', refusingServer, 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'],
-    ['never answers', () => silentServer(FAST_SELECTION), ''],
+    ['never answers', () => silentServer(FAST_SELECTION), 'Unknown'],
   ])('exits with the unreachable code when the server %s', async (_, address, cause) => {
     const { code, output } = await run(SCRIPT, { MONGODB_URI: await address() })
 
     expect(code).toBe(UNREACHABLE_EXIT_CODE)
     expect(output).toContain(
-      'Failed to update indexes while connecting: MongoServerSelectionError' +
-        (cause && ` (${cause})`),
+      'Failed to update indexes while connecting: MongoServerSelectionError' + ` (${cause})`,
     )
     expect(output).not.toMatch(SECRETS)
   })
@@ -203,6 +202,19 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
 
     expect(code).toBe(UNREACHABLE_EXIT_CODE)
     expect(output).toBe('Failed to update indexes while connecting: no answer within 1 s\n')
+  })
+
+  it('does not call a database that answers unreachable when an index build outlasts the limit', async () => {
+    const { code, output } = await run(
+      SCRIPT,
+      { NODE_OPTIONS: `--import=${FAULTS}`, DRIVER_FAULT: 'hang' },
+      '3000',
+    )
+
+    expect(code).toBe(1)
+    expect(output).toContain(
+      'while building indexes, before the first one: not finished within 3 s. The database answered',
+    )
   })
 
   it('stops at a metricSnapshots that is not a time-series collection', async () => {
@@ -319,6 +331,21 @@ describe('scripts/deploy-indexes.mjs', () => {
       expect(output).not.toMatch(SECRETS)
     }
 
+    it.each([
+      ['an index build that outlasts the limit', 'hang', 'not finished within 3 s'],
+      ['a script that is killed', 'kill', 'the script was stopped by SIGKILL'],
+    ])('%s', async (_, fault, reason) => {
+      const { code, output } = await run(
+        DEPLOY_SCRIPT,
+        { VERCEL_ENV: 'production', NODE_OPTIONS: `--import=${FAULTS}`, DRIVER_FAULT: fault },
+        '3000',
+      )
+
+      expect(code).toBe(1)
+      expect(output).toContain(reason)
+      expect(output).not.toMatch(/Attempt|Warning/)
+    })
+
     it('no database address', () => expectFailedBuild('', 'MONGODB_URI is not set'))
 
     it('a plain metricSnapshots', async () => {
@@ -337,7 +364,11 @@ describe('scripts/deploy-indexes.mjs', () => {
       ['an unknown value', 'tls=maybe', 'MongoParseError'],
       ['the wrong server type', 'loadBalanced=true', 'MongoCompatibilityError'],
       // The server answers, but the driver may not use it: not an outage.
-      ['a wrong replica set', `replicaSet=other&${FAST_SELECTION}`, 'MongoServerSelectionError'],
+      [
+        'a wrong replica set',
+        `replicaSet=other&${FAST_SELECTION}`,
+        'MongoServerSelectionError (ReplicaSetNoPrimary)',
+      ],
     ])('an option with %s', async (_, options, reason) => {
       await expectFailedBuild(`${process.env.MONGODB_URI}?${options}`, `connecting: ${reason}`)
     })

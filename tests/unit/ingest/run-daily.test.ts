@@ -39,6 +39,7 @@ import {
   runDailyIngest,
   isAuthorizedCronRequest,
   RECENT_ITEMS_SYNC_LIMIT,
+  INDEX_STEP_LIMIT_MS,
 } from '@/lib/ingest/run-daily'
 import { GET as dailyIngestGET } from '@/app/api/cron/daily-ingest/route'
 
@@ -335,25 +336,45 @@ describe('runDailyIngest, the index step', () => {
   it('builds the indexes before the first account, and says so in the summary', async () => {
     const account = await seedAccount({ platform: 'twitch' })
     vi.mocked(ensureIndexes).mockClear()
-    let finished = false
-    vi.mocked(ensureIndexes).mockImplementationOnce(async () => {
-      await new Promise((resolve) => setImmediate(resolve))
-      finished = true
-    })
-    const finishedAtSync: boolean[] = []
-    vi.mocked(twitchConnector.syncChannel).mockImplementation(async () => {
-      finishedAtSync.push(finished)
-    })
+    let finish = (): void => {}
+    vi.mocked(ensureIndexes).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    )
 
-    const summary = await runDailyIngest()
+    const pending = runDailyIngest()
+    // Longer than reading the accounts takes.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const syncsBefore = vi.mocked(twitchConnector.syncChannel).mock.calls.length
+    finish()
+    const summary = await pending
 
     expect(ensureIndexes).toHaveBeenCalledOnce()
-    expect(finishedAtSync).not.toContain(false)
+    expect(syncsBefore).toBe(0)
     expect(twitchConnector.syncChannel).toHaveBeenCalledWith(
       expect.objectContaining({ _id: account._id }),
     )
     expect(summary[0]).toEqual({ step: 'indexes', ok: true })
     expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('stops waiting for an index build that does not finish, and still ingests', async () => {
+    await seedAccount({ platform: 'twitch' })
+    vi.mocked(ensureIndexes).mockReturnValueOnce(new Promise(() => {}))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pending = runDailyIngest()
+      await vi.advanceTimersByTimeAsync(INDEX_STEP_LIMIT_MS)
+      vi.useRealTimers()
+      const summary = await pending
+
+      expect(summary[0]).toEqual({ step: 'indexes', ok: false, error: 'internal_error' })
+      expect(summary).toContainEqual({ platform: 'twitch', ok: true })
+      expect(vi.mocked(reportError).mock.calls).toEqual([
+        [new Error('Database indexes not updated: IndexStepTimeoutError')],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports a failure by name and code only, shows a closed code, and still ingests', async () => {
