@@ -133,13 +133,14 @@ export async function seedPlatformAccount(
   platform: 'twitch' | 'youtube',
   handle: string,
   status: PlatformAccountStatus = 'active',
+  externalId = `${platform}-${randomUUID()}`,
 ): Promise<void> {
   const database = await db()
   await database.collection('platformAccounts').insertOne({
     _id: new ObjectId(),
     creatorId,
     platform,
-    externalId: `${platform}-${randomUUID()}`,
+    externalId,
     handle,
     accessToken: PLACEHOLDER_TOKEN,
     scopes: [],

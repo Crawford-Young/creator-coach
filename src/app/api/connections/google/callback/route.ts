@@ -1,11 +1,18 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import {
+  ChannelTakenError,
   DifferentChannelError,
   handleGoogleCallback,
   GOOGLE_STATE_COOKIE,
 } from '@/lib/connections/google-link'
 import { logger } from '@/lib/logger'
+
+function linkErrorCode(error: unknown): string {
+  if (error instanceof DifferentChannelError) return 'different_channel'
+  if (error instanceof ChannelTakenError) return 'channel_taken'
+  return '1'
+}
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   let creatorId: string
@@ -30,8 +37,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',
     )
-    const linkError = error instanceof DifferentChannelError ? 'different_channel' : '1'
-    const response = NextResponse.redirect(new URL(`/?googleLinkError=${linkError}`, request.url))
+    const response = NextResponse.redirect(
+      new URL(`/?googleLinkError=${linkErrorCode(error)}`, request.url),
+    )
     response.cookies.delete(GOOGLE_STATE_COOKIE)
     return response
   }

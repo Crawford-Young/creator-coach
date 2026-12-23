@@ -22,3 +22,8 @@ export const Failed: Story = {
 export const DifferentChannel: Story = {
   render: () => <YouTubeLinkError code="different_channel" />,
 }
+
+/** Someone else already connected this channel. */
+export const ChannelTaken: Story = {
+  render: () => <YouTubeLinkError code="channel_taken" />,
+}

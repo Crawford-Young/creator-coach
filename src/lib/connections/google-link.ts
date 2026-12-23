@@ -72,6 +72,13 @@ export class DifferentChannelError extends Error {
   }
 }
 
+export class ChannelTakenError extends Error {
+  constructor(message = 'Another creator already linked this YouTube channel') {
+    super(message)
+    this.name = 'ChannelTakenError'
+  }
+}
+
 export function generateState(): string {
   return randomBytes(STATE_BYTES).toString('hex')
 }
@@ -113,6 +120,24 @@ export interface HandleGoogleCallbackParams {
   state: string
   stateCookie: string
   creatorId: string
+}
+
+/**
+ * True when a first connection would give two creators the same channel. A
+ * creator with a YouTube row is never refused here: linkPlatformAccount
+ * renews that row or refuses another channel. Two first connections in the
+ * same instant can both pass; no unique index backs this check.
+ */
+async function isTakenByAnotherCreator(creatorId: string, channelId: string): Promise<boolean> {
+  const { platformAccounts } = collections()
+  const own = await platformAccounts.findOne({ creatorId, platform: YOUTUBE_PLATFORM })
+  if (own) return false
+  const other = await platformAccounts.findOne({
+    platform: YOUTUBE_PLATFORM,
+    externalId: channelId,
+    creatorId: { $ne: creatorId },
+  })
+  return other !== null
 }
 
 async function backfillHistory(account: PlatformAccountDoc): Promise<void> {
@@ -188,6 +213,8 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
     logger.warn({ creatorId }, 'handleGoogleCallback: no channel for linked account')
     throw new ChannelLookupError()
   }
+
+  if (await isTakenByAnotherCreator(creatorId, channel.id)) throw new ChannelTakenError()
 
   // Falsy checks (not `!== undefined`): a stored-then-reread BSON field can
   // read back as null, and encryptToken(null) throws — same rationale as

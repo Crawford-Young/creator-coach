@@ -14,6 +14,7 @@ vi.mock('@/lib/connections/google-link', async (importActual) => ({
 import { GET } from '@/app/api/connections/google/callback/route'
 import {
   ChannelLookupError,
+  ChannelTakenError,
   DifferentChannelError,
   handleGoogleCallback,
   ScopeDeniedError,
@@ -37,6 +38,11 @@ describe('google callback failures', () => {
   it('names a different channel in the redirect', async () => {
     const target = await redirectAfter(new DifferentChannelError())
     expect(target.searchParams.get('googleLinkError')).toBe('different_channel')
+  })
+
+  it('names a channel that someone else connected in the redirect', async () => {
+    const target = await redirectAfter(new ChannelTakenError())
+    expect(target.searchParams.get('googleLinkError')).toBe('channel_taken')
   })
 
   it.each([

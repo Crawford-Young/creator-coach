@@ -13,7 +13,19 @@ const GOOGLE_LINK_PATH = '/api/connections/google/start'
 
 /** Set on the redirect back to the dashboard when the Google callback could not link. */
 export const GOOGLE_LINK_ERROR_PARAM = 'googleLinkError'
-const DIFFERENT_CHANNEL = 'different_channel'
+
+const LINK_ERRORS = new Map([
+  [
+    'different_channel',
+    'That Google account has a different YouTube channel from the one connected here, so nothing changed. Try again with the Google account that owns the connected channel.',
+  ],
+  [
+    'channel_taken',
+    'That YouTube channel is already connected to another Creator Coach account, so nothing changed. Sign in with that account to see its numbers, or connect a different channel.',
+  ],
+])
+const OTHER_LINK_ERROR =
+  "YouTube didn't connect. Try again with the Google account that owns your channel, and allow everything Google asks for."
 
 interface YouTubeLinkButtonProps {
   readonly children: string
@@ -38,8 +50,9 @@ export function ConnectYouTubeCard(): React.JSX.Element {
       <CardHeader className="flex flex-col gap-2">
         <CardTitle>Add your YouTube channel</CardTitle>
         <CardDescription>
-          Watch time shows up first; subscribers and views follow with the next daily update.
-          Creator Coach can read your channel, videos and stats, but can&apos;t change them.
+          See your YouTube numbers here too: watch time first, then subscribers and views with the
+          next daily update. Creator Coach can read your channel, videos and stats, but can&apos;t
+          change them.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -59,11 +72,7 @@ export function YouTubeLinkError({ code }: YouTubeLinkErrorProps): React.JSX.Ele
   if (code === null) return null
   return (
     <Alert variant="warning">
-      <AlertDescription>
-        {code === DIFFERENT_CHANNEL
-          ? 'That Google account has a different YouTube channel from the one connected here, so nothing changed. Try again with the Google account that owns the connected channel.'
-          : "YouTube didn't connect. Try again with the Google account that owns your channel, and allow everything Google asks for."}
-      </AlertDescription>
+      <AlertDescription>{LINK_ERRORS.get(code) ?? OTHER_LINK_ERROR}</AlertDescription>
     </Alert>
   )
 }

@@ -30,8 +30,9 @@ async function seedTwitchCreator(context: BrowserContext): Promise<string> {
 
 /**
  * Plays Google's consent page: takes our redirect to Google and sends the browser straight
- * back with `answer`: a code, or an error with no code on Cancel. It answers the start route rather than Google's address, because
- * Playwright doesn't route a request that follows a redirect.
+ * back with `answer`: a code, or an error with no code on Cancel. It answers the start route
+ * rather than Google's address, because Playwright doesn't route a request that follows a
+ * redirect.
  */
 async function answerConsent(page: Page, answer: Readonly<Record<string, string>>): Promise<void> {
   await page.route(START_ROUTE, async (route) => {
@@ -107,6 +108,27 @@ for (const [reason, answer] of FAILED_TRIES) {
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
   })
 }
+
+test('refuses a channel that another account connected, without saying whose', async ({
+  page,
+  context,
+}) => {
+  const other = await seedSession()
+  const otherCreatorId = await seedCreator(other.userId)
+  await seedPlatformAccount(otherCreatorId, 'youtube', 'Someone Else', 'active', 'e2e-channel')
+  const creatorId = await seedTwitchCreator(context)
+  await answerConsent(page, { code: 'granted' })
+
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Connect YouTube' }).click()
+
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'already connected to another Creator Coach account',
+  )
+  await expect(page.getByText('Someone Else')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+  expect(await findYouTubeAccount(creatorId)).toBeNull()
+})
 
 test('asks for a sign-in when the session has run out', async ({ page, context }) => {
   await seedTwitchCreator(context)
