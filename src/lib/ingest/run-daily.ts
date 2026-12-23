@@ -13,6 +13,7 @@ import { twitchConnector } from '@/lib/connectors/twitch'
 import { youtubeConnector } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import type { PlatformConnector } from '@/lib/connectors/types'
+import { checkRaidSubscriptions } from '@/lib/eventsub/subscriptions'
 import { logger } from '@/lib/logger'
 import { classifyIngestError, type IngestErrorCode } from '@/lib/ingest/error-code'
 import { env } from '@/env'
@@ -29,6 +30,8 @@ const AUTHORIZATION_HEADER = 'authorization'
 
 export interface AccountIngestResult {
   platform: Platform
+  /** Set on rows that are not the account's own ingest. */
+  task?: 'raid_subscription'
   ok: boolean
   error?: IngestErrorCode
 }
@@ -165,6 +168,9 @@ async function updateIndexes(): Promise<IndexStepResult> {
 
 export async function runDailyIngest(): Promise<DailyIngestSummary> {
   const indexes = await updateIndexes()
+  // Before the accounts, so slow or failing syncs cannot use up the run first. Never rejects.
+  const raidSubscriptions = await checkRaidSubscriptions()
+
   const { platformAccounts } = collections()
   const accounts = await platformAccounts.find({ status: ACTIVE_STATUS }).toArray()
 
@@ -180,5 +186,5 @@ export async function runDailyIngest(): Promise<DailyIngestSummary> {
     },
     'runDailyIngest: account sync failed',
   )
-  return [indexes, ...accountResults]
+  return [indexes, ...raidSubscriptions, ...accountResults]
 }

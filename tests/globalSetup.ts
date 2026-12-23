@@ -1,7 +1,7 @@
 import { resolve } from 'path'
 import { MongoClient } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
-import { createIndexes, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS } from '@/db/indexes'
+import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
 
 let mongod: MongoMemoryServer | undefined
 
@@ -38,6 +38,12 @@ export async function setup(): Promise<void> {
     }
   }
 
+  // A developer's .env may hold a real key. Tests stub the Claude API and must
+  // never be able to spend it, so blank it (src/env.ts reads '' as unset).
+  process.env.ANTHROPIC_API_KEY = ''
+  // Likewise: a real secret would switch EventSub on for every suite.
+  process.env.EVENTSUB_SECRET = ''
+
   // Start an in-memory MongoDB instance for infrastructure tests that talk
   // to a real database. Overrides any MONGODB_URI/MONGODB_DB loaded above.
   mongod = await MongoMemoryServer.create()
@@ -62,7 +68,9 @@ export async function setup(): Promise<void> {
   const client = new MongoClient(process.env.MONGODB_URI)
   try {
     const db = client.db(process.env.MONGODB_DB)
-    await db.createCollection(METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
+    for (const { name, options } of TIMESERIES_COLLECTIONS) {
+      await db.createCollection(name, options)
+    }
     await createIndexes(db)
   } finally {
     await client.close()

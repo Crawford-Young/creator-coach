@@ -27,11 +27,13 @@ vi.mock('@/lib/connectors/youtube', async (importOriginal) => ({
     syncMetrics: vi.fn(),
   },
 }))
+vi.mock('@/lib/eventsub/subscriptions', () => ({ checkRaidSubscriptions: vi.fn(async () => []) }))
 vi.mock('@/lib/report-error', () => ({
   reportError: vi.fn(),
 }))
 
 import { reportError } from '@/lib/report-error'
+import { checkRaidSubscriptions } from '@/lib/eventsub/subscriptions'
 import { twitchConnector } from '@/lib/connectors/twitch'
 import { youtubeConnector, YoutubeApiError } from '@/lib/connectors/youtube'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
@@ -159,6 +161,20 @@ describe('runDailyIngest', () => {
     expect(twitchConnector.syncChannel).toHaveBeenCalledWith(
       expect.objectContaining({ _id: twitchAccount._id }),
     )
+  })
+
+  it('checks raid subscriptions before any account syncs, and lists those rows after the indexes', async () => {
+    await seedAccount()
+    const row = { platform: 'twitch', task: 'raid_subscription', ok: true } as const
+    vi.mocked(twitchConnector.syncChannel).mockClear()
+    vi.mocked(checkRaidSubscriptions).mockImplementationOnce(async () => {
+      expect(twitchConnector.syncChannel).not.toHaveBeenCalled()
+      return [row]
+    })
+    const summary = await runDailyIngest()
+    expect(twitchConnector.syncChannel).toHaveBeenCalled()
+    expect(summary.length).toBeGreaterThan(2)
+    expect(summary.slice(0, 2)).toEqual([{ step: 'indexes', ok: true }, row])
   })
 
   it('ignores accounts that are not status: active', async () => {

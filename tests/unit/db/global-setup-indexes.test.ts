@@ -11,6 +11,8 @@ const EXPECTED_UNIQUE_INDEXES = [
   { collection: 'personaProfiles', key: { creatorId: 1 } },
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
+  { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
+  { collection: 'incomingRaids', key: { messageId: 1 } },
 ] as const
 
 // The /content read path (issues #73, #82): the item list's creator-scoped,
@@ -18,6 +20,9 @@ const EXPECTED_UNIQUE_INDEXES = [
 // one is a plain secondary index — that collection takes no unique index.
 const EXPECTED_NON_UNIQUE_INDEXES = [
   { collection: 'contentItems', key: { creatorId: 1, publishedAt: -1, _id: -1 } },
+  { collection: 'raidLog', key: { creatorId: 1, startedAt: -1 } },
+  { collection: 'incomingRaids', key: { creatorId: 1, receivedAt: -1 } },
+  { collection: 'channelSightings', key: { 'meta.creatorId': 1, seenAt: -1 } },
   {
     collection: 'metricSnapshots',
     key: {
@@ -41,6 +46,16 @@ describe('globalSetup non-unique indexes', () => {
       expect(found?.unique).toBeUndefined()
     },
   )
+})
+
+describe('globalSetup time-series collections', () => {
+  it.each([
+    { name: 'metricSnapshots', timeField: 'capturedAt' },
+    { name: 'channelSightings', timeField: 'seenAt' },
+  ])('pre-creates $name as time-series on $timeField', async ({ name, timeField }) => {
+    const [found] = await getDb().listCollections({ name }, { nameOnly: false }).toArray()
+    expect(found?.options?.timeseries).toMatchObject({ timeField, metaField: 'meta' })
+  })
 })
 
 describe('globalSetup unique indexes', () => {

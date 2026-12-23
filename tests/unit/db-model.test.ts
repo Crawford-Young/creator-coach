@@ -53,6 +53,18 @@ describe('W1 stats data model', () => {
     }
   })
 
+  it('ensureTimeseries throws when a collection already exists plain', async () => {
+    const plain = [{ name: 'channelSightings', type: 'collection' }]
+    const spy = vi
+      .spyOn(Db.prototype, 'listCollections')
+      .mockReturnValueOnce({ toArray: async () => plain } as never)
+    try {
+      await expect(ensureTimeseries()).rejects.toThrow(/^channelSightings: not a time-series/)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('rejects a duplicate (creatorId, platform) platformAccounts insert', async () => {
     await ensureIndexes()
     const { platformAccounts } = collections()

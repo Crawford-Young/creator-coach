@@ -21,6 +21,11 @@ export type IngestErrorCode =
   | 'envelope_invalid'
   | 'internal_error'
 
+/** What a request cut off by `AbortSignal.timeout` throws: the provider didn't answer in time. */
+function isTimeout(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'TimeoutError'
+}
+
 export function classifyIngestError(error: unknown): IngestErrorCode {
   if (error instanceof ReauthRequiredError) return 'reauth_required'
   if (error instanceof TwitchValidationError) return 'refresh_failed'
@@ -28,7 +33,7 @@ export function classifyIngestError(error: unknown): IngestErrorCode {
   if (error instanceof YoutubeApiError || error instanceof YoutubeBackfillError) {
     return error.status === undefined ? 'envelope_invalid' : 'api_error'
   }
-  if (error instanceof TwitchApiError) return 'api_error'
+  if (error instanceof TwitchApiError || isTimeout(error)) return 'api_error'
   if (error instanceof ZodError) return 'envelope_invalid'
   return 'internal_error'
 }

@@ -13,11 +13,11 @@
 
 import { MongoClient, MongoServerError } from 'mongodb'
 import {
+  assertTimeseriesCollections,
   createIndexes,
   DEFAULT_DB_NAME,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
   SUPERSEDED_INDEXES,
+  TIMESERIES_COLLECTIONS,
 } from '../src/db/index-specs.mjs'
 import { describeError, isUnreachable, UNREACHABLE_EXIT_CODE } from '../src/db/failure.mjs'
 
@@ -31,8 +31,8 @@ const CONNECTING = 'connecting'
 const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 
 /**
- * Creates a time-series collection unless it is there. It creates first and
- * looks second, so two runs at once cannot both find it missing and one fail.
+ * Creates a time-series collection unless it is there. It never looks first, so
+ * two runs at once cannot both find it missing and one fail.
  *
  * @param {import('mongodb').Db} db
  * @param {string} name
@@ -44,11 +44,6 @@ async function createTimeseries(db, name, options) {
     await db.createCollection(name, options)
   } catch (error) {
     if (!(error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_CODE)) throw error
-  }
-  const [collection] = await db.listCollections({ name }).toArray()
-  if (collection?.type !== 'timeseries') {
-    step = `checking that ${name} is a time-series collection`
-    throw new Error('plain collection')
   }
 }
 
@@ -130,11 +125,22 @@ try {
   step = 'opening the database'
   const db = client.db(dbName)
 
+  step = 'checking the time-series collections'
+  // Before any write: a plain collection here needs a person, not a script.
+  await assertTimeseriesCollections(db)
+
   // Before any index: on a missing collection the secondary index would
   // auto-create it plain.
-  step = `creating ${METRIC_SNAPSHOTS_COLLECTION}`
-  await createTimeseries(db, METRIC_SNAPSHOTS_COLLECTION, METRIC_SNAPSHOTS_OPTIONS)
-  console.log(`${METRIC_SNAPSHOTS_COLLECTION} time-series collection ready`)
+  for (const { name, options } of TIMESERIES_COLLECTIONS) {
+    step = `creating ${name}`
+    await createTimeseries(db, name, options)
+  }
+  step = 'checking the time-series collections again'
+  // An insert since the first check may have created one plain.
+  await assertTimeseriesCollections(db)
+  for (const { name } of TIMESERIES_COLLECTIONS) {
+    console.log(`${name} time-series collection ready`)
+  }
 
   step = 'building indexes, before the first one'
   await createIndexes(db, (name) => {

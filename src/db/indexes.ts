@@ -8,8 +8,8 @@ export interface IndexSpec {
 }
 
 export {
+  assertTimeseriesCollections,
   createIndexes,
   DEFAULT_DB_NAME,
-  METRIC_SNAPSHOTS_COLLECTION,
-  METRIC_SNAPSHOTS_OPTIONS,
+  TIMESERIES_COLLECTIONS,
 } from './index-specs.mjs'
