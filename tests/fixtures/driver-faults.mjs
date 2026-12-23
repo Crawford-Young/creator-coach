@@ -15,6 +15,10 @@ if (fault === 'close') {
   Collection.prototype.dropIndex = async () => {
     throw new Error(MESSAGE)
   }
+} else if (fault === 'hang') {
+  Collection.prototype.createIndex = () => new Promise(() => {})
+} else if (fault === 'kill') {
+  if (process.argv[1]?.endsWith('db-indexes.mjs')) process.kill(process.pid, 'SIGKILL')
 } else {
   MongoClient.prototype.connect = async function (...args) {
     const client = await connect.apply(this, args)

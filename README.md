@@ -47,7 +47,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
    pnpm install
    ```
 
-3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Rerun after an index is added or changed, on production too: until then `/content` does a blocking sort (slower, not broken). It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
+3. Create the indexes and the `metricSnapshots` time-series collection (once per database). Production deploys on Vercel do this themselves before `next build`, and a failure stops the deploy. If the database cannot be reached, the deploy goes on after 3 attempts with a warning in the build log, and the next daily ingest creates the missing indexes. On any other database, rerun after an index is added or changed: until then `/content` does a blocking sort (slower, not broken). It also drops the indexes a newer one replaced (`SUPERSEDED_INDEXES`); a rerun with nothing to do is harmless:
 
    ```bash
    just db-indexes
@@ -71,7 +71,7 @@ AI-powered creator coaching companion — multi-tenant Next.js application.
 | `just storybook`             | Storybook dev server                                                                                                                                                                               |
 | `just storybook-build`       | Static Storybook build; CI gate                                                                                                                                                                    |
 | `just check`                 | Run all checks (lint, typecheck, test, build-check, e2e)                                                                                                                                           |
-| `just db-indexes`            | Create MongoDB indexes, drop superseded ones (reads `.env`)                                                                                                                                        |
+| `just db-indexes`            | Create MongoDB indexes, drop superseded ones (reads `.env`); production deploys do it themselves                                                                                                   |
 | `just migrate-youtube-types` | One-off: type existing YouTube broadcasts as `vod` and non-broadcast uploads of 1-180s as `short`; run after deploying AND one completed daily ingest (reads `.env`). Alias: `just migrate-shorts` |
 
 ## Dashboard (W2)
@@ -93,7 +93,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 
 ### Cron / live-poll ops
 
-- **Daily ingest** — Vercel cron (`vercel.json`) hits `GET /api/cron/daily-ingest` at 06:00 UTC: every active account gets `syncChannel` + `syncContent` + `syncMetrics` (50 newest items). Accounts are isolated — one failure never blocks siblings; the route returns a per-account summary. A failure appears there only as an `IngestErrorCode` (`reauth_required`, `refresh_failed`, `rate_limited`, `api_error`, `envelope_invalid`, `internal_error`), never as a raw error message.
+- **Daily ingest** — Vercel cron (`vercel.json`) hits `GET /api/cron/daily-ingest` at 06:00 UTC. It first creates missing indexes (a failure is reported and does not stop the ingest); then every active account gets `syncChannel` + `syncContent` + `syncMetrics` (50 newest items). Accounts are isolated — one failure never blocks siblings; the route returns one row for the index step (`{ "step": "indexes", "ok": true }`), then one per account. A failure appears there only as an `IngestErrorCode` (`reauth_required`, `refresh_failed`, `rate_limited`, `api_error`, `envelope_invalid`, `internal_error`), never as a raw error message.
 - **Live poll** — `GET /api/cron/live-poll`: Twitch accounts get a `checkLive` CCV snapshot while streaming. Currently has **no scheduler** — the GitHub Actions workflow that curled it every 10 minutes was removed 2026-08-21 (it had never run successfully: the `APP_URL` repo variable was never set, so every scheduled run failed before reaching the app). Trigger manually with `curl -H "Authorization: Bearer $CRON_SECRET" <app-url>/api/cron/live-poll`; the dashboard LIVE badge stays dormant until a scheduler is reinstated.
 - Both routes require `Authorization: Bearer <CRON_SECRET>` (constant-time compare) and 401 otherwise.
 

@@ -1,6 +1,7 @@
 import { attachDatabasePool } from '@vercel/functions/db-connections'
 import { MongoClient, MongoServerSelectionError, type TopologyDescription } from 'mongodb'
 import { logger } from '@/lib/logger'
+import { NETWORK_CODES } from './failure.mjs'
 
 const SERVER_SELECTION_TIMEOUT_MS = 5_000
 const CONNECT_TIMEOUT_MS = 5_000
@@ -8,18 +9,6 @@ const CONNECT_TIMEOUT_MS = 5_000
 // dropped at checkout instead of being written to.
 const MAX_IDLE_TIME_MS = 5_000
 
-const NETWORK_CODES = [
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  // A failed SRV or TXT lookup
-  'ESERVFAIL',
-  'ETIMEOUT',
-  'ETIMEDOUT',
-  'ECONNREFUSED',
-  'ECONNRESET',
-  // How Atlas turns away an address that is not on its access list
-  'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR',
-]
 // The driver's own log message
 const SELECTION_FAILED = 'Server selection failed'
 const AUTH_FAILED = 'authentication failed'

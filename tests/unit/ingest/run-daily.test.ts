@@ -1,11 +1,15 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ObjectId } from 'mongodb'
-import { collections, type ContentItemDoc, type PlatformAccountDoc } from '@/db'
+import { MongoServerError, ObjectId } from 'mongodb'
+import { collections, ensureIndexes, type ContentItemDoc, type PlatformAccountDoc } from '@/db'
 import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 import { env } from '@/env'
 
+vi.mock('@/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/db')>()
+  return { ...actual, ensureIndexes: vi.fn(actual.ensureIndexes) }
+})
 vi.mock('@/lib/connectors/twitch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/connectors/twitch')>()),
   twitchConnector: {
@@ -35,6 +39,7 @@ import {
   runDailyIngest,
   isAuthorizedCronRequest,
   RECENT_ITEMS_SYNC_LIMIT,
+  INDEX_STEP_LIMIT_MS,
 } from '@/lib/ingest/run-daily'
 import { GET as dailyIngestGET } from '@/app/api/cron/daily-ingest/route'
 
@@ -150,7 +155,7 @@ describe('runDailyIngest', () => {
     // 'tiktok' appears in no other test file's fixtures (grepped) and has
     // no CONNECTORS entry — its absence here is a reliable signal
     // regardless of shared-DB noise from other platforms.
-    expect(summary.some((row) => row.platform === 'tiktok')).toBe(false)
+    expect(summary.some((row) => 'platform' in row && row.platform === 'tiktok')).toBe(false)
     expect(twitchConnector.syncChannel).toHaveBeenCalledWith(
       expect.objectContaining({ _id: twitchAccount._id }),
     )
@@ -324,6 +329,80 @@ describe('runDailyIngest', () => {
         passedItems[i]!.publishedAt.getTime(),
       )
     }
+  })
+})
+
+describe('runDailyIngest, the index step', () => {
+  it('builds the indexes before the first account, and says so in the summary', async () => {
+    const account = await seedAccount({ platform: 'twitch' })
+    vi.mocked(ensureIndexes).mockClear()
+    let finish = (): void => {}
+    vi.mocked(ensureIndexes).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    )
+
+    const pending = runDailyIngest()
+    // Longer than reading the accounts takes.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const syncsBefore = vi.mocked(twitchConnector.syncChannel).mock.calls.length
+    finish()
+    const summary = await pending
+
+    expect(ensureIndexes).toHaveBeenCalledOnce()
+    expect(syncsBefore).toBe(0)
+    expect(twitchConnector.syncChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: account._id }),
+    )
+    expect(summary[0]).toEqual({ step: 'indexes', ok: true })
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('stops waiting for an index build that does not finish, and still ingests', async () => {
+    await seedAccount({ platform: 'twitch' })
+    vi.mocked(ensureIndexes).mockReturnValueOnce(new Promise(() => {}))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pending = runDailyIngest()
+      await vi.advanceTimersByTimeAsync(INDEX_STEP_LIMIT_MS)
+      vi.useRealTimers()
+      const summary = await pending
+
+      expect(summary[0]).toEqual({ step: 'indexes', ok: false, error: 'internal_error' })
+      expect(summary).toContainEqual({ platform: 'twitch', ok: true })
+      expect(vi.mocked(reportError).mock.calls).toEqual([
+        [new Error('Database indexes not updated: IndexStepTimeoutError')],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a failure by name and code only, shows a closed code, and still ingests', async () => {
+    const account = await seedAccount({ platform: 'twitch' })
+    const stored = 'E11000 duplicate key { userId: "private-user-id" } at db.example'
+    vi.mocked(ensureIndexes).mockRejectedValueOnce(
+      new MongoServerError({ message: stored, code: 11000, codeName: 'DuplicateKey' }),
+    )
+
+    const response = await dailyIngestGET(
+      new Request('http://localhost/api/cron/daily-ingest', {
+        headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+      }),
+    )
+
+    const body = (await response.json()) as unknown[]
+    expect(response.status).toBe(200)
+    expect(body[0]).toEqual({ step: 'indexes', ok: false, error: 'internal_error' })
+    expect(body).toContainEqual({ platform: 'twitch', ok: true })
+    expect(twitchConnector.syncMetrics).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: account._id }),
+      [],
+    )
+    // The driver's error holds stored values and hosts, and the log is output too.
+    expect(vi.mocked(reportError).mock.calls).toEqual([
+      [new Error('Database indexes not updated: MongoServerError 11000 DuplicateKey')],
+    ])
+    expect(vi.mocked(reportError).mock.calls[0]![0]).not.toHaveProperty('cause')
   })
 })
 

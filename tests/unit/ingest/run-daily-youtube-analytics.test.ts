@@ -128,7 +128,9 @@ describe('runDailyIngest — YouTube analytics isolation (design decision 3)', (
 
     const summary = await runDailyIngest()
 
-    expect(summary.some((row) => row.platform === 'youtube' && row.ok === true)).toBe(true)
+    expect(
+      summary.some((row) => 'platform' in row && row.platform === 'youtube' && row.ok === true),
+    ).toBe(true)
 
     const { metricSnapshots, contentItems } = collections()
 
