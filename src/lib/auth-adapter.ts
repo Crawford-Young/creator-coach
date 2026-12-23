@@ -1,5 +1,5 @@
 import { MongoServerError, ObjectId } from 'mongodb'
-import type { Adapter, AdapterUser } from 'next-auth/adapters'
+import type { Adapter, AdapterSession, AdapterUser } from 'next-auth/adapters'
 import { collections, getDb, type Platform } from '@/db'
 import { logStepFailure, type AuthStep } from '@/lib/auth-log'
 
@@ -152,5 +152,8 @@ export function signInAdapter(base: Required<Adapter>): Adapter {
       ),
     createSession: (session) => logged('create-session', () => base.createSession(session)),
     getSessionAndUser: (token) => logged('load-session', () => base.getSessionAndUser(token)),
+    // The type also allows a promise of nothing; this adapter answers with the session or null.
+    deleteSession: (token) =>
+      logged('end-session', () => base.deleteSession(token) as Promise<AdapterSession | null>),
   }
 }

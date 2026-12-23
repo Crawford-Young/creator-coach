@@ -26,7 +26,7 @@ function newPerson(): FakePerson {
 
 /** Makes one driver method fail as an unreachable server does, on one collection. */
 function breakDatabase(
-  method: 'find' | 'findOne' | 'findOneAndUpdate' | 'insertOne',
+  method: 'find' | 'findOne' | 'findOneAndDelete' | 'findOneAndUpdate' | 'insertOne',
   name: string,
 ): void {
   const real = Collection.prototype[method] as (...args: unknown[]) => unknown
@@ -169,6 +169,22 @@ describe('Twitch sign-in through the real handler', () => {
     expect(await browser.session()).toBeNull()
 
     expect(loggedLines()).toEqual([{ step: 'load-session', errors: ['MongoServerSelectionError'] }])
+  })
+
+  it('logs one end-session line, without the token, when a session cannot be deleted', async () => {
+    fakeTwitch(newPerson())
+    const browser = new Browser()
+    await browser.signIn()
+    const userId = new ObjectId(await browser.userId())
+    const session = await getDb().collection('sessions').findOne({ userId })
+    expect(session?.sessionToken).toEqual(expect.any(String))
+    breakDatabase('findOneAndDelete', 'sessions')
+
+    expect(await browser.signOut()).toBe('/signin')
+
+    expect(loggedLines()).toEqual([{ step: 'end-session', errors: ['MongoServerSelectionError'] }])
+    const output = JSON.stringify(errorLog.mock.calls)
+    for (const secret of [SECRET_URI, session?.sessionToken]) expect(output).not.toContain(secret)
   })
 
   it('keeps the person signed in when the tokens cannot be encrypted', async () => {

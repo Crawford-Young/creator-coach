@@ -28,8 +28,7 @@ const STEP_BY_TYPE: ReadonlyMap<string, AuthStep> = new Map([
   ['OAuthCallbackError', 'oauth-callback'],
   ['OAuthProfileParseError', 'oauth-callback'],
   ['OAuthAccountNotLinked', 'link-account'],
-  ['SignOutError', 'end-session'],
-  // The adapter calls src/lib/auth-adapter.ts does not name: renewing or ending a session.
+  // The adapter call src/lib/auth-adapter.ts does not name: renewing a session.
   ['AdapterError', 'load-session'],
   ['SessionTokenError', 'load-session'],
 ])
