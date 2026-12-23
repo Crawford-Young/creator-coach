@@ -1,3 +1,4 @@
+import { SAVED_DATA_TEXT } from '@/components/raids/raid-text'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { CollabFinder, CollabPick, PickSchedule, ReadyCollabFinder } from '@/lib/collab/finder'
 
@@ -50,7 +51,7 @@ export function emptyText(finder: CollabFinder): string {
     return "No channels to suggest yet. Channels you follow on Twitch show up here after a refresh, unless you set them to Don't suggest."
   }
   if (finder.status === 'unavailable' && finder.cause === 'saved_data') {
-    return 'Could not load your saved data for this page. Refresh to try again.'
+    return SAVED_DATA_TEXT
   }
   return 'Could not load channels from Twitch. Refresh to try again.'
 }

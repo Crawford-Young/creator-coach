@@ -299,6 +299,16 @@ describe('RaidsView states', () => {
     expect(screen.queryByRole('list')).toBeNull()
   })
 
+  it('does not blame Twitch when your saved data could not be read', async () => {
+    await renderView({ finder: { status: 'unavailable', cause: 'saved_data' } })
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Could not load your saved data for this page. Refresh to try again.',
+    )
+    expect(screen.getByRole('status')).not.toHaveTextContent('Twitch')
+    expect(button('Refresh')).toBeInTheDocument()
+  })
+
   it('says Twitch could not be read, and offers a refresh', async () => {
     await renderView({ finder: { status: 'unavailable' } })
 

@@ -7,7 +7,7 @@ import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
 import type { FitSentences } from '@/components/raids/fit-sentence'
 import { channelName, RaidRow } from '@/components/raids/raid-row'
-import { viewersText } from '@/components/raids/raid-text'
+import { SAVED_DATA_TEXT, viewersText } from '@/components/raids/raid-text'
 import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { RaidsTabs } from '@/components/raids/raids-tabs'
@@ -100,7 +100,11 @@ function statusText(
   if (asking) return `Asking Twitch to raid ${channelName(asking)}.`
   if (pending) return `Raid to ${pending.name} is queued. Twitch shows a 90-second countdown.`
   if (hasUnknownRaid) return UNKNOWN_RAID_TEXT
-  if (finder.status === 'unavailable') return 'Twitch could not be read. Try a refresh.'
+  if (finder.status === 'unavailable') {
+    return finder.cause === 'saved_data'
+      ? SAVED_DATA_TEXT
+      : 'Twitch could not be read. Try a refresh.'
+  }
   if (finder.ownViewers === null) return 'Go live to raid.'
   return `You're live with ${viewersText(finder.ownViewers)}.`
 }
@@ -124,7 +128,7 @@ export interface RaidsViewProps {
 }
 
 /**
- * The `/raids` surface once the account can raid. An unread Twitch is a state
+ * The `/raids` surface once the account can raid. A list that could not be built is a state
  * of this component, not a page of its own, so a raid queued here keeps its
  * Cancel button through a refresh that fails.
  */

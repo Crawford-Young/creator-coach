@@ -6,6 +6,8 @@ const PERCENT = 100
 
 const RATIO_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 
+export const SAVED_DATA_TEXT = 'Could not load your saved data for this page. Refresh to try again.'
+
 /** Both arguments are ISO 8601. `now` is the server's, so server and client render the same text. */
 export function uptimeText(startedAt: string, now: string): string {
   const elapsedMs = Math.max(0, Date.parse(now) - Date.parse(startedAt))

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Db, MongoClient, ObjectId, type Collection } from 'mongodb'
+import { Collection, Db, MongoClient, MongoServerError, ObjectId } from 'mongodb'
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
@@ -468,6 +468,40 @@ describe('loadRaidFinder: failures', () => {
     serve(account, { own: {}, followed: [stream('501')] })
     await loadReady(account)
     expect(helix.refreshes()).toBe(1)
+  })
+
+  it.each(['raidLog', 'raidExclusions'])(
+    'blames your saved data, not Twitch, when %s cannot be read',
+    async (name) => {
+      const account = await seedTwitchAccount()
+      serve(account, { own: {} })
+      const failure = new Error('no database')
+      const find = Collection.prototype.find
+      vi.spyOn(Collection.prototype, 'find').mockImplementation(function (
+        this: Collection,
+        ...args
+      ) {
+        if (this.collectionName === name) throw failure
+        return find.apply(this, args)
+      })
+      await expect(loadRaidFinder(account, NOW)).resolves.toEqual({
+        status: 'unavailable',
+        cause: 'saved_data',
+      })
+      expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+    },
+  )
+
+  it('blames your saved data when a refreshed token cannot be stored', async () => {
+    const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+    serve(account, { own: {} })
+    const failure = new MongoServerError({ message: 'no database' })
+    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(failure)
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({
+      status: 'unavailable',
+      cause: 'saved_data',
+    })
+    expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
   })
 
   it('a failed category read still lists followed channels, marked partial', async () => {
