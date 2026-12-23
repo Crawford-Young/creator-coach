@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { LayoutDashboard, ListVideo, LogOut, RadioTower, Settings } from 'lucide-react'
 import { BrandMark } from '@/components/shell/brand-mark'
 import { signOutToSignin } from '@/components/shell/sign-out'
+import { ThemeToggle } from '@/components/shell/theme-toggle'
 import {
   Sidebar,
   SidebarBrand,
@@ -116,6 +117,26 @@ function SignOutButton(): React.JSX.Element {
   )
 }
 
+/** Sign out and the theme switch share a row, and stack once the sidebar is collapsed. */
+function FooterActions(): React.JSX.Element {
+  const { collapsed } = useContext(SidebarContext)
+
+  return (
+    <div className={cn('flex', collapsed ? 'flex-col' : 'items-center gap-1')}>
+      <SignOutButton />
+      <ThemeToggle
+        className={cn(
+          'shrink-0 rounded-md text-muted-foreground',
+          COARSE_TARGET,
+          // The library's 44px minimum would overflow the collapsed row. It has
+          // to be spelled the library's way to replace that class.
+          collapsed && 'w-full [@media(pointer:coarse)]:min-w-0',
+        )}
+      />
+    </div>
+  )
+}
+
 interface SidebarNavItemProps {
   readonly item: NavItem
 }
@@ -157,7 +178,7 @@ export function AppSidebar(): React.JSX.Element {
         footer={
           <>
             <SidebarNavItem item={SETTINGS_ITEM} />
-            <SignOutButton />
+            <FooterActions />
           </>
         }
       >

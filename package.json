@@ -28,7 +28,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
     "@auth/mongodb-adapter": "^3.11.3",
-    "@crawfordyoung/ui": "^0.50.0",
+    "@crawfordyoung/ui": "^0.57.0",
     "@t3-oss/env-nextjs": "^0.13.11",
     "@vercel/analytics": "^2.0.1",
     "@vercel/functions": "^4.0.7",

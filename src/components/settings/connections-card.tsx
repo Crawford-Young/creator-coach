@@ -19,7 +19,7 @@ function ConnectionAction({ platform, account }: ConnectionActionProps): React.J
   const verb = account ? 'Reconnect' : 'Connect'
   if (platform === 'youtube') {
     return (
-      <Button asChild variant="outline" className="pointer-coarse:min-h-11">
+      <Button asChild variant="outline">
         {/* Not next/link: a prefetch of this route would start the Google flow. */}
         <a href={GOOGLE_LINK_PATH}>{verb} YouTube</a>
       </Button>

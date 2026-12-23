@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { ConnectionsCard } from '@/components/settings/connections-card'
 import { PersonaForm } from '@/components/settings/persona-form'
 import { SignOutButton } from '@/components/settings/sign-out-button'
+import { ThemeToggle } from '@/components/shell/theme-toggle'
 import type { PersonaProfile } from '@/lib/persona/schema'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
 
@@ -41,6 +42,12 @@ export function Settings({
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Settings</h1>
       <Section id="connections-heading" heading="Connections">
         <ConnectionsCard accounts={accounts} youtubeLinkError={youtubeLinkError} />
+      </Section>
+      <Section id="appearance-heading" heading="Appearance">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface py-2 pr-2 pl-4">
+          <p className="text-sm">Theme</p>
+          <ThemeToggle />
+        </div>
       </Section>
       <Section id="persona-heading" heading="Persona">
         <PersonaForm profile={profile} />

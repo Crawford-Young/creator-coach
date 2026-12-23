@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { ListVideo } from 'lucide-react'
-import { Button, EmptyState } from '@/lib/ui'
+import { Button, EmptyPanel } from '@/lib/ui'
 import { ContentTable } from '@/components/dashboard/content-table'
 import { CONTENT_TYPE_LABEL } from '@/lib/content-labels'
 import {
@@ -132,26 +132,20 @@ export function ContentLibrary({
       {rows.length > 0 ? (
         <ContentTable rows={rows} query={query} params={params} />
       ) : (
-        // The CTA is a sibling, not EmptyState's `renderCta`: this is a Server
-        // Component and EmptyState is a client reference, so a function prop
-        // would fail Flight serialization at request time
-        // (tests/unit/rsc-boundary.test.ts guards it).
-        <div className="flex flex-col items-center gap-4 pb-16">
-          <EmptyState
-            className="pb-0"
-            icon={<ListVideo />}
-            message={
-              filtered
-                ? 'Nothing matches these filters.'
-                : 'No content synced yet. Your videos, VODs and clips appear here after the nightly sync.'
-            }
-          />
-          {filtered && (
-            <Button asChild variant="outline">
-              <Link href={clearFiltersHref(params ?? new URLSearchParams())}>Clear filters</Link>
-            </Button>
-          )}
-        </div>
+        <EmptyPanel
+          icon={<ListVideo />}
+          message={filtered ? 'Nothing matches these filters' : 'No content synced yet'}
+          description={
+            filtered ? undefined : 'Your videos, VODs and clips appear here after the nightly sync.'
+          }
+          action={
+            filtered && (
+              <Button asChild variant="outline">
+                <Link href={clearFiltersHref(params ?? new URLSearchParams())}>Clear filters</Link>
+              </Button>
+            )
+          }
+        />
       )}
     </div>
   )

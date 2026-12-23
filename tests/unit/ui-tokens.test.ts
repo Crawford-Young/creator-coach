@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const UI_SOURCE = join(process.cwd(), 'node_modules/@crawfordyoung/ui/src')
+const UI_ROOT = join(process.cwd(), 'node_modules/@crawfordyoung/ui')
+const UI_SOURCE = join(UI_ROOT, 'src')
 const TEXT_TOKEN_CLASS = /\btext-([a-z0-9]+(?:-[a-z0-9]+)*-text)\b/g
 
 function textTokens(): readonly string[] {
@@ -21,8 +22,8 @@ function block(css: string, selector: string): string {
 }
 
 // Tailwind drops a class whose color token is missing, with no error: the text
-// just inherits the body color. This covers the ui library's text-<name>-text
-// classes only; other color classes it uses are not checked.
+// just inherits the body color. Status text needs its own step
+// in each theme; the block below covers every other library color.
 describe('ui text tokens', () => {
   const css = readFileSync(join(process.cwd(), 'src/app/globals.css'), 'utf8').replace(
     /\/\*[\s\S]*?\*\//g,
@@ -38,5 +39,32 @@ describe('ui text tokens', () => {
     expect(block(css, ':root')).toContain(`--${token}: `)
     expect(block(css, '.dark')).toContain(`--${token}: `)
     expect(block(css, '@theme inline')).toContain(`--color-${token}: var(--${token});`)
+  })
+})
+
+/** Colors for library charts and calendars, which this app does not render. */
+const UNUSED_FAMILY = /^(chart|event)-/
+
+// The library writes its colors as bare channels ("16 185 129"), which tells them
+// from its lengths, timings and fonts.
+function libraryColors(): readonly string[] {
+  const css = readFileSync(join(UI_ROOT, 'dist/styles.css'), 'utf8')
+  const names = [...css.matchAll(/--([\w-]+):\s*\d+ \d+ \d+\s*;/g)].map(
+    ([, name]) => name as string,
+  )
+  return [...new Set(names)].filter((name) => !UNUSED_FAMILY.test(name)).sort()
+}
+
+describe('ui library colors', () => {
+  const css = readFileSync(join(process.cwd(), 'src/app/globals.css'), 'utf8')
+  const colors = libraryColors()
+
+  it('finds the colors the library defines', () => {
+    expect(colors).toEqual(expect.arrayContaining(['accent', 'overlay', 'switch-thumb']))
+  })
+
+  it.each(colors)('defines %s and maps it to a Tailwind color', (color) => {
+    expect(block(css, ':root')).toMatch(new RegExp(`\\n  --${color}: #[0-9a-f]{6};`))
+    expect(block(css, '@theme inline')).toContain(`--color-${color}: var(--${color});`)
   })
 })

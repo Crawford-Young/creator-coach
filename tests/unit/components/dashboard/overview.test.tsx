@@ -84,7 +84,7 @@ describe('DashboardOverview', () => {
       <DashboardOverview range="7d" accounts={[]} series={[]} live={OFFLINE} now={OVERVIEW_NOW} />,
     )
 
-    expect(screen.getByRole('heading', { name: 'No platforms linked yet' })).toBeInTheDocument()
+    expect(screen.getByText('No platforms linked yet')).toBeInTheDocument()
     expect(
       screen.getByText('Link your Twitch or YouTube account to start seeing your numbers here.'),
     ).toBeInTheDocument()
@@ -109,7 +109,7 @@ describe('DashboardOverview', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'No data for this range yet' })).toBeInTheDocument()
+    expect(screen.getByText('No data for this range yet')).toBeInTheDocument()
     expect(
       screen.getByText(
         'If you just connected an account, your first sync runs tonight — check back tomorrow.',
@@ -132,7 +132,7 @@ describe('DashboardOverview', () => {
     )
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'No data for this range yet' })).toBeInTheDocument()
+    expect(screen.getByText('No data for this range yet')).toBeInTheDocument()
   })
 
   // Twitch linked, but only YouTube reported inside this range. The page-level

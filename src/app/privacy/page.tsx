@@ -167,8 +167,8 @@ export default function PrivacyPage(): React.JSX.Element {
           </li>
           <li>Local storage remembers whether you collapsed the sidebar.</li>
           <li>
-            The app looks in local storage for a theme choice, and uses the dark theme if there is
-            none.
+            Local storage remembers the theme you choose. Until you choose one, the dark theme is
+            used.
           </li>
         </ul>
       </LegalSection>

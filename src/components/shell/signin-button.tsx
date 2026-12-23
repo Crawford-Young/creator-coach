@@ -81,7 +81,7 @@ export function SigninButton({
         onClick={handleSignIn}
         // Not `disabled`, which would drop keyboard focus and fade the label.
         aria-disabled={isPending}
-        className={cn('aria-disabled:cursor-default pointer-coarse:min-h-11', className)}
+        className={cn('aria-disabled:cursor-default', className)}
       >
         {isPending ? 'Opening Twitch…' : label}
       </Button>
