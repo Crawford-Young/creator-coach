@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import {
+  DifferentChannelError,
   handleGoogleCallback,
   StateMismatchError,
   GOOGLE_STATE_COOKIE,
@@ -32,7 +33,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',
     )
-    const response = NextResponse.redirect(new URL('/?googleLinkError=1', request.url))
+    const linkError = error instanceof DifferentChannelError ? 'different_channel' : '1'
+    const response = NextResponse.redirect(new URL(`/?googleLinkError=${linkError}`, request.url))
     response.cookies.delete(GOOGLE_STATE_COOKIE)
     return response
   }

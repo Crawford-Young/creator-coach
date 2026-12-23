@@ -1,6 +1,13 @@
 import { createHash, timingSafeEqual } from 'crypto'
+import type { Filter } from 'mongodb'
 import { reportError } from '@/lib/report-error'
-import { collections, ensureIndexes, type Platform, type PlatformAccountDoc } from '@/db'
+import {
+  collections,
+  ensureIndexes,
+  type ContentItemDoc,
+  type Platform,
+  type PlatformAccountDoc,
+} from '@/db'
 import { describeError } from '@/db/failure.mjs'
 import { twitchConnector } from '@/lib/connectors/twitch'
 import { youtubeConnector } from '@/lib/connectors/youtube'
@@ -97,6 +104,17 @@ export async function runIsolated(
   return summary
 }
 
+function newestItems(
+  { creatorId, platform }: PlatformAccountDoc,
+  kind: Filter<ContentItemDoc>,
+): Promise<ContentItemDoc[]> {
+  return collections()
+    .contentItems.find({ creatorId, platform, ...kind })
+    .sort({ publishedAt: -1 })
+    .limit(RECENT_ITEMS_SYNC_LIMIT)
+    .toArray()
+}
+
 async function ingestAccount(
   account: PlatformAccountDoc,
   connector: PlatformConnector,
@@ -104,14 +122,13 @@ async function ingestAccount(
   await connector.syncChannel(account)
   await connector.syncContent(account)
 
-  const { contentItems } = collections()
-  const items = await contentItems
-    .find({ creatorId: account.creatorId, platform: account.platform })
-    .sort({ publishedAt: -1 })
-    .limit(RECENT_ITEMS_SYNC_LIMIT)
-    .toArray()
-
-  await connector.syncMetrics(account, items)
+  // Clips have their own share: a busy channel makes more of them in a week
+  // than the limit, and streams would stop being measured after a few days.
+  const [clips, others] = await Promise.all([
+    newestItems(account, { type: 'clip' }),
+    newestItems(account, { type: { $ne: 'clip' } }),
+  ])
+  await connector.syncMetrics(account, [...others, ...clips])
 }
 
 class IndexStepTimeoutError extends Error {

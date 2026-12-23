@@ -116,6 +116,27 @@ describe('Twitch sign-in through the real handler', () => {
     expect(linked?.accessToken).not.toContain(tokens.access)
   })
 
+  it('signs in with a second Twitch account and leaves the first one linked', async () => {
+    const first = newPerson()
+    const firstTokens = fakeTwitch(first)
+    const browser = new Browser()
+    await browser.signIn()
+    const userId = await browser.userId()
+    fakeTwitch(newPerson())
+
+    expect(await browser.signIn()).toBe('/')
+
+    expect(await browser.userId()).toBe(userId)
+    const creator = await collections().creators.findOne({ userId })
+    const linked = await collections()
+      .platformAccounts.find({ creatorId: creator?._id.toHexString() })
+      .toArray()
+    expect(linked.map((row) => [row.externalId, decryptToken(row.accessToken)])).toEqual([
+      [first.id, firstTokens.access],
+    ])
+    expect(errorLog).not.toHaveBeenCalled()
+  })
+
   it('returns to /signin with a code when Twitch reports a refusal', async () => {
     fakeTwitch(newPerson())
     const answer = { error: 'access_denied', error_description: 'secret words' }

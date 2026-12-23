@@ -11,12 +11,12 @@ const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
 const HELIX_PAGE_SIZE = 100
 const RATE_LIMIT_RESET_HEADER = 'Ratelimit-Reset'
+const HTTP_NOT_FOUND = 404
 const HTTP_TOO_MANY_REQUESTS = 429
 const SECONDS_TO_MS = 1000
-// Overlap window subtracted from account.lastSyncAt when paging clips, so a
-// clip created right at the edge of the last sync is never missed —
-// idempotent because contentItems upserts on (platform, externalId).
-const CLIP_OVERLAP_MS = 24 * 60 * 60 * SECONDS_TO_MS
+const RECENT_CLIPS_WINDOW_MS = 30 * 24 * 60 * 60 * SECONDS_TO_MS
+// Twice the roughly 1000 clips Twitch is said to page through; bounds the cron if it goes on.
+const MAX_CLIP_PAGES = 20
 
 export class TwitchValidationError extends Error {
   constructor(creatorId: string) {
@@ -33,9 +33,12 @@ export class TwitchRateLimitError extends Error {
 }
 
 export class TwitchApiError extends Error {
+  readonly status: number
+
   constructor(status: number) {
     super(`Twitch API request failed with status ${status}`)
     this.name = 'TwitchApiError'
+    this.status = status
   }
 }
 
@@ -207,31 +210,38 @@ interface ContentItemInput {
   raw: unknown
 }
 
-async function upsertContentItem(
+async function upsertContentItems(
   account: PlatformAccountDoc,
-  input: ContentItemInput,
+  inputs: readonly ContentItemInput[],
   now: Date,
 ): Promise<void> {
+  // The driver rejects an empty batch.
+  if (inputs.length === 0) return
   const { contentItems } = collections()
-  await contentItems.updateOne(
-    { platform: TWITCH_PLATFORM, externalId: input.externalId },
-    {
-      $set: {
-        title: input.title,
-        url: input.url,
-        thumbnailUrl: input.thumbnailUrl,
-        raw: input.raw,
-        lastSyncAt: now,
+  await contentItems.bulkWrite(
+    inputs.map((input) => ({
+      updateOne: {
+        filter: { platform: TWITCH_PLATFORM, externalId: input.externalId },
+        update: {
+          $set: {
+            title: input.title,
+            url: input.url,
+            thumbnailUrl: input.thumbnailUrl,
+            raw: input.raw,
+            lastSyncAt: now,
+          },
+          $setOnInsert: {
+            creatorId: account.creatorId,
+            platform: TWITCH_PLATFORM,
+            type: input.type,
+            publishedAt: input.publishedAt,
+            firstSeenAt: now,
+          },
+        },
+        upsert: true,
       },
-      $setOnInsert: {
-        creatorId: account.creatorId,
-        platform: TWITCH_PLATFORM,
-        type: input.type,
-        publishedAt: input.publishedAt,
-        firstSeenAt: now,
-      },
-    },
-    { upsert: true },
+    })),
+    { ordered: false },
   )
 }
 
@@ -257,28 +267,48 @@ async function fetchAllVideos(
   return items
 }
 
+type ClipListItem = ParsedListItem<z.infer<typeof clipItemSchema>>
+
+async function fetchClips(
+  account: PlatformAccountDoc,
+  accessToken: string,
+  window: Readonly<Record<string, string>>,
+): Promise<ClipListItem[]> {
+  const items: ClipListItem[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_CLIP_PAGES; page += 1) {
+    const params: Record<string, string> = {
+      broadcaster_id: account.externalId,
+      first: String(HELIX_PAGE_SIZE),
+      ...window,
+    }
+    if (cursor) params.after = cursor
+    const url = buildHelixUrl('/clips', params)
+    const envelope = listEnvelopeSchema.parse(await fetchHelixJson(url, accessToken))
+    items.push(...parseListItems(envelope.data, clipItemSchema, account.creatorId, 'clip'))
+    cursor = envelope.pagination?.cursor
+    if (!cursor) return items
+  }
+  logger.warn({ creatorId: account.creatorId, clips: items.length }, 'fetchClips: stopped early')
+  return items
+}
+
+/**
+ * Two reads, because Twitch lists clips by views and stops early: all-time
+ * finds the popular ones, the recent window finds new ones with few views.
+ * The window names both ends: `started_at` alone covers one week.
+ */
 async function fetchAllClips(
   account: PlatformAccountDoc,
   accessToken: string,
-): Promise<ParsedListItem<z.infer<typeof clipItemSchema>>[]> {
-  const items: ParsedListItem<z.infer<typeof clipItemSchema>>[] = []
-  let cursor: string | undefined
-  const params: Record<string, string> = {
-    broadcaster_id: account.externalId,
-    first: String(HELIX_PAGE_SIZE),
-  }
-  if (account.lastSyncAt) {
-    params.started_at = new Date(account.lastSyncAt.getTime() - CLIP_OVERLAP_MS).toISOString()
-  }
-  do {
-    if (cursor) params.after = cursor
-    const url = buildHelixUrl('/clips', params)
-    const json = await fetchHelixJson(url, accessToken)
-    const envelope = listEnvelopeSchema.parse(json)
-    items.push(...parseListItems(envelope.data, clipItemSchema, account.creatorId, 'clip'))
-    cursor = envelope.pagination?.cursor
-  } while (cursor)
-  return items
+  now: Date,
+): Promise<ClipListItem[]> {
+  const allTime = await fetchClips(account, accessToken, {})
+  const recent = await fetchClips(account, accessToken, {
+    started_at: new Date(now.getTime() - RECENT_CLIPS_WINDOW_MS).toISOString(),
+    ended_at: now.toISOString(),
+  })
+  return [...new Map([...allTime, ...recent].map((clip) => [clip.data.id, clip])).values()]
 }
 
 async function syncChannel(account: PlatformAccountDoc): Promise<void> {
@@ -313,44 +343,42 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
   const now = new Date()
 
   const videos = await fetchAllVideos(account, accessToken)
-  for (const video of videos) {
-    await upsertContentItem(
-      account,
-      {
-        externalId: video.data.id,
-        type: 'vod',
-        title: video.data.title,
-        url: video.data.url,
-        thumbnailUrl: video.data.thumbnail_url,
-        publishedAt: new Date(video.data.published_at),
-        raw: video.raw,
-      },
-      now,
-    )
-  }
+  await upsertContentItems(
+    account,
+    videos.map(({ data, raw }) => ({
+      externalId: data.id,
+      type: 'vod',
+      title: data.title,
+      url: data.url,
+      thumbnailUrl: data.thumbnail_url,
+      publishedAt: new Date(data.published_at),
+      raw,
+    })),
+    now,
+  )
 
-  const clips = await fetchAllClips(account, accessToken)
-  for (const clip of clips) {
-    await upsertContentItem(
-      account,
-      {
-        externalId: clip.data.id,
-        type: 'clip',
-        title: clip.data.title,
-        url: clip.data.url,
-        thumbnailUrl: clip.data.thumbnail_url,
-        publishedAt: new Date(clip.data.created_at),
-        raw: clip.raw,
-      },
-      now,
-    )
-  }
+  const clips = await fetchAllClips(account, accessToken, now)
+  await upsertContentItems(
+    account,
+    clips.map(({ data, raw }) => ({
+      externalId: data.id,
+      type: 'clip',
+      title: data.title,
+      url: data.url,
+      thumbnailUrl: data.thumbnail_url,
+      publishedAt: new Date(data.created_at),
+      raw,
+    })),
+    now,
+  )
 }
 
 /**
  * Fetches current view_count for a batch of externalIds against a Twitch
  * id-batch endpoint (Videos or Clips), chunked to HELIX_PAGE_SIZE ids per
- * request, and merges results into the shared viewCounts map.
+ * request, and merges results into the shared viewCounts map. Twitch skips
+ * ids it no longer has but answers 404 when it has none of them, as when
+ * every stored stream has expired, so a 404 means "no counts", not a failure.
  */
 async function fetchViewCounts<T extends { id: string; view_count: number }>(
   account: PlatformAccountDoc,
@@ -363,7 +391,11 @@ async function fetchViewCounts<T extends { id: string; view_count: number }>(
 ): Promise<void> {
   for (const idsChunk of chunk(externalIds, HELIX_PAGE_SIZE)) {
     const url = buildHelixUrlMulti(path, 'id', idsChunk)
-    const envelope = listEnvelopeSchema.parse(await fetchHelixJson(url, accessToken))
+    const body = await fetchHelixJson(url, accessToken).catch((error: unknown) => {
+      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) return { data: [] }
+      throw error
+    })
+    const envelope = listEnvelopeSchema.parse(body)
     for (const parsed of parseListItems(envelope.data, schema, account.creatorId, itemKind)) {
       viewCounts.set(parsed.data.id, parsed.data.view_count)
     }

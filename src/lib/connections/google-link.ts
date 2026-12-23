@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb'
 import { z } from 'zod'
 import { reportError } from '@/lib/report-error'
 import { collections, type PlatformAccountDoc } from '@/db'
+import { linkPlatformAccount } from '@/lib/connections/link-account'
 import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 import { backfillYouTubeChannel } from '@/lib/ingest/youtube-backfill'
@@ -56,6 +57,13 @@ export class ChannelLookupError extends Error {
   }
 }
 
+export class DifferentChannelError extends Error {
+  constructor(message = 'Another YouTube channel is already linked') {
+    super(message)
+    this.name = 'DifferentChannelError'
+  }
+}
+
 export function generateState(): string {
   return randomBytes(STATE_BYTES).toString('hex')
 }
@@ -102,7 +110,8 @@ export interface HandleGoogleCallbackParams {
 /**
  * Exchanges the Google consent code for tokens, verifies the granted scopes
  * cover GOOGLE_LINK_SCOPES, resolves the linked channel identity, and stores
- * the encrypted tokens in platformAccounts under platform 'youtube'. All
+ * the encrypted tokens in platformAccounts under platform 'youtube', unless
+ * another channel is linked there (DifferentChannelError). All
  * logic for the google link flow lives here — the route handlers stay thin.
  */
 export async function handleGoogleCallback(params: HandleGoogleCallbackParams): Promise<void> {
@@ -170,33 +179,29 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
     tokenFields.tokenExpiresAt = new Date(Date.now() + token.expires_in * SECONDS_TO_MS)
   }
 
-  const { creators, platformAccounts } = collections()
-  await platformAccounts.updateOne(
-    { creatorId, platform: YOUTUBE_PLATFORM },
-    {
-      $set: {
-        accessToken: encryptToken(token.access_token),
-        ...tokenFields,
-        scopes: grantedScopes,
-        status: 'active',
-        lastSyncAt: new Date(),
-      },
-      $setOnInsert: {
-        externalId: channel.id,
-        handle: channel.snippet.title,
-        linkedAt: new Date(),
-      },
+  const linked = await linkPlatformAccount({
+    creatorId,
+    platform: YOUTUBE_PLATFORM,
+    externalId: channel.id,
+    handle: channel.snippet.title,
+    fields: {
+      accessToken: encryptToken(token.access_token),
+      ...tokenFields,
+      scopes: grantedScopes,
+      status: 'active',
+      lastSyncAt: new Date(),
     },
-    { upsert: true },
-  )
+  })
+  if (!linked) throw new DifferentChannelError()
 
+  const { creators, platformAccounts } = collections()
   await creators.updateOne(
     { _id: new ObjectId(creatorId) },
     { $addToSet: { platforms: YOUTUBE_PLATFORM } },
   )
 
   // Fire-and-forget: a multi-year historical backfill must not add its
-  // latency to the OAuth callback response. updateOne's upsert doesn't
+  // latency to the OAuth callback response. linkPlatformAccount doesn't
   // return the written doc, so re-fetch it first.
   const linkedAccount = await platformAccounts.findOne({ creatorId, platform: YOUTUBE_PLATFORM })
   if (linkedAccount) {

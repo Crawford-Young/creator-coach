@@ -291,6 +291,33 @@ describe('runDailyIngest', () => {
     void other
   })
 
+  it('keeps measuring streams when more than 50 clips are newer than all of them', async () => {
+    const { creatorId, _id } = await seedAccount({ platform: 'twitch' })
+    const items = (type: 'vod' | 'clip', count: number, newest: number): ContentItemDoc[] =>
+      Array.from({ length: count }, (_, i) =>
+        seedContentItem({
+          creatorId,
+          type,
+          externalId: uniqueId(`${type}-${i}`),
+          publishedAt: new Date(newest - i * 1000),
+        }),
+      )
+    const now = Date.now()
+    const vods = items('vod', 3, now - 86_400_000)
+    const clips = items('clip', RECENT_ITEMS_SYNC_LIMIT + 1, now)
+    await collections().contentItems.insertMany([...vods, ...clips])
+
+    await runDailyIngest()
+
+    const call = vi
+      .mocked(twitchConnector.syncMetrics)
+      .mock.calls.find(([account]) => account._id.equals(_id))
+    const measured = call?.[1].map((item) => item.externalId)
+    expect(measured).toEqual(
+      [...vods, ...clips.slice(0, RECENT_ITEMS_SYNC_LIMIT)].map((item) => item.externalId),
+    )
+  })
+
   it('passes syncMetrics the 50 newest contentItems by publishedAt, excluding the oldest', async () => {
     const account = await seedAccount({ platform: 'twitch' })
     const TOTAL_ITEMS = 51

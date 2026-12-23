@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { ObjectId } from 'mongodb'
 import type { Account } from 'next-auth'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { collections, getDb, type CreatorDoc, type PlatformAccountDoc } from '@/db'
+import { logger } from '@/lib/logger'
 import { decryptToken, isEncrypted } from '@/lib/token-crypto'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
 
@@ -39,7 +40,7 @@ function freshAccount(overrides: Partial<Account> = {}): Account {
 describe('syncTwitchAccount', () => {
   it('links a fresh account: encrypts tokens, sets scopes/status, adds twitch to platforms once', async () => {
     const userId = new ObjectId().toHexString()
-    const creator = await seedCreator(userId, ['twitch'])
+    const creator = await seedCreator(userId, ['youtube'])
     const account = freshAccount()
 
     await syncTwitchAccount(userId, 'StreamerName', account)
@@ -61,7 +62,7 @@ describe('syncTwitchAccount', () => {
     expect(doc!.tokenExpiresAt).toEqual(new Date(account.expires_at! * SECONDS_TO_MS))
 
     const updatedCreator = await creators.findOne({ userId })
-    expect(updatedCreator?.platforms.filter((p) => p === 'twitch')).toHaveLength(1)
+    expect(updatedCreator?.platforms).toEqual(['youtube', 'twitch'])
   })
 
   // THE regression test for W1 issue #6 (live-QA defect): syncTwitchAccount
@@ -140,21 +141,68 @@ describe('syncTwitchAccount', () => {
     }
     await collections().platformAccounts.insertOne(staleDoc)
 
-    await syncTwitchAccount(userId, 'NewHandle', freshAccount())
+    await syncTwitchAccount(
+      userId,
+      'NewHandle',
+      freshAccount({ providerAccountId: staleDoc.externalId }),
+    )
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'twitch' })
     expect(doc!.status).toBe('active')
+  })
+
+  it('leaves the linked account as it was when another Twitch account signs in', async () => {
+    const userId = new ObjectId().toHexString()
+    // No 'twitch' here, so a write to the creator would show.
+    const creator = await seedCreator(userId)
+    const creatorId = creator._id.toHexString()
+    const linked: PlatformAccountDoc = {
+      _id: new ObjectId(),
+      creatorId,
+      platform: 'twitch',
+      externalId: `first-${userId}`,
+      handle: 'FirstChannel',
+      accessToken: 'v1:first-access',
+      refreshToken: 'v1:first-refresh',
+      tokenExpiresAt: new Date('2026-08-01T00:00:00Z'),
+      scopes: ['openid'],
+      status: 'reauth_required',
+      linkedAt: new Date('2026-07-01T00:00:00Z'),
+      lastSyncAt: new Date('2026-07-02T00:00:00Z'),
+    }
+    await collections().platformAccounts.insertOne(linked)
+    const warn = vi.spyOn(logger, 'warn')
+
+    await expect(
+      syncTwitchAccount(userId, 'SecondChannel', freshAccount()),
+    ).resolves.toBeUndefined()
+
+    const rows = await collections().platformAccounts.find({ creatorId }).toArray()
+    expect(rows).toEqual([linked])
+    expect(await collections().creators.findOne({ userId })).toEqual(creator)
+    expect(warn.mock.calls).toEqual([
+      [
+        { creatorId, provider: 'twitch' },
+        'syncTwitchAccount: another Twitch account is linked, left as it was',
+      ],
+    ])
+    warn.mockRestore()
   })
 
   it('preserves the stored refreshToken and tokenExpiresAt when a re-login event omits them', async () => {
     const userId = new ObjectId().toHexString()
     const creator = await seedCreator(userId)
     const creatorId = creator._id.toHexString()
+    const { providerAccountId } = freshAccount()
 
     await syncTwitchAccount(
       userId,
       'Handle',
-      freshAccount({ access_token: 'first-access-token', refresh_token: 'first-refresh-token' }),
+      freshAccount({
+        providerAccountId,
+        access_token: 'first-access-token',
+        refresh_token: 'first-refresh-token',
+      }),
     )
 
     const { platformAccounts } = collections()
@@ -166,6 +214,7 @@ describe('syncTwitchAccount', () => {
       userId,
       'Handle',
       freshAccount({
+        providerAccountId,
         access_token: 'second-access-token',
         refresh_token: undefined,
         expires_at: undefined,

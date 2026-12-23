@@ -1,11 +1,13 @@
 // @vitest-environment node
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ObjectId } from 'mongodb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Collection, ObjectId } from 'mongodb'
 import { collections, type ContentItemDoc, type PlatformAccountDoc } from '@/db'
 import { decryptToken, encryptToken } from '@/lib/token-crypto'
 import { env } from '@/env'
+import { logger } from '@/lib/logger'
 
 vi.mock('@/lib/report-error', () => ({
   reportError: vi.fn(),
@@ -66,6 +68,15 @@ interface RouteFixture {
   body?: unknown
 }
 
+/** Route key of the recent-clips read, whose two dates move with the clock. */
+const RECENT_CLIPS_URL = `${HELIX_BASE}/clips?broadcaster_id=${BROADCASTER_ID}&first=100&recent`
+
+function routeKey(url: string): string {
+  const { searchParams } = new URL(url)
+  const isRecentClips = searchParams.has('started_at') && searchParams.has('ended_at')
+  return isRecentClips && !searchParams.has('after') ? RECENT_CLIPS_URL : url
+}
+
 interface FetchRouter {
   fetchMock: ReturnType<typeof vi.fn>
   queue: (url: string, response: RouteFixture) => void
@@ -74,7 +85,7 @@ interface FetchRouter {
 function createFetchRouter(): FetchRouter {
   const routes = new Map<string, RouteFixture[]>()
   const fetchMock = vi.fn(async (url: string) => {
-    const list = routes.get(url)
+    const list = routes.get(routeKey(url))
     if (!list || list.length === 0) {
       throw new Error(`unexpected fetch call with no queued response: ${url}`)
     }
@@ -225,6 +236,7 @@ describe('syncContent', () => {
       body: fixture('clips-page1'),
     })
 
+    router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
     await twitchConnector.syncContent(account)
 
     const vod = await collections().contentItems.findOne({
@@ -275,6 +287,7 @@ describe('syncContent', () => {
       body: { data: clipBody.data, pagination: {} },
     })
 
+    router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
     await twitchConnector.syncContent(account)
 
     const { contentItems } = collections()
@@ -301,6 +314,7 @@ describe('syncContent', () => {
       body: fixture('clips-empty'),
     })
 
+    router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
     await twitchConnector.syncContent(account)
 
     const vod1 = await collections().contentItems.findOne({
@@ -337,6 +351,7 @@ describe('syncContent', () => {
       { body: fixture('clips-page2') },
     )
 
+    router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
     await twitchConnector.syncContent(account)
 
     const clip1 = await collections().contentItems.findOne({
@@ -363,6 +378,7 @@ describe('syncContent', () => {
       body: fixture('clips-empty'),
     })
 
+    router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
     await twitchConnector.syncContent(account)
 
     const good = await collections().contentItems.findOne({
@@ -394,6 +410,7 @@ describe('syncContent', () => {
       router.queue(`${HELIX_BASE}/clips?broadcaster_id=${BROADCASTER_ID}&first=100`, {
         body: fixture('clips-page1'),
       })
+      router.queue(RECENT_CLIPS_URL, { body: fixture('clips-empty') })
       await twitchConnector.syncContent(account)
       vi.unstubAllGlobals()
     }
@@ -410,23 +427,174 @@ describe('syncContent', () => {
     expect(clipCount).toBe(1)
   })
 
-  it('includes started_at (lastSyncAt minus one day) on the clips request when account.lastSyncAt is set', async () => {
-    const lastSyncAt = new Date('2026-08-05T00:00:00.000Z')
-    const account = await seedAccount({ lastSyncAt })
-    const router = createFetchRouter()
-    queueValidateOk(router)
-    router.queue(`${HELIX_BASE}/videos?user_id=${BROADCASTER_ID}&type=archive&first=100`, {
-      body: fixture('videos-empty'),
-    })
-    const expectedStartedAt = new Date(
-      lastSyncAt.getTime() - 24 * 60 * 60 * SECONDS_TO_MS,
-    ).toISOString()
-    router.queue(
-      `${HELIX_BASE}/clips?broadcaster_id=${BROADCASTER_ID}&first=100&started_at=${encodeURIComponent(expectedStartedAt)}`,
-      { body: fixture('clips-empty') },
-    )
+  describe('clips, against a Twitch that keeps to its documented window', () => {
+    const NOW = new Date('2026-08-20T06:00:00.000Z')
+    const LONG_AGO = new Date('2026-05-01T00:00:00.000Z')
+    const PAGE_LIMIT = 20
 
-    await expect(twitchConnector.syncContent(account)).resolves.toBeUndefined()
+    interface FakeClip {
+      readonly id: string
+      readonly created_at: string
+      readonly view_count: number
+    }
+
+    function daysBefore(days: number): Date {
+      return new Date(NOW.getTime() - days * 24 * 60 * 60 * SECONDS_TO_MS)
+    }
+
+    function newClip(created: Date, viewCount: number): FakeClip {
+      return { id: randomUUID(), created_at: created.toISOString(), view_count: viewCount }
+    }
+
+    /**
+     * Most viewed first; `started_at` alone ends a week later. `reach` is how
+     * many clips one query can page through. Returns each clips query sent.
+     */
+    function fakeClipsApi(
+      clips: readonly FakeClip[],
+      pageSize = 100,
+      reach = 1000,
+    ): URLSearchParams[] {
+      const queries: URLSearchParams[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) => {
+          const { pathname, searchParams } = new URL(input)
+          if (pathname !== '/helix/clips') return Response.json({ data: [], pagination: {} })
+          queries.push(searchParams)
+          const start = searchParams.get('started_at')
+          const from = start ? Date.parse(start) : 0
+          const end = searchParams.get('ended_at')
+          const weekLater = from + 7 * 24 * 60 * 60 * SECONDS_TO_MS
+          const until = end ? Date.parse(end) : start ? weekLater : Infinity
+          const found = clips
+            .filter((c) => Date.parse(c.created_at) >= from && Date.parse(c.created_at) <= until)
+            .sort((a, b) => b.view_count - a.view_count)
+            .slice(0, reach)
+          // A cursor belongs to the query that handed it out.
+          const query = start ? 'dated' : 'all'
+          const [owner, offset] = (searchParams.get('after') ?? `${query}:0`).split(':')
+          if (owner !== query) return new Response('{}', { status: 400 })
+          const next = Number(offset) + pageSize
+          const data = found.slice(Number(offset), next).map((clip) => ({
+            ...clip,
+            title: 'Clip',
+            url: `https://clips.twitch.tv/${clip.id}`,
+            thumbnail_url: 'https://example.com/clip.jpg',
+          }))
+          const pagination = next < found.length ? { cursor: `${query}:${next}` } : {}
+          return Response.json({ data, pagination })
+        }),
+      )
+      return queries
+    }
+
+    async function storedClipIds(creatorId: string): Promise<string[]> {
+      const rows = await collections().contentItems.find({ creatorId, type: 'clip' }).toArray()
+      return rows.map((row) => row.externalId).sort()
+    }
+
+    const idsOf = (clips: readonly FakeClip[]): string[] => clips.map((clip) => clip.id).sort()
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    // The token outlives the frozen clock, so no refresh is attempted.
+    const linkedOn = (lastSyncAt: Date): Promise<PlatformAccountDoc> =>
+      seedAccount({ lastSyncAt, tokenExpiresAt: new Date(NOW.getTime() + 3600 * SECONDS_TO_MS) })
+
+    it('stores clips however long ago the last sign-in was, and those made before it', async () => {
+      const account = await linkedOn(daysBefore(60))
+      const clips = [newClip(LONG_AGO, 9), newClip(daysBefore(10), 5), newClip(daysBefore(0), 0)]
+      fakeClipsApi(clips)
+
+      await twitchConnector.syncContent(account)
+
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf(clips))
+    })
+
+    it('stores a recent clip nobody watched when older clips fill the all-time read', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const popular = [newClip(LONG_AGO, 900), newClip(LONG_AGO, 800)]
+      const recent = [newClip(daysBefore(29), 0), newClip(daysBefore(1), 0)]
+      fakeClipsApi([...popular, ...recent], 100, 2)
+
+      await twitchConnector.syncContent(account)
+
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf([...popular, ...recent]))
+    })
+
+    it('pages each read with its own cursor and keeps the dates of the recent one fixed', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const old = [newClip(LONG_AGO, 9)]
+      const recent = [newClip(daysBefore(3), 2), newClip(daysBefore(2), 1)]
+      const queries = fakeClipsApi([...old, ...recent], 1)
+
+      await twitchConnector.syncContent(account)
+
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf([...old, ...recent]))
+      const base = { broadcaster_id: BROADCASTER_ID, first: '100' }
+      const dates = { started_at: daysBefore(30).toISOString(), ended_at: NOW.toISOString() }
+      expect(queries.map((query) => Object.fromEntries(query))).toEqual([
+        base,
+        { ...base, after: 'all:1' },
+        { ...base, after: 'all:2' },
+        { ...base, ...dates },
+        { ...base, ...dates, after: 'dated:1' },
+      ])
+    })
+
+    it('writes a clip that both reads return once', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const clip = newClip(daysBefore(2), 4)
+      fakeClipsApi([clip])
+      const bulkWrite = vi.spyOn(Collection.prototype, 'bulkWrite')
+
+      await twitchConnector.syncContent(account)
+
+      expect(await storedClipIds(account.creatorId)).toEqual([clip.id])
+      expect(bulkWrite.mock.calls.flatMap(([operations]) => operations)).toHaveLength(1)
+    })
+
+    it('stops paging a read that never runs out of cursors', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const clips = Array.from({ length: PAGE_LIMIT + 5 }, (_, i) => newClip(LONG_AGO, i))
+      const queries = fakeClipsApi(clips, 1)
+      const warn = vi.spyOn(logger, 'warn')
+
+      await twitchConnector.syncContent(account)
+
+      expect(queries.filter((query) => !query.has('started_at'))).toHaveLength(PAGE_LIMIT)
+      expect(warn.mock.calls).toEqual([
+        [{ creatorId: account.creatorId, clips: PAGE_LIMIT }, 'fetchClips: stopped early'],
+      ])
+    })
+
+    it('stores the other clips when the database refuses one', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const clips = [newClip(daysBefore(1), 3), newClip(daysBefore(2), 2), newClip(LONG_AGO, 1)]
+      fakeClipsApi(clips)
+      const bulkWrite = Collection.prototype.bulkWrite
+      vi.spyOn(Collection.prototype, 'bulkWrite').mockImplementation(function (
+        this: Collection,
+        operations,
+        options,
+      ) {
+        // Setting a field and its own parent is a conflict the server refuses.
+        const [first] = operations as unknown as { updateOne: { update: { $set: object } } }[]
+        Object.assign(first!.updateOne.update.$set, { 'raw.id': 'conflict' })
+        return bulkWrite.call(this, operations, options)
+      })
+
+      await expect(twitchConnector.syncContent(account)).rejects.toThrow()
+
+      expect(await storedClipIds(account.creatorId)).toEqual(idsOf(clips.slice(1)))
+    })
   })
 })
 
@@ -555,6 +723,46 @@ describe('syncMetrics', () => {
       'meta.itemExternalId': 'vod-missing',
     })
     expect(snapshot).toBeNull()
+  })
+
+  it('still measures clips when Twitch has none of the stored streams any more', async () => {
+    const account = await seedAccount()
+    const vodExternalId = `vod-expired-${account.creatorId}`
+    const clipExternalId = `clip-kept-${account.creatorId}`
+    const vodItem = await seedContentItem(account.creatorId, {
+      type: 'vod',
+      externalId: vodExternalId,
+    })
+    const clipItem = await seedContentItem(account.creatorId, {
+      type: 'clip',
+      externalId: clipExternalId,
+    })
+    const router = createFetchRouter()
+    queueValidateOk(router)
+    router.queue(`${HELIX_BASE}/videos?id=${vodExternalId}`, { ok: false, status: 404, body: {} })
+    router.queue(`${HELIX_BASE}/clips?id=${clipExternalId}`, {
+      body: fixtureWithId('clips-metrics', clipExternalId),
+    })
+
+    await twitchConnector.syncMetrics(account, [vodItem, clipItem])
+
+    const snapshots = await collections()
+      .metricSnapshots.find({ 'meta.creatorId': account.creatorId, 'meta.scope': 'item' })
+      .toArray()
+    expect(snapshots.map((snapshot) => snapshot.meta.itemExternalId)).toEqual([clipExternalId])
+  })
+
+  it('fails on any other error from the batch endpoint', async () => {
+    const account = await seedAccount()
+    const vodItem = await seedContentItem(account.creatorId, {
+      type: 'vod',
+      externalId: 'vod-server-error',
+    })
+    const router = createFetchRouter()
+    queueValidateOk(router)
+    router.queue(`${HELIX_BASE}/videos?id=vod-server-error`, { ok: false, status: 500, body: {} })
+
+    await expect(twitchConnector.syncMetrics(account, [vodItem])).rejects.toThrow(TwitchApiError)
   })
 })
 
