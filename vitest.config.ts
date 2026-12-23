@@ -31,12 +31,13 @@ export default defineConfig({
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
     },
     projects: [
-      { extends: true, test: { name: 'unit' } },
+      { extends: true, test: { name: 'unit', provide: { snapshotsType: 'timeseries' } } },
       {
         // The suites that write or read metricSnapshots, once more on a plain one.
         extends: true,
         test: {
           name: 'plain-snapshots',
+          provide: { snapshotsType: 'collection' },
           include: SNAPSHOT_SUITES,
           setupFiles: ['./tests/plain-snapshots.ts'],
         },

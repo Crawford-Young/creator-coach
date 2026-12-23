@@ -144,6 +144,7 @@ describe('without the indexes', () => {
 
     await expect(runDailyIngest()).rejects.toBe(outage)
   })
+
   it('syncs no account, and answers, when the server refuses the check', async () => {
     const secret = 'mongodb://someone:hunter2@db.example'
     const refused = new MongoServerError({ message: secret, code: 13 })

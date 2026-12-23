@@ -32,8 +32,8 @@ const timeLimitMs = Number(process.argv[2]) || DEFAULT_TIME_LIMIT_MS
 /**
  * Creates metricSnapshots as a time-series collection if it is missing. It
  * creates first and looks second, so two runs at once cannot both create it.
- * Production's is a plain one that holds rows: it is accepted, because the app
- * is correct on both kinds. A view fails at its index.
+ * Production's is a plain one: it is accepted, because the app is correct on
+ * both kinds. A view fails at its index.
  *
  * @param {import('mongodb').Db} db
  * @returns {Promise<void>}

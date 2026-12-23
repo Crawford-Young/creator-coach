@@ -1,17 +1,22 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { afterAll, expect, it } from 'vitest'
+import { afterAll, expect, inject, it } from 'vitest'
 import { collections, ensureIndexes, getClient, getDb } from '@/db'
 import { METRIC_SNAPSHOTS_COLLECTION } from '@/db/indexes'
-import { PLAIN_SNAPSHOTS_DB } from '../../globalSetup'
+
+declare module 'vitest' {
+  interface ProvidedContext {
+    snapshotsType: 'collection' | 'timeseries'
+  }
+}
 
 const name = METRIC_SNAPSHOTS_COLLECTION
 
 afterAll(() => getClient().close())
 
-// Also proves that each project really runs on its own kind.
+// Also proves that each project really runs on its own kind: vitest.config.ts
+// says which, not the setup file that picks the database.
 it('ensureIndexes accepts the collection as it is, and changes no row', async () => {
-  const isPlain = process.env.MONGODB_DB === PLAIN_SNAPSHOTS_DB
   const creatorId = randomUUID()
   await collections().metricSnapshots.insertOne({
     capturedAt: new Date(),
@@ -27,5 +32,5 @@ it('ensureIndexes accepts the collection as it is, and changes no row', async ()
   expect(before).toHaveLength(1)
   expect(await mine()).toEqual(before)
   const [found] = await getDb().listCollections({ name }).toArray()
-  expect(found).toHaveProperty('type', isPlain ? 'collection' : 'timeseries')
+  expect(found).toHaveProperty('type', inject('snapshotsType'))
 })
