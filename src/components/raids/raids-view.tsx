@@ -211,6 +211,7 @@ export function RaidsView({
     if (result.ok || result.code === 'no_pending_raid') {
       leaveCancelButton()
       settle()
+      unsureSince.current = null
     }
     if (!result.ok) showFailure(result, failureText(result))
     else {

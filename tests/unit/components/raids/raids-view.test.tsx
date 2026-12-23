@@ -466,6 +466,25 @@ describe('RaidsView raids', () => {
     })
 
     it.each([
+      ['the raid is canceled', OK],
+      ['Twitch has no raid to cancel', { ok: false, code: 'no_pending_raid' }],
+    ] as const)('drops the warning when %s', async (_label, answer) => {
+      startRaid
+        .mockResolvedValueOnce({ ok: false, code: 'failed' })
+        .mockResolvedValueOnce({ ok: false, code: 'not_sent' })
+      cancelRaid.mockResolvedValueOnce(answer)
+      const { update } = await renderView()
+      await confirmRaid('Nova')
+      const pendingRaid = { toBroadcasterId: '501', toLogin: 'nova_plays', startedAt: LOADED_AT }
+      await update({ finder: readyFinder({ pendingRaid }) })
+      await userEvent.click(button('Cancel raid'))
+      await waitFor(() => expect(button('Raid Orbit')).toHaveAttribute('aria-disabled', 'false'))
+      await confirmRaid('Orbit')
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
+
+    it.each([
       ['Twitch says which raid it has', { ok: false, code: 'already_raiding' }],
       ['the next raid is queued', QUEUED],
     ] as const)('drops the warning when %s', async (_label, second) => {
