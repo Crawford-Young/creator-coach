@@ -5,6 +5,7 @@ import {
   getCategoryStreams,
   getContentLabels,
   getFollowedStreams,
+  getOwnStream,
   recordOwnStream,
   type HelixSession,
   type LiveStream,
@@ -222,7 +223,7 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   const session = createHelixSession(account)
   const canRecord = await prepareStorage()
   const [own, followed, history, excludedIds] = await Promise.all([
-    recordOwnStream(account, session),
+    canRecord ? recordOwnStream(account, session) : getOwnStream(account, session),
     getFollowedStreams(account, session),
     readRaidHistory(creatorId, now),
     readExcludedIds(creatorId),

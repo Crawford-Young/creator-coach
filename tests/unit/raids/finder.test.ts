@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MongoClient, ObjectId, type Db } from 'mongodb'
+import { Db, MongoClient, ObjectId } from 'mongodb'
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
@@ -302,6 +302,21 @@ describe('loadRaidFinder: rows', () => {
         expect(await fresh.collection(name).countDocuments()).toBe(1)
       }
       expect(reportError).not.toHaveBeenCalled()
+    })
+
+    it('writes to neither when creating them fails, and still lists the rows', async () => {
+      const failure = new Error('not now')
+      vi.spyOn(Db.prototype, 'createCollection').mockRejectedValue(failure)
+      const account = await seedTwitchAccount()
+      serve(account, { own: {}, followed: [stream('501')] })
+      expect(await loadReady(account)).toMatchObject({
+        ownViewers: 100,
+        candidates: [{ broadcasterId: '501' }],
+      })
+      expect(
+        await fresh.listCollections({ name: /metricSnapshots|channelSightings/ }).toArray(),
+      ).toEqual([])
+      expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
     })
 
     it('writes nothing to a plain one, and still lists the rows', async () => {
