@@ -45,6 +45,11 @@ export async function seedSession(): Promise<SeededSession> {
   return { sessionToken, userId: userObjectId.toHexString() }
 }
 
+export async function countSessions(userId: string): Promise<number> {
+  const database = await db()
+  return database.collection('sessions').countDocuments({ userId: new ObjectId(userId) })
+}
+
 export async function seedCreator(userId: string): Promise<string> {
   const database = await db()
   const creatorId = new ObjectId()

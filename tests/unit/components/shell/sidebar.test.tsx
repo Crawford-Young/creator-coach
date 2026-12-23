@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { AppSidebar } from '@/components/shell/sidebar'
 
 const pathname = vi.hoisted(() => ({ current: '/' }))
@@ -40,6 +41,26 @@ describe('AppSidebar', () => {
 
     expect(screen.getByRole('link', { name: /content/i })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current')
+  })
+
+  it('offers Sign out below the navigation', () => {
+    pathname.current = '/'
+    render(<AppSidebar />)
+
+    const button = screen.getByRole('button', { name: 'Sign out' })
+    expect(screen.getByRole('navigation')).not.toContainElement(button)
+    expect(button).toHaveTextContent('Sign out')
+  })
+
+  it('keeps Sign out as a named icon when collapsed', async () => {
+    pathname.current = '/'
+    render(<AppSidebar />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+
+    const button = screen.getByRole('button', { name: 'Sign out' })
+    expect(button).toHaveTextContent(/^$/)
+    localStorage.clear()
   })
 
   // A bare prefix test would light Content for an unrelated /contents route.

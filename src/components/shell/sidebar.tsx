@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { LayoutDashboard, ListVideo } from 'lucide-react'
+import { SignoutButton } from '@/components/shell/signout-button'
 import { Sidebar, SidebarBrand, SidebarItem } from '@/lib/ui'
 
 interface NavItem {
@@ -38,6 +39,7 @@ export function AppSidebar(): React.JSX.Element {
           href="/"
         />
       }
+      footer={<SignoutButton variant="ghost" className="w-full text-muted-foreground" />}
     >
       {NAV_ITEMS.map((item) => (
         <SidebarItem

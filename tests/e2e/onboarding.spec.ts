@@ -1,9 +1,17 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
 import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
-import { seedSession, seedCreator, seedPersona, findPersonaProfile, wipe } from './helpers/seed'
+import {
+  countSessions,
+  findPersonaProfile,
+  seedCreator,
+  seedPersona,
+  seedSession,
+  wipe,
+} from './helpers/seed'
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
+const PHONE = { width: 390, height: 844 }
 const WIZARD_TIMEOUT_MS = 90_000
 // Deviation (in-scope, see task report): default 30s test timeout is too tight for a
 // FIRST navigation to /onboarding — that route's module graph (mongodb driver,
@@ -132,6 +140,20 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
+test('Sign out under the wizard ends the session on a phone', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  await page.setViewportSize(PHONE)
+  await page.goto('/onboarding')
+
+  await page.getByRole('button', { name: 'Sign out' }).click()
+
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  expect(await countSessions(userId)).toBe(0)
+})
+
 for (const theme of THEMES) {
   test(`axe: anon sign-in page has zero violations in the ${theme} theme`, async ({ page }) => {
     await preferTheme(page, theme)
@@ -152,6 +174,24 @@ for (const theme of THEMES) {
 
     await page.goto('/onboarding')
     await expect(page.getByLabel('Main draw')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+
+  test(`axe: onboarding on a phone after a failed sign-out has zero violations in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    const { sessionToken, userId } = await seedSession()
+    await seedCreator(userId)
+    await authenticate(context, sessionToken)
+    await preferTheme(page, theme)
+    await page.setViewportSize(PHONE)
+    await page.route('**/api/auth/**', (route) => route.abort())
+    await page.goto('/onboarding')
+
+    await page.getByRole('button', { name: 'Sign out' }).click()
+
+    await expect(page.getByText(/could not sign out/i)).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })
 }
