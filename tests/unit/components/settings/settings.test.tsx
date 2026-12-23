@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderToString } from 'react-dom/server'
@@ -62,6 +62,10 @@ beforeEach(() => {
   savePersonaProfile.mockResolvedValue({ ok: true })
 })
 
+afterEach(() => {
+  document.body.replaceChildren()
+})
+
 describe('Settings', () => {
   it('takes no persona edits until it can keep them', () => {
     const container = document.body.appendChild(document.createElement('div'))
@@ -71,7 +75,6 @@ describe('Settings', () => {
 
     expect(within(container).getByLabelText('Main draw')).toBeDisabled()
     expect(within(container).getByRole('button', { name: 'Save profile' })).toBeDisabled()
-    container.remove()
   })
 
   it('survives a round trip through the form unchanged', () => {
