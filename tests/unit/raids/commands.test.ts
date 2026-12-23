@@ -372,7 +372,7 @@ describe('cancelRaidFor', () => {
     const account = await seedReady()
     await seedRaid(account, 10)
     helix.failValidation(409)
-    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('failed'))
+    await expect(startRaidFor(account.creatorId, TARGET)).resolves.toEqual(failure('not_sent'))
     expect(helix.callsTo('POST /raids')).toHaveLength(0)
   })
 

@@ -586,6 +586,28 @@ describe('syncContent', () => {
       expect(await storedClipIds(account.creatorId)).toEqual(idsOf(kept))
     })
 
+    it('throws the first failure and logs both when neither read works', async () => {
+      const account = await linkedOn(daysBefore(1))
+      const statuses = [503, 500]
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string) =>
+          new URL(input).pathname === '/helix/clips'
+            ? new Response('{}', { status: statuses.shift()! })
+            : Response.json({ data: [], pagination: {} }),
+        ),
+      )
+      const warn = vi.spyOn(logger, 'warn')
+
+      await expect(twitchConnector.syncContent(account)).rejects.toMatchObject({ status: 503 })
+
+      const logged = [503, 500].map((status) => [
+        { creatorId: account.creatorId, err: expect.objectContaining({ status }) },
+        'fetchAllClips: a read failed',
+      ])
+      expect(warn.mock.calls).toEqual(logged)
+    })
+
     it('stops paging a read that never runs out of cursors', async () => {
       const account = await linkedOn(daysBefore(1))
       const clips = Array.from({ length: PAGE_LIMIT + 5 }, (_, i) => newClip(LONG_AGO, i))

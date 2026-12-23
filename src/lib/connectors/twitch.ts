@@ -457,6 +457,8 @@ async function fetchAllClips(
         clips.set(clip.data.id, clip)
       }
     } catch (error) {
+      // Only one error can be thrown later, and none if storing the clips fails too.
+      logger.warn({ creatorId: account.creatorId, err: error }, 'fetchAllClips: a read failed')
       errors.push(error)
     }
   }
