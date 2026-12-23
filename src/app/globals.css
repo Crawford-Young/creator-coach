@@ -37,6 +37,7 @@
   --accent-active-foreground: #022c22;
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
+  --destructive-hover: #b91c1c;
   --warning: #f59e0b;
   --warning-foreground: #000000;
   --success: #22c55e;
@@ -58,6 +59,9 @@
   --input: #e4e4e7;
   /* One step below the accent: #10b981 is under 3:1 on a white card. */
   --ring: #059669;
+  /* Dialog scrim (drawn at part opacity) and the switch's knob, in both themes. */
+  --overlay: #000000;
+  --switch-thumb: #ffffff;
   /* Chart series palette, CVD-validated 2026-08-10 (dataviz validate_palette.js,
      six checks PASS per theme). Fixed platform order, never cycled. These two
      are data ink only: chrome and status never use them. */
@@ -127,6 +131,7 @@
 
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-hover: var(--destructive-hover);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-success: var(--success);
@@ -144,6 +149,8 @@
   --color-border-subtle: var(--border-subtle);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-switch-thumb: var(--switch-thumb);
 
   /* next/font sets the two --font-geist-* variables on <html>; Storybook has
      neither, hence the inner fallbacks. */
