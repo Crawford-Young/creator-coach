@@ -57,7 +57,7 @@ export interface RaidSubscriptionState {
   id: string
   // Twitch's own word for a live one, or revoked once Twitch says so.
   status: 'enabled' | 'webhook_callback_verification_pending' | 'revoked'
-  // Tells whether the subscription was made with the current EVENTSUB_SECRET.
+  // Tells whether the subscription was made with the current signing key.
   secretFingerprint: string
 }
 
@@ -143,9 +143,8 @@ export interface RaidLogDoc {
 
 // One raid Twitch told us about; written only by /api/eventsub/twitch.
 export interface IncomingRaidDoc {
-  _id: ObjectId
+  _id: string // Twitch's message id: a redelivery finds it taken
   creatorId: string
-  messageId: string // Twitch's message id, unique: a redelivery is a no-op
   fromBroadcasterId: string
   fromLogin: string // untrusted text
   viewers: number

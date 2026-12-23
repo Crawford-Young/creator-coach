@@ -1,10 +1,14 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ObjectId } from 'mongodb'
+import { Collection, ObjectId } from 'mongodb'
 
 const CALLBACK = 'https://coach.example/api/eventsub/twitch'
 const SECRET = 'placeholder-eventsub-secret'
 
+vi.hoisted(() => {
+  // A database of its own: the cron check writes to every Twitch account there is.
+  process.env.MONGODB_DB = 'creator-coach-test-eventsub-subscriptions'
+})
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 vi.mock('@/lib/eventsub/config', () => ({ getRaidSubscriptionConfig: vi.fn() }))
 vi.mock('next/server', async (importOriginal) => ({
@@ -16,15 +20,18 @@ import { after } from 'next/server'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { getRaidSubscriptionConfig } from '@/lib/eventsub/config'
 import { checkRaidSubscriptions, subscribeAfterSignIn } from '@/lib/eventsub/subscriptions'
+import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/report-error'
 import { seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
 
 const ROUTE = '/eventsub/subscriptions'
 const SIXTY_DAYS_MS = 60 * 86_400_000
 const PENDING = 'webhook_callback_verification_pending'
-const FINGERPRINT = expect.stringMatching(/^[0-9a-f]{16}$/) as string
+// Computed outside the app: HMAC-SHA256 of 'eventsub-secret-fingerprint' with SECRET, 16 hex digits.
+const FINGERPRINT = 'afad3121ab822655'
 
 let helix: HelixStub
+let warn: ReturnType<typeof vi.spyOn>
 const seeded: ObjectId[] = []
 
 async function seed(overrides: Partial<PlatformAccountDoc> = {}): Promise<PlatformAccountDoc> {
@@ -85,12 +92,59 @@ async function seedSubscribed(): Promise<PlatformAccountDoc> {
   return account
 }
 
+/**
+ * Twitch as it is for one broadcaster: it holds one subscription and refuses a
+ * second. The hooks run once an answer is settled, before the app gets it.
+ */
+function serveTwitch(
+  broadcasterId: string,
+  hooks: {
+    readonly beforeListAnswer?: () => Promise<void>
+    readonly beforeCreateAnswer?: (made: number) => Promise<void>
+  } = {},
+): { readonly heldId: () => string | undefined } {
+  let held: string | undefined
+  let made = 0
+  helix.on(`GET ${ROUTE}`, async () => {
+    const data = held ? [listed(broadcasterId, { id: held })] : []
+    await hooks.beforeListAnswer?.()
+    return { body: { data, pagination: {} } }
+  })
+  helix.on(`POST ${ROUTE}`, async () => {
+    if (held) return { status: 409, body: {} }
+    made += 1
+    const id = `made-${made}`
+    held = id
+    await hooks.beforeCreateAnswer?.(made)
+    return { status: 202, body: { data: [{ id, status: PENDING }] } }
+  })
+  helix.on(`DELETE ${ROUTE}`, ({ query }) => {
+    if (query.get('id') !== held) return { status: 404, body: {} }
+    held = undefined
+    return { status: 204 }
+  })
+  return { heldId: () => held }
+}
+
+/** Runs what a sign-in left for after its response. */
+async function runScheduled(): Promise<void> {
+  const task = vi.mocked(after).mock.lastCall![0] as () => Promise<void>
+  await task()
+}
+
+async function signIn({ creatorId }: Pick<PlatformAccountDoc, 'creatorId'>): Promise<void> {
+  subscribeAfterSignIn(creatorId)
+  await runScheduled()
+}
+
 function useSecret(secret: string): void {
   vi.mocked(getRaidSubscriptionConfig).mockReturnValue({ callback: CALLBACK, secret })
 }
 
 beforeEach(() => {
   helix = stubHelix()
+  warn = vi.spyOn(logger, 'warn')
+  warn.mockClear()
   vi.mocked(reportError).mockClear()
   vi.mocked(after).mockReset()
   vi.mocked(getRaidSubscriptionConfig).mockReturnValue({ callback: CALLBACK, secret: SECRET })
@@ -157,7 +211,7 @@ describe('checkRaidSubscriptions', () => {
   )
 
   it('replaces its own dead subscription and never removes any other', async () => {
-    const account = await seed()
+    const account = await seedSubscribed()
     const dead = { status: 'notification_failures_exceeded' }
     serveList(
       listed(account.externalId, dead),
@@ -208,7 +262,7 @@ describe('checkRaidSubscriptions', () => {
     expect(deletedIds()).toEqual([`sub-${account.externalId}`])
     expect(creates(account)).toHaveLength(1)
     const stored = (await stateOf(account))!
-    expect(stored).toEqual({ id: 'new-sub', status: PENDING, secretFingerprint: FINGERPRINT })
+    expect(stored).toMatchObject({ id: 'new-sub', status: PENDING })
     expect(stored.secretFingerprint).not.toBe(before.secretFingerprint)
 
     helix.calls.length = 0
@@ -227,28 +281,151 @@ describe('checkRaidSubscriptions', () => {
     expect(creates(account)).toHaveLength(1)
   })
 
-  it('on a 409, lists again and stores the subscription that got there first', async () => {
+  it('replaces a live subscription another deployment made in place of ours', async () => {
+    const account = await seedSubscribed()
+    serveList(listed(account.externalId, { id: 'not-ours' }))
+    await checkRaidSubscriptions()
+    expect(deletedIds()).toEqual(['not-ours'])
+    expect(creates(account)).toHaveLength(1)
+    expect((await stateOf(account))!.id).toBe('new-sub')
+  })
+
+  it('on a 409, does not take the subscription that got there first for its own', async () => {
     const account = await seed()
-    helix.on(`POST ${ROUTE}`, ({ body }) => {
-      // Parallel suites' accounts share this database.
-      if (!JSON.stringify(body).includes(account.externalId)) {
-        return { status: 202, body: { data: [{ id: 'other', status: PENDING }] } }
-      }
+    helix.on(`POST ${ROUTE}`, () => {
       serveList(listed(account.externalId))
       return { status: 409, body: {} }
     })
-    await checkRaidSubscriptions()
+    expect(await checkRaidSubscriptions()).toEqual([
+      { platform: 'twitch', task: 'raid_subscription', ok: true },
+    ])
     expect(reportError).not.toHaveBeenCalled()
-    expect(await stateOf(account)).toEqual({
-      id: `sub-${account.externalId}`,
-      status: 'enabled',
-      secretFingerprint: FINGERPRINT,
-    })
+    expect(warn.mock.calls).toEqual([
+      [{ externalId: account.externalId }, 'eventsub: another run or deployment subscribed first'],
+    ])
+    expect(await stateOf(account)).toBeUndefined()
   })
 
-  it('fails the account on a 409 when no live subscription turns up', async () => {
+  it.each(['both read the list first', 'the second runs inside the first one'])(
+    'settles after two runs at once, when %s',
+    async (order) => {
+      const account = await seed()
+      const isNested = order === 'the second runs inside the first one'
+      const bothListed = Promise.withResolvers<void>()
+      let lists = 0
+      const twitch = serveTwitch(account.externalId, {
+        beforeListAnswer: async () => {
+          lists += 1
+          if (lists === 2 || isNested) bothListed.resolve()
+          await bothListed.promise
+        },
+        // The first run hears its id only after the second has replaced and stored it.
+        beforeCreateAnswer: async (made) => {
+          if (isNested && made === 1) await checkRaidSubscriptions()
+        },
+      })
+
+      await (isNested
+        ? checkRaidSubscriptions()
+        : Promise.all([checkRaidSubscriptions(), checkRaidSubscriptions()]))
+      expect(helix.callsTo(`POST ${ROUTE}`)).toHaveLength(2)
+      await checkRaidSubscriptions()
+      expect((await stateOf(account))!.id).toBe(twitch.heldId())
+
+      helix.calls.length = 0
+      await checkRaidSubscriptions()
+      expect(creates(account)).toEqual([])
+      expect(deletedIds()).toEqual([])
+      expect(reportError).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not forget what another run stored while this one read the list', async () => {
     const account = await seed()
-    helix.on(`POST ${ROUTE}`, () => ({ status: 409, body: {} }))
+    let lists = 0
+    const twitch = serveTwitch(account.externalId, {
+      beforeListAnswer: async () => {
+        lists += 1
+        if (lists === 1) await checkRaidSubscriptions()
+      },
+    })
+    await checkRaidSubscriptions()
+    expect(twitch.heldId()).toBe('made-1')
+    expect((await stateOf(account))!.id).toBe('made-1')
+  })
+
+  it('keeps one subscription for creators who share a Twitch id, day after day', async () => {
+    const first = await seed()
+    const second = await seed({ externalId: first.externalId })
+    const twitch = serveTwitch(first.externalId)
+    for (let day = 1; day <= 4; day += 1) {
+      expect(await checkRaidSubscriptions()).toEqual([
+        { platform: 'twitch', task: 'raid_subscription', ok: true },
+      ])
+      expect(twitch.heldId()).toBe('made-1')
+      expect((await stateOf(first))!.id).toBe('made-1')
+      expect(await stateOf(second)).toEqual(await stateOf(first))
+    }
+
+    // One who joins later takes the same one, at sign-in.
+    const third = await seed({ externalId: first.externalId })
+    await signIn(third)
+    expect(twitch.heldId()).toBe('made-1')
+    expect(await stateOf(third)).toEqual(await stateOf(first))
+
+    // So does the one the database lists first.
+    await collections().platformAccounts.updateOne(
+      { _id: first._id },
+      { $unset: { raidSubscription: true } },
+    )
+    await signIn(first)
+    expect(await stateOf(first)).toEqual(await stateOf(second))
+    expect(creates(first)).toHaveLength(1)
+    expect(deletedIds()).toEqual([])
+  })
+
+  it.each(['is gone', 'is dead'])(
+    'leaves nothing for sign-in to trust when ours %s and the create fails',
+    async (how) => {
+      const account = await seedSubscribed()
+      if (how === 'is dead') serveList(listed(account.externalId, { status: 'user_removed' }))
+      const answerCreate = { status: 202, body: { data: [{ id: 'new-sub', status: PENDING }] } }
+      helix.on(`POST ${ROUTE}`, () => ({ status: 500, body: {} }))
+      expect((await checkRaidSubscriptions())[0]!.ok).toBe(false)
+      expect(await stateOf(account)).toBeUndefined()
+
+      serveList()
+      helix.on(`POST ${ROUTE}`, () => answerCreate)
+      await signIn(account)
+      expect((await stateOf(account))!.id).toBe('new-sub')
+    },
+  )
+
+  it('forgets the stored state before it asks Twitch to delete', async () => {
+    const account = await seedSubscribed()
+    serveList(listed(account.externalId, { status: 'user_removed' }))
+    helix.on(`DELETE ${ROUTE}`, () => ({ status: 500, body: {} }))
+    await checkRaidSubscriptions()
+    expect(await stateOf(account)).toBeUndefined()
+  })
+
+  it('deletes every one of ours when none can be kept', async () => {
+    const account = await seed()
+    serveList(
+      listed(account.externalId, { status: 'user_removed', id: 'one' }),
+      listed(account.externalId, { status: 'authorization_revoked', id: 'two' }),
+      listed(account.externalId, { id: 'three' }),
+    )
+    await checkRaidSubscriptions()
+    expect(deletedIds()).toEqual(['one', 'two', 'three'])
+  })
+
+  it.each(['none', 'a dead one'])('fails the account on a 409 when %s is listed', async (what) => {
+    const account = await seed()
+    helix.on(`POST ${ROUTE}`, () => {
+      if (what === 'a dead one') serveList(listed(account.externalId, { status: 'user_removed' }))
+      return { status: 409, body: {} }
+    })
     expect(await checkRaidSubscriptions()).toContainEqual(
       expect.objectContaining({ ok: false, error: 'api_error' }),
     )
@@ -347,11 +524,6 @@ describe('checkRaidSubscriptions', () => {
 })
 
 describe('subscribeAfterSignIn', () => {
-  async function runScheduled(): Promise<void> {
-    const task = vi.mocked(after).mock.calls[0]![0] as () => Promise<void>
-    await task()
-  }
-
   it('schedules nothing when switched off', () => {
     vi.mocked(getRaidSubscriptionConfig).mockReturnValue(null)
     subscribeAfterSignIn('creator')
@@ -380,8 +552,7 @@ describe('subscribeAfterSignIn', () => {
         { _id: account._id },
         { $set: { raidSubscription } },
       )
-      subscribeAfterSignIn(account.creatorId)
-      await runScheduled()
+      await signIn(account)
       expect(helix.callsTo(`GET ${ROUTE}`)).toHaveLength(1)
     },
   )
@@ -390,28 +561,32 @@ describe('subscribeAfterSignIn', () => {
     const account = await seedSubscribed()
     serveList(listed(account.externalId))
     useSecret('a-different-eventsub-secret')
-    subscribeAfterSignIn(account.creatorId)
-    await runScheduled()
+    await signIn(account)
     expect(deletedIds()).toEqual([`sub-${account.externalId}`])
     expect(creates(account)).toHaveLength(1)
   })
 
   it('leaves an enabled subscription, or a missing account, alone', async () => {
     const account = await seedSubscribed()
-    subscribeAfterSignIn(account.creatorId)
-    await runScheduled()
-    vi.mocked(after).mockReset()
-    subscribeAfterSignIn(new ObjectId().toHexString())
-    await runScheduled()
+    await signIn(account)
+    await signIn({ creatorId: new ObjectId().toHexString() })
     expect(helix.calls).toEqual([])
   })
 
   it('reports a failure and never rejects', async () => {
     const account = await seed()
     helix.on(`POST ${ROUTE}`, () => ({ status: 500, body: {} }))
-    subscribeAfterSignIn(account.creatorId)
-    await expect(runScheduled()).resolves.toBeUndefined()
+    await expect(signIn(account)).resolves.toBeUndefined()
     expect(reportError).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports and never rejects when the account cannot be read', async () => {
+    const failure = new Error('database gone')
+    const findOne = vi.spyOn(Collection.prototype, 'findOne').mockRejectedValueOnce(failure)
+    await expect(signIn({ creatorId: 'creator' })).resolves.toBeUndefined()
+    findOne.mockRestore()
+    expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('reports, and never throws, when the work cannot be scheduled', () => {
@@ -421,5 +596,14 @@ describe('subscribeAfterSignIn', () => {
     })
     expect(() => subscribeAfterSignIn('creator')).not.toThrow()
     expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+  })
+
+  it('does not break sign-in when the app address cannot be read', () => {
+    const error = new TypeError('Invalid URL')
+    vi.mocked(getRaidSubscriptionConfig).mockImplementation(() => {
+      throw error
+    })
+    expect(() => subscribeAfterSignIn('creator')).not.toThrow()
+    expect(reportError).toHaveBeenCalledWith(error)
   })
 })

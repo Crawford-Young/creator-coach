@@ -12,7 +12,6 @@ const EXPECTED_UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
-  { collection: 'incomingRaids', key: { messageId: 1 } },
 ] as const
 
 // The /content read path (issues #73, #82): the item list's creator-scoped,

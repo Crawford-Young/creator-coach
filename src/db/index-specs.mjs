@@ -71,8 +71,6 @@ export const UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
-  // Twitch may deliver one raid more than once; this keeps the first (#42).
-  { collection: 'incomingRaids', key: { messageId: 1 } },
 ]
 
 /**

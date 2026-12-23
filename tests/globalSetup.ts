@@ -41,8 +41,6 @@ export async function setup(): Promise<void> {
   // A developer's .env may hold a real key. Tests stub the Claude API and must
   // never be able to spend it, so blank it (src/env.ts reads '' as unset).
   process.env.ANTHROPIC_API_KEY = ''
-  // Likewise: a real secret would switch EventSub on for every suite.
-  process.env.EVENTSUB_SECRET = ''
 
   // Start an in-memory MongoDB instance for infrastructure tests that talk
   // to a real database. Overrides any MONGODB_URI/MONGODB_DB loaded above.

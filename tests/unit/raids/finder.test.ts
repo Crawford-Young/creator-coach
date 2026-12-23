@@ -416,9 +416,8 @@ describe('loadRaidFinder: raids you received', () => {
     viewers = 12,
   ): Promise<void> {
     await collections().incomingRaids.insertOne({
-      _id: new ObjectId(),
+      _id: new ObjectId().toHexString(),
       creatorId,
-      messageId: new ObjectId().toHexString(),
       fromBroadcasterId,
       fromLogin: `login${fromBroadcasterId}`,
       viewers,
