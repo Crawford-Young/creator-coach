@@ -10,8 +10,8 @@ const SECONDS_TO_MS = 1000
 /**
  * Copies the signIn event's fresh Twitch account tokens into
  * platformAccounts (encrypted), so connectors have credentials to work
- * with. Runs on every sign-in via authConfig.events.signIn. A second Twitch
- * account signs in all the same, but never replaces the linked one.
+ * with. Runs on every sign-in via authConfig.events.signIn. It never replaces
+ * the linked channel; sign-in itself keeps each person to one Twitch account.
  *
  * `account` MUST come from the signIn event itself — never re-read from the
  * adapter's `accounts` row. Auth.js only writes that row at FIRST link

@@ -298,8 +298,11 @@ describe('sign-ins that used to be locked out', () => {
     expect(await browser.signIn()).toBe('/')
     const userId = await browser.userId()
     expect(await browser.signIn()).toBe('/')
-
     expect(await browser.userId()).toBe(userId)
+
+    const fresh = new Browser()
+    expect(await fresh.signIn()).toBe('/')
+    expect(await fresh.userId()).toBe(userId)
     const rows = await getDb().collection('accounts').find(key).toArray()
     expect(rows).toHaveLength(2)
     expect(rows).toContainEqual(orphan)
@@ -433,7 +436,7 @@ describe('each person signs in with one Twitch account', () => {
     expect(loggedLines()).toEqual([{ step: 'link-account', errors: ['OAuthAccountNotLinked'] }])
   })
 
-  it('opens an account with the Twitch account linked first, not with a later one', async () => {
+  it('opens an account with the Twitch account the person started with', async () => {
     const owner = await signedIn()
     const later = newPerson()
     await getDb().collection('accounts').insertOne(accountRow(later, owner.userId))
@@ -471,7 +474,7 @@ describe('each person signs in with one Twitch account', () => {
     expect((await signedIn(owner.person)).userId).toBe(owner.userId)
   })
 
-  it('finds the account a person started with behind a later link', async () => {
+  it('finds the account a person started with among their links', async () => {
     const owner = await signedIn()
     const other = newPerson()
     await getDb().collection('accounts').insertOne(accountRow(other, owner.userId))
