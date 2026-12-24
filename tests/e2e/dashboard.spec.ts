@@ -118,7 +118,7 @@ test('a laptop screen holds the cards and the first row of charts', async ({ pag
   await expect(page.getByRole('slider', { name: 'Views, by day' })).toBeInViewport({ ratio: 1 })
 })
 
-test('the smallest phone never scrolls sideways', async ({ page, context }) => {
+test('a phone never scrolls sideways', async ({ page, context }) => {
   const creatorId = await seedSignedInCreator(context)
   await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
   // The longest name YouTube allows is 100 characters.
@@ -128,14 +128,16 @@ test('the smallest phone never scrolls sideways', async ({ page, context }) => {
     subscribers: 98_765_432 + day,
     views: 9_876_543_210 + day * 1000,
   }))
-  await page.setViewportSize({ width: 320, height: 640 })
-  await page.goto('/')
-  await expect(page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })).toBeAttached()
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 640 })
+    await page.goto('/')
+    await expect(page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })).toBeAttached()
 
-  const overflow = await page
-    .getByRole('main')
-    .evaluate((main) => main.scrollWidth - main.clientWidth)
-  expect(overflow).toBe(0)
+    const overflow = await page
+      .getByRole('main')
+      .evaluate((main) => main.scrollWidth - main.clientWidth)
+    expect(overflow, `at ${width}px`).toBe(0)
+  }
 })
 
 test('reading another day never moves the plot', async ({ page, context }) => {
