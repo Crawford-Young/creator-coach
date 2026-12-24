@@ -3,18 +3,26 @@
 import { getProviders, signIn } from 'next-auth/react'
 import { useLeavingAction } from '@/components/shell/use-leaving-action'
 import { Button, Spinner } from '@/lib/ui'
+import { cn } from '@/lib/utils'
 
-const SIGNIN_REDIRECT = '/'
-
-// Resolves as the browser starts to leave for Twitch.
-async function goToTwitch(): Promise<void> {
-  // Without this, signIn() leaves the page when our server does not answer.
-  if (!(await getProviders())) throw new Error('Auth.js did not answer')
-  await signIn('twitch', { redirectTo: SIGNIN_REDIRECT })
+interface SigninButtonProps {
+  readonly className?: string
+  /** Where Twitch sends the visitor back to. */
+  readonly redirectTo?: string
 }
 
-export function SigninButton(): React.JSX.Element {
-  const { status, start } = useLeavingAction(goToTwitch)
+// Resolves as the browser starts to leave for Twitch.
+async function goToTwitch(redirectTo: string): Promise<void> {
+  // Without this, signIn() leaves the page when our server does not answer.
+  if (!(await getProviders())) throw new Error('Auth.js did not answer')
+  await signIn('twitch', { redirectTo })
+}
+
+export function SigninButton({
+  className,
+  redirectTo = '/',
+}: SigninButtonProps): React.JSX.Element {
+  const { status, start } = useLeavingAction(() => goToTwitch(redirectTo))
 
   const isPending = status === 'pending'
   return (
@@ -24,7 +32,7 @@ export function SigninButton(): React.JSX.Element {
         type="button"
         onClick={start}
         aria-disabled={isPending}
-        className="min-w-48 aria-disabled:cursor-progress"
+        className={cn('min-w-48 aria-disabled:cursor-progress', className)}
       >
         {isPending && <Spinner size="sm" aria-hidden="true" />}
         {isPending ? 'Opening Twitch' : 'Continue with Twitch'}

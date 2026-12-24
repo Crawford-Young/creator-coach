@@ -41,6 +41,9 @@ export function signedInMessage(code: ErrorCode, name: string | undefined): stri
     const who = name ? ` as ${name}` : ''
     return `You're signed in${who}. Sign out first to use another Twitch account. To reconnect your own, switch to it on twitch.tv.`
   }
+  if (code === 'OAuthCallbackError') {
+    return 'Twitch did not finish that, so nothing changed. You are still signed in.'
+  }
   if (isOneOf(RETRIES, code)) return 'That did not work, and you are still signed in. Try again.'
   return null
 }
