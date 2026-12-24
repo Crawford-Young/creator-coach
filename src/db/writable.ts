@@ -5,6 +5,9 @@ import { UNIQUE_INDEXES } from '@/db/indexes'
 /** Collections whose inserts are only right with their unique index. */
 export type GuardedCollection = 'personaProfiles' | 'platformAccounts' | 'contentItems'
 
+/** Sign-in goes on without the index on `accounts`, so its inserts are not guarded. */
+type IndexedCollection = GuardedCollection | 'accounts'
+
 const NAMESPACE_NOT_FOUND = 26
 
 /** The database lacks the unique index this write relies on. The text is fixed: safe to log. */
@@ -25,7 +28,7 @@ type IndexState = 'missing' | 'listed' | 'finished'
  * in. Only $collStats tells, and a shared Atlas tier may refuse it: then the
  * index stays `listed`.
  */
-async function buildState(name: GuardedCollection, indexName: unknown): Promise<IndexState> {
+async function buildState(name: IndexedCollection, indexName: unknown): Promise<IndexState> {
   try {
     const [stats] = await getDb()
       .collection(name)
@@ -39,7 +42,7 @@ async function buildState(name: GuardedCollection, indexName: unknown): Promise<
   }
 }
 
-async function uniqueIndexState(name: GuardedCollection): Promise<IndexState> {
+async function uniqueIndexState(name: IndexedCollection): Promise<IndexState> {
   const wanted = JSON.stringify(UNIQUE_INDEXES.find(({ collection }) => collection === name)?.key)
   try {
     const index = (await getDb().collection(name).indexes()).find(
@@ -51,6 +54,11 @@ async function uniqueIndexState(name: GuardedCollection): Promise<IndexState> {
     if (error instanceof MongoServerError && error.code === NAMESPACE_NOT_FOUND) return 'missing'
     throw error
   }
+}
+
+/** Whether the unique index is there now. Asks the database every time, and remembers nothing. */
+export async function hasUniqueIndex(name: IndexedCollection): Promise<boolean> {
+  return (await uniqueIndexState(name)) !== 'missing'
 }
 
 /**

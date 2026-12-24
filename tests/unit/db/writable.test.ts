@@ -19,6 +19,7 @@ const REFUSAL = {
 const SERVER_TIMEOUT_MS = 60_000
 
 let assertWritable: (typeof import('@/db/writable'))['assertWritable']
+let hasUniqueIndex: (typeof import('@/db/writable'))['hasUniqueIndex']
 let client: MongoClient
 let db: Db
 const cleanups: (() => Promise<unknown>)[] = []
@@ -30,7 +31,7 @@ async function connect(uri: string): Promise<void> {
   vi.stubEnv('MONGODB_DB', name)
   vi.stubGlobal('mongoClient', undefined) // where src/db keeps its client
   vi.resetModules()
-  ;({ assertWritable } = await import('@/db/writable'))
+  ;({ assertWritable, hasUniqueIndex } = await import('@/db/writable'))
   const { getClient } = await import('@/db')
   const app = getClient()
   client = new MongoClient(uri)
@@ -130,4 +131,33 @@ describe('assertWritable', () => {
     },
     SERVER_TIMEOUT_MS,
   )
+})
+
+describe('hasUniqueIndex', () => {
+  it('asks the database every time, so an index that is gone counts as gone', async () => {
+    const accounts = db.collection('accounts')
+    const key = { provider: 1, providerAccountId: 1 } as const
+    expect(await hasUniqueIndex('accounts')).toBe(false)
+    await accounts.createIndex(key, { unique: true })
+    expect(await hasUniqueIndex('accounts')).toBe(true)
+
+    await accounts.dropIndexes()
+    await accounts.createIndex(key)
+
+    expect(await hasUniqueIndex('accounts')).toBe(false)
+  })
+
+  it('counts a listed index as there when the server refuses the stats', async () => {
+    await db
+      .collection('accounts')
+      .createIndex({ provider: 1, providerAccountId: 1 }, { unique: true })
+    const stats = vi.spyOn(Collection.prototype, 'aggregate').mockImplementation(() => {
+      throw new MongoServerError({ message: 'not allowed', code: 8000 })
+    })
+
+    expect(await hasUniqueIndex('accounts')).toBe(true)
+
+    expect(stats).toHaveBeenCalledTimes(1)
+    stats.mockRestore()
+  })
 })
