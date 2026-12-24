@@ -97,7 +97,9 @@ test.describe('on a phone', () => {
 
   test('the theme is switched in settings, where there is no sidebar', async ({ page }) => {
     await page.goto('/settings')
-    await page.getByRole('button', { name: 'Toggle theme' }).click()
+    const toggle = page.getByRole('button', { name: 'Toggle theme' })
+    await expect(toggle.locator('svg')).toBeVisible()
+    await toggle.click()
     await expect(page.locator('html')).toHaveClass(/light/)
   })
 
