@@ -29,6 +29,19 @@ function linkErrorCode(error: unknown): string {
   return PERSON_CAN_FIX.some((known) => error instanceof known) ? '1' : OUR_SIDE
 }
 
+// The path `start` sets the cookie on; a delete without it leaves the cookie in place.
+const STATE_COOKIE_PATH = '/api/connections/google'
+const LINKED_PATH = '/settings'
+// One of the fixed values above follows: nothing Google sends back is repeated in the URL.
+const FAILED_PATH = '/settings?googleLinkError='
+
+/** Back to the page that shows the link, with the one-use state cookie gone. */
+function finish(request: NextRequest, path: string): NextResponse {
+  const response = NextResponse.redirect(new URL(path, request.url))
+  response.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: STATE_COOKIE_PATH })
+  return response
+}
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   let creatorId: string
   try {
@@ -54,12 +67,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',
     )
-    const response = NextResponse.redirect(new URL(`/?googleLinkError=${errorCode}`, request.url))
-    response.cookies.delete(GOOGLE_STATE_COOKIE)
-    return response
+    return finish(request, `${FAILED_PATH}${errorCode}`)
   }
-
-  const response = NextResponse.redirect(new URL('/', request.url))
-  response.cookies.delete(GOOGLE_STATE_COOKIE)
-  return response
+  return finish(request, LINKED_PATH)
 }

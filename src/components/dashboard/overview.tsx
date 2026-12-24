@@ -1,15 +1,11 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/lib/ui'
+import Link from 'next/link'
+import { CalendarClock, Link2 } from 'lucide-react'
+import { Button, EmptyPanel } from '@/lib/ui'
 import { TrendChart } from '@/components/ui/chart/trend-chart'
 import { PlatformCard } from '@/components/dashboard/platform-card'
 import { RangePicker } from '@/components/dashboard/range-picker'
 import { ReauthBanner } from '@/components/dashboard/reauth-banner'
-import {
-  ConnectYouTubeCard,
-  GOOGLE_LINK_ERROR_PARAM,
-  YouTubeLinkButton,
-  YouTubeLinkError,
-} from '@/components/dashboard/youtube-link'
-import { SigninButton } from '@/components/shell/signin-button'
+import { ConnectYouTubeCard } from '@/components/dashboard/youtube-link'
 import { toOverviewCharts, toPlatformCards } from '@/components/dashboard/serialize'
 import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
 import type { DayMetrics } from '@/lib/metrics/query'
@@ -17,23 +13,12 @@ import type { LiveStatus } from '@/lib/metrics/live'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
 import type { Platform } from '@/db'
 
-interface EmptyDashboardProps {
-  readonly heading: string
-  readonly body: string
-  readonly children?: React.ReactNode
-}
+const SETTINGS_PATH = '/settings'
 
-function EmptyDashboard({ heading, body, children }: EmptyDashboardProps): React.JSX.Element {
-  return (
-    <Card>
-      <CardHeader className="flex flex-col gap-2">
-        <CardTitle>{heading}</CardTitle>
-        <CardDescription>{body}</CardDescription>
-      </CardHeader>
-      {children !== undefined && <CardContent>{children}</CardContent>}
-    </Card>
-  )
-}
+// grid-cols-1 lets a long channel name truncate; an implicit column would grow
+// to fit it. A last card with no neighbour takes the whole row.
+const CARD_GRID =
+  'grid grid-cols-1 gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2'
 
 interface SectionProps {
   readonly id: string
@@ -89,33 +74,27 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
   const charts = toOverviewCharts(props.series, platforms, rangeDays)
   const hasYouTube = platforms.includes('youtube')
 
-  // One attempt's outcome, so the range links drop it.
-  const rangeParams = new URLSearchParams(props.params)
-  const linkError = rangeParams.get(GOOGLE_LINK_ERROR_PARAM)
-  rangeParams.delete(GOOGLE_LINK_ERROR_PARAM)
-
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground">Overview</h1>
-        <RangePicker active={props.range} params={rangeParams} />
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Overview</h1>
+        <RangePicker active={props.range} params={props.params} />
       </header>
 
-      <YouTubeLinkError code={linkError} />
       <ReauthBanner accounts={props.accounts} />
 
       {props.accounts.length === 0 ? (
         <Section id="getting-started-heading" heading="Getting started">
-          <EmptyDashboard
-            heading="No platforms linked yet"
-            body="Link your Twitch or YouTube account to start seeing your numbers here."
-          >
-            <div className="flex flex-wrap gap-3">
-              {/* Signing in with Twitch again is what links it. */}
-              <SigninButton />
-              <YouTubeLinkButton>Connect YouTube</YouTubeLinkButton>
-            </div>
-          </EmptyDashboard>
+          <EmptyPanel
+            icon={<Link2 />}
+            message="No platforms linked yet"
+            description="Link your Twitch or YouTube account to start seeing your numbers here."
+            action={
+              <Button asChild>
+                <Link href={SETTINGS_PATH}>Link a platform</Link>
+              </Button>
+            }
+          />
         </Section>
       ) : props.series.length === 0 ? (
         // True whether the creator just linked an account or picked a range
@@ -126,22 +105,23 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
           heading="Getting started"
           className="flex flex-col gap-4"
         >
-          <EmptyDashboard
-            heading="No data for this range yet"
-            body="If you just connected an account, its first numbers can take until tomorrow to show up."
+          <EmptyPanel
+            icon={<CalendarClock />}
+            message="No data for this range yet"
+            description="If you just connected an account, its first numbers can take until tomorrow to show up."
           />
           {!hasYouTube && <ConnectYouTubeCard />}
         </Section>
       ) : (
         <>
-          <Section id="platforms-heading" heading="Platforms" className="flex flex-col gap-4">
+          <Section id="platforms-heading" heading="Platforms" className={CARD_GRID}>
             {cards.map((card) => (
               <PlatformCard key={card.platform} card={card} />
             ))}
             {!hasYouTube && <ConnectYouTubeCard />}
           </Section>
 
-          <Section id="trends-heading" heading="Trends" className="grid gap-8 xl:grid-cols-2">
+          <Section id="trends-heading" heading="Trends" className={CARD_GRID}>
             {charts.map((chart) => (
               <TrendChart
                 key={chart.id}

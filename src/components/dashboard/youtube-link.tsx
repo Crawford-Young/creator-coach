@@ -1,32 +1,6 @@
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/lib/ui'
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/lib/ui'
 
 const GOOGLE_LINK_PATH = '/api/connections/google/start'
-
-/** Set on the redirect back to the dashboard when the Google callback could not link. */
-export const GOOGLE_LINK_ERROR_PARAM = 'googleLinkError'
-
-const LINK_ERRORS = new Map([
-  [
-    'different_channel',
-    'That Google account has a different YouTube channel from the one connected here, so nothing changed. Try again with the Google account that owns the connected channel.',
-  ],
-  [
-    'channel_taken',
-    'That YouTube channel is already connected to another Creator Coach account, so nothing changed. Sign in with that account to see its numbers, or connect a different channel.',
-  ],
-  ['our_side', "YouTube didn't connect because of a problem on our side. Try again later."],
-])
-const OTHER_LINK_ERROR =
-  "YouTube didn't connect. Try again with the Google account that owns your channel, and allow everything Google asks for."
 
 interface YouTubeLinkButtonProps {
   readonly children: string
@@ -60,20 +34,5 @@ export function ConnectYouTubeCard(): React.JSX.Element {
         <YouTubeLinkButton>Connect YouTube</YouTubeLinkButton>
       </CardContent>
     </Card>
-  )
-}
-
-export interface YouTubeLinkErrorProps {
-  /** The request's `googleLinkError` value; null when the last attempt did not fail. */
-  readonly code: string | null
-}
-
-/** Says why the last connection attempt changed nothing, and what to do next. */
-export function YouTubeLinkError({ code }: YouTubeLinkErrorProps): React.JSX.Element | null {
-  if (code === null) return null
-  return (
-    <Alert variant="warning">
-      <AlertDescription>{LINK_ERRORS.get(code) ?? OTHER_LINK_ERROR}</AlertDescription>
-    </Alert>
   )
 }

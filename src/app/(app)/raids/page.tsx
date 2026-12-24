@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import { cancelRaid, dontSuggestChannel, startRaid } from '@/lib/actions/raids'
 import { loadCollabTab, type CollabTab } from '@/lib/collab/finder'
@@ -11,6 +12,8 @@ import { CollabSkeleton } from '@/components/collab/collab-skeleton'
 import { CollabView } from '@/components/collab/collab-view'
 import { RaidAccessPrompt } from '@/components/raids/raid-access-prompt'
 import { RaidsView } from '@/components/raids/raids-view'
+
+export const metadata: Metadata = { title: 'Raids' }
 
 interface CollabResultsProps {
   readonly tab: Promise<CollabTab>

@@ -1,65 +1,47 @@
 import { z } from 'zod'
 
-const identitySchema = z.object({
-  mainDraw: z.string().min(1),
-  archetype: z.string().min(1),
-})
+/** The longest single answer the wizard may save, in characters. */
+export const PERSONA_TEXT_MAX = 2000
+/** The longest entry in a list answer, in characters. */
+export const PERSONA_ITEM_MAX = 500
+/** The most entries in one list answer. */
+export const PERSONA_ITEMS_MAX = 50
 
-const contentPillarsSchema = z.object({
-  anchor: z.object({
-    name: z.string().min(1),
-    mode: z.string().min(1),
-  }),
-  rotation: z.array(z.string()),
-})
+const WILDCARD_MIN = 0
+const WILDCARD_MAX = 10
 
-const voiceSchema = z.object({
-  toneWords: z.array(z.string()),
-  sampleLines: z.array(z.string()),
-  dos: z.array(z.string()),
-  donts: z.array(z.string()),
-  wildcardDial: z.number().int().min(0).max(10),
-})
+function profileSchema(text: z.ZodString, list: z.ZodArray<z.ZodString>) {
+  return z.object({
+    identity: z.object({ mainDraw: text, archetype: text }),
+    contentPillars: z.object({
+      anchor: z.object({ name: text, mode: text }),
+      rotation: list,
+    }),
+    voice: z.object({
+      toneWords: list,
+      sampleLines: list,
+      dos: list,
+      donts: list,
+      wildcardDial: z.number().int().min(WILDCARD_MIN).max(WILDCARD_MAX),
+    }),
+    philosophy: z.object({ values: list, statement: text }),
+    audience: z.object({ description: text, servesWho: text }),
+    constraints: z.object({ timezone: text, weeklySchedule: text, collabAvailability: text }),
+    sustainability: z.object({ energyPatterns: text, burnoutTriggers: list, restNeeds: text }),
+    platforms: z.object({
+      primary: z.object({ type: text, handle: text }),
+      clipTargets: list,
+    }),
+  })
+}
 
-const philosophySchema = z.object({
-  values: z.array(z.string()),
-  statement: z.string().min(1),
-})
+/** Reads a stored profile. It has no maximum lengths, so one saved before they existed still loads. */
+export const personaProfileSchema = profileSchema(z.string().min(1), z.array(z.string()))
 
-const audienceSchema = z.object({
-  description: z.string().min(1),
-  servesWho: z.string().min(1),
-})
-
-const constraintsSchema = z.object({
-  timezone: z.string().min(1),
-  weeklySchedule: z.string().min(1),
-  collabAvailability: z.string().min(1),
-})
-
-const sustainabilitySchema = z.object({
-  energyPatterns: z.string().min(1),
-  burnoutTriggers: z.array(z.string()),
-  restNeeds: z.string().min(1),
-})
-
-const platformsSchema = z.object({
-  primary: z.object({
-    type: z.string().min(1),
-    handle: z.string().min(1),
-  }),
-  clipTargets: z.array(z.string()),
-})
-
-export const personaProfileSchema = z.object({
-  identity: identitySchema,
-  contentPillars: contentPillarsSchema,
-  voice: voiceSchema,
-  philosophy: philosophySchema,
-  audience: audienceSchema,
-  constraints: constraintsSchema,
-  sustainability: sustainabilitySchema,
-  platforms: platformsSchema,
-})
+/** Checks a profile before it is saved: the same shape, with maximum lengths. */
+export const personaInputSchema = profileSchema(
+  z.string().min(1).max(PERSONA_TEXT_MAX),
+  z.array(z.string().max(PERSONA_ITEM_MAX)).max(PERSONA_ITEMS_MAX),
+)
 
 export type PersonaProfile = z.infer<typeof personaProfileSchema>

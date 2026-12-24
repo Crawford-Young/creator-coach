@@ -1,4 +1,8 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
+import { auth } from '@/lib/auth'
+import type { RawSearchParams } from '@/lib/search-params'
+import { isRefusal, signedInMessage, signinErrorMessage } from '@/lib/signin-error'
 import {
   Alert,
   AlertDescription,
@@ -8,11 +12,15 @@ import {
   CardDescription,
   CardHeader,
 } from '@/lib/ui'
+import { cn } from '@/lib/utils'
+import { AuthBackdrop } from '@/components/shell/auth-backdrop'
+import { BrandMark } from '@/components/shell/brand-mark'
 import { SigninButton } from '@/components/shell/signin-button'
 import { SignoutButton } from '@/components/shell/signout-button'
-import { auth } from '@/lib/auth'
-import type { RawSearchParams } from '@/lib/search-params'
-import { isRefusal, signedInMessage, signinErrorMessage } from '@/lib/signin-error'
+
+const MARK_SIZE = 40
+
+export const metadata: Metadata = { title: 'Sign in' }
 
 interface SigninPageProps {
   readonly searchParams: Promise<RawSearchParams>
@@ -32,40 +40,51 @@ export default async function SigninPage({
   const message = user ? signedInMessage(error, name) : signinErrorMessage(error)
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-8">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          {/* CardTitle is a fixed <h3>; this is the page's only heading, so it is
-              a real <h1> carrying CardTitle's classes. */}
-          <h1 className="leading-none font-semibold tracking-tight">
+    <main className="flex min-h-dvh flex-col items-center justify-center p-4">
+      <AuthBackdrop />
+      <div className="flex w-full max-w-sm flex-col gap-8">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <BrandMark size={MARK_SIZE} />
+          <h1 className="text-2xl font-semibold tracking-tight">
             {user ? 'Creator Coach' : 'Sign in to Creator Coach'}
           </h1>
-          {!user && <CardDescription>Connect your Twitch account to continue.</CardDescription>}
+        </div>
+        <Card className="relative overflow-hidden">
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-px bg-accent" />
           {/* A refusal names the person itself. */}
-          {user && !isRefusal(error) && (
-            <CardDescription className="break-words">
-              {name ? `You are signed in as ${name}` : 'You are signed in.'}
-            </CardDescription>
+          {!(user && isRefusal(error)) && (
+            <CardHeader className="text-center">
+              <CardDescription className="break-words">
+                {!user && 'Connect your Twitch account to continue.'}
+                {user && (name ? `You are signed in as ${name}` : 'You are signed in.')}
+              </CardDescription>
+            </CardHeader>
           )}
-        </CardHeader>
-        <CardContent>
-          {message && (
-            <Alert variant="destructive" className="mb-4">
-              <AlertDescription className="break-words">{message}</AlertDescription>
-            </Alert>
-          )}
-          {user ? (
-            <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/">Continue</Link>
-              </Button>
-              <SignoutButton variant="ghost" />
-            </div>
-          ) : (
-            <SigninButton />
-          )}
-        </CardContent>
-      </Card>
+          <CardContent className={cn('flex flex-col gap-4', user && isRefusal(error) && 'pt-6')}>
+            {message && (
+              <Alert variant="destructive">
+                <AlertDescription className="break-words">{message}</AlertDescription>
+              </Alert>
+            )}
+            {user ? (
+              <div className="flex flex-wrap gap-3">
+                <Button asChild className="flex-1">
+                  <Link href="/">Continue</Link>
+                </Button>
+                <SignoutButton variant="outline" className="flex-1" />
+              </div>
+            ) : (
+              <SigninButton className="w-full" />
+            )}
+          </CardContent>
+        </Card>
+        <Link
+          href="/privacy"
+          className="self-center text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+        >
+          Privacy
+        </Link>
+      </div>
     </main>
   )
 }

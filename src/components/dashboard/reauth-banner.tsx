@@ -13,7 +13,8 @@ function ReauthAction({ platform }: ReauthActionProps): React.JSX.Element | null
   if (platform === 'twitch') {
     // Signing in with Twitch again is the re-link: the Auth.js signIn event
     // flips the account back to active (W1 #6).
-    return <SigninButton />
+    // As wide as its idle label needs, so the row does not reflow on press.
+    return <SigninButton label="Reconnect Twitch" className="min-w-38" />
   }
   if (platform === 'youtube') {
     return <YouTubeLinkButton>Reconnect YouTube</YouTubeLinkButton>

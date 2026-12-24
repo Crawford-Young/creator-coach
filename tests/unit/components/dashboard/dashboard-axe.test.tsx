@@ -60,7 +60,7 @@ describe('Overview surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
-  it('raises no violations with the connect card and a failed YouTube connection', async () => {
+  it('raises no violations with the connect card', async () => {
     const { container } = render(
       <AppLayout>
         <DashboardOverview
@@ -68,7 +68,6 @@ describe('Overview surface accessibility', () => {
           accounts={[TWITCH_ACCOUNT]}
           series={OVERVIEW_SERIES}
           live={OFFLINE}
-          params={new URLSearchParams('googleLinkError=1')}
           now={OVERVIEW_NOW}
         />
       </AppLayout>,

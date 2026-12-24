@@ -79,19 +79,18 @@ describe('DashboardOverview', () => {
     expect(screen.getByRole('heading', { name: 'Twitch' })).toBeInTheDocument()
   })
 
-  it('offers both platforms to a creator with nothing linked', () => {
+  it('sends a creator with nothing linked to settings', () => {
     render(
       <DashboardOverview range="7d" accounts={[]} series={[]} live={OFFLINE} now={OVERVIEW_NOW} />,
     )
 
-    expect(screen.getByRole('heading', { name: 'No platforms linked yet' })).toBeInTheDocument()
+    expect(screen.getByText('No platforms linked yet')).toBeInTheDocument()
     expect(
       screen.getByText('Link your Twitch or YouTube account to start seeing your numbers here.'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Continue with Twitch' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Connect YouTube' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /link a platform/i })).toHaveAttribute(
       'href',
-      '/api/connections/google/start',
+      '/settings',
     )
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()
   })
@@ -134,25 +133,6 @@ describe('DashboardOverview', () => {
     expect(screen.queryByRole('link', { name: 'Connect YouTube' })).not.toBeInTheDocument()
   })
 
-  it('reports a failed YouTube connection once, without the range links repeating it', () => {
-    render(
-      <DashboardOverview
-        range="7d"
-        accounts={[TWITCH_ACCOUNT]}
-        series={OVERVIEW_SERIES}
-        live={OFFLINE}
-        params={new URLSearchParams('googleLinkError=1&keep=me')}
-        now={OVERVIEW_NOW}
-      />,
-    )
-
-    expect(screen.getByRole('alert')).toHaveTextContent("YouTube didn't connect.")
-    expect(screen.getByRole('link', { name: '30 days' })).toHaveAttribute(
-      'href',
-      '?keep=me&range=30d',
-    )
-  })
-
   // An empty series can mean "just connected" OR "picked a range that predates
   // the outage" — the copy has to be true of both, since the component cannot
   // tell them apart without a second query.
@@ -167,7 +147,7 @@ describe('DashboardOverview', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'No data for this range yet' })).toBeInTheDocument()
+    expect(screen.getByText('No data for this range yet')).toBeInTheDocument()
     expect(
       screen.getByText(
         'If you just connected an account, its first numbers can take until tomorrow to show up.',
@@ -190,7 +170,7 @@ describe('DashboardOverview', () => {
     )
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'No data for this range yet' })).toBeInTheDocument()
+    expect(screen.getByText('No data for this range yet')).toBeInTheDocument()
   })
 
   // Twitch linked, but only YouTube reported inside this range. The page-level
@@ -223,7 +203,7 @@ describe('DashboardOverview', () => {
       />,
     )
 
-    expect(screen.getByText(/live/i)).toHaveTextContent('LIVE 342 watching')
+    expect(screen.getByText(/live/i)).toHaveTextContent('Live, 342 watching')
   })
 
   // The all-time axis has no arithmetic boundary — it starts at the earliest day

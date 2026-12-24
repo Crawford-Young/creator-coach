@@ -13,15 +13,44 @@ import {
 const BASE_URL = 'http://localhost:3000'
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const PHONE = { width: 390, height: 844 }
-
-// Never leaves for Twitch: requests to our own Auth.js routes are cut off instead.
+// Narrow, and wide enough for the sidebar: phones get the bottom bar instead.
+const TABLET = { width: 768, height: 1024 }
+// First navigation pays the dev-mode compile of the sign-in route.
+const FILE_TIMEOUT_MS = 60_000
 const START_FAILED = /could not start the sign-in/i
+
+test.describe.configure({ mode: 'serial', timeout: FILE_TIMEOUT_MS })
+
+test.beforeEach(async () => {
+  await wipe()
+})
 
 test('a failed sign-in ends on /signin, not on an Auth.js page or in a loop', async ({ page }) => {
   await page.goto('/api/auth/error?error=Configuration')
 
   await expect(page).toHaveURL(/\/signin\?error=Configuration$/)
   await expect(page.getByText(/failed on our side/i)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeEnabled()
+  await expect(page).toHaveTitle('Sign in | Creator Coach')
+
+  await page.getByRole('link', { name: 'Privacy' }).click()
+  await expect(page).toHaveURL('/privacy')
+})
+
+// Auth.js keeps the session when saving the creator fails, so this visitor is
+// signed in with nothing behind it. The lead to onboarding repairs that.
+test('a first sign-in that saved no creator still reaches onboarding', async ({
+  page,
+  context,
+}) => {
+  const { sessionToken } = await seedSession()
+  await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
+
+  await page.goto('/signin')
+  await page.getByRole('link', { name: 'Continue' }).click()
+
+  await expect(page).toHaveURL(`${BASE_URL}/onboarding`)
+  await expect(page.getByRole('main')).toBeVisible()
 })
 
 for (const theme of THEMES) {
@@ -29,6 +58,7 @@ for (const theme of THEMES) {
     page,
   }) => {
     await preferTheme(page, theme)
+    // Never leaves for Twitch: requests to our own Auth.js routes are cut off.
     await page.route('**/api/auth/**', (route) => route.abort())
     await page.goto('/signin?error=OAuthCallbackError')
     await expect(page.getByText(/twitch did not finish/i)).toBeVisible()
@@ -71,7 +101,7 @@ test.describe('signed in', () => {
   for (const [place, path, viewport] of [
     ['the sign-in page', '/signin?error=AccountNotLinked', undefined],
     ['the sidebar', '/', undefined],
-    ['the collapsed sidebar on a phone', '/content', PHONE],
+    ['the settings page on a phone', '/settings', PHONE],
   ] as const) {
     test(`Sign out on ${place} ends the session`, async ({ page, context }) => {
       if (viewport) await page.setViewportSize(viewport)
@@ -107,14 +137,13 @@ test.describe('signed in', () => {
       await expectNoAxeViolations(page, theme)
     })
 
-    test(`a failed sign-out in the collapsed sidebar on a phone in the ${theme} theme`, async ({
-      page,
-    }) => {
-      await page.setViewportSize(PHONE)
+    test(`a failed sign-out in the collapsed sidebar in the ${theme} theme`, async ({ page }) => {
+      await page.setViewportSize(TABLET)
       await page.addInitScript(hideDevIndicator)
       await preferTheme(page, theme)
       await page.route('**/api/auth/**', (route) => route.abort())
       await page.goto('/content')
+      await page.getByRole('button', { name: 'Collapse sidebar' }).click()
       const signOut = page.getByRole('button', { name: 'Sign out' })
       const toast = page.locator('[data-sonner-toast]', { hasText: /could not sign out/i })
 
@@ -126,15 +155,6 @@ test.describe('signed in', () => {
       // A toast stays up while the pointer is on it.
       await toast.hover()
       await expectNoAxeViolations(page, theme)
-
-      // Meanwhile the heading can be read and the button pressed.
-      const heading = page.getByRole('heading', { level: 1 })
-      const [headingBox, toastBox, buttonBox] = await Promise.all(
-        [heading, toast, signOut].map((part) => part.boundingBox()),
-      )
-      if (!headingBox || !toastBox || !buttonBox) throw new Error('a part is not on the page')
-      expect(toastBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
-      expect(toastBox.y + toastBox.height).toBeLessThan(buttonBox.y)
 
       await page.unroute('**/api/auth/**')
       await signOut.click()

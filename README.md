@@ -100,7 +100,7 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 - **Tokens** are encrypted at rest (`src/lib/token-crypto.ts`, `v1:` AES-256-GCM format) and refreshed through `getFreshTwitchToken`/`getFreshGoogleToken` (`src/lib/connectors/token-refresh.ts`). A provider 401 forces one refresh-and-retry; a second 401 is a hard error. When the refresh grant itself is rejected, `ReauthRequiredError` flips the account to `reauth_required` and reports to reportError — callers just skip the account.
 - **Storage**: `contentItems` upserts on the unique `(platform, externalId)` index; `metricSnapshots` is a MongoDB **time-series** collection, except in production, where it is a plain one and stays so (code must work on both: no upserts, no unique indexes) — idempotency is query-before-insert, owned by each writer.
 - **Content types**: Twitch archives are `vod`, clips `clip`. A YouTube live broadcast (upcoming, live or finished) is also `vod`, so the VOD filter means past streams on both platforms; other YouTube uploads are `short` at 1-180 s, else `video`. Rules and the one-time reclassification of a broadcast first seen live: `CLAUDE.md` → YouTube content type.
-- **YouTube backfill**: connecting YouTube on the dashboard ("Connect YouTube") runs `backfillYouTubeChannel` once the OAuth callback has answered (`after()`) — full channel-history day series from the YouTube Analytics API, chunked 365 days per request, skipping days already present so re-linking never duplicates the series.
+- **YouTube backfill**: connecting YouTube on the dashboard or on `/settings` ("Connect YouTube") runs `backfillYouTubeChannel` once the OAuth callback has answered (`after()`) — full channel-history day series from the YouTube Analytics API, chunked 365 days per request, skipping days already present so re-linking never duplicates the series.
 
 ### Cron / live-poll ops
 
@@ -110,12 +110,12 @@ Platform data flows through a shared connector contract (`src/lib/connectors/typ
 
 ### Weekly Google re-link ritual
 
-The Google OAuth app runs in **Testing** status, so refresh tokens expire every 7 days. When YouTube sync starts failing with `reauth_required`, use "Reconnect YouTube" on the dashboard — the backfill's skip-existing-days idempotency makes re-linking safe.
+The Google OAuth app runs in **Testing** status, so refresh tokens expire every 7 days. When YouTube sync starts failing with `reauth_required`, use "Reconnect YouTube" on the dashboard or on `/settings` — the backfill's skip-existing-days idempotency makes re-linking safe.
 
 ## E2E pattern
 
 Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spins up an in-memory MongoDB (`mongodb-memory-server`, port 27097) and injects placeholder env vars — a server booted this way never touches a real Atlas cluster and needs no real credentials. Outside CI, Playwright instead reuses whatever already holds :3000, so stop your own dev server first. Specs authenticate by seeding a session document directly into the memory database (database session strategy), not by driving the Twitch OAuth flow.
 
-Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/raids` and its Collab tab) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
+Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/settings`, `/raids` and its Collab tab, `/privacy`, `/terms`) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
 
 Twitch, Google and Claude are stubbed inside the server: `start-server.mjs` preloads `tests/e2e/helpers/stub-upstreams.mjs`, which answers their hosts and throws on any other non-local one (logged as `e2e stub: no answer for ...`). The first digit of the seeded Twitch id picks the scenario; the list is at the top of that file.

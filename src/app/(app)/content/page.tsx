@@ -1,8 +1,11 @@
+import type { Metadata } from 'next'
 import { requireDashboardCreator } from '@/lib/dashboard-auth'
 import { listContent } from '@/lib/metrics/content-list'
 import { parseContentQuery } from '@/lib/content-query'
 import { toSearchParams, type RawSearchParams } from '@/lib/search-params'
 import { ContentLibrary } from '@/components/dashboard/content-library'
+
+export const metadata: Metadata = { title: 'Content' }
 
 interface ContentPageProps {
   readonly searchParams: Promise<RawSearchParams>

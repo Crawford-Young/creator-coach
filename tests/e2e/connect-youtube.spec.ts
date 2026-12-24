@@ -64,9 +64,12 @@ test('connects a YouTube channel for the first time and brings in its history', 
   await page.goto('/')
   await page.getByRole('link', { name: 'Connect YouTube' }).click()
 
+  await expect(page.getByRole('link', { name: 'Reconnect YouTube' })).toBeVisible()
+  await expect(page).toHaveURL(`${BASE_URL}/settings`)
+
+  await page.goto('/')
   const platforms = page.getByRole('region', { name: 'Platforms' })
   await expect(platforms.getByRole('heading', { name: 'YouTube', exact: true })).toBeVisible()
-  await expect(page).toHaveURL(`${BASE_URL}/`)
   await expect(page.getByRole('link', { name: 'Connect YouTube' })).toHaveCount(0)
 
   const account = await findYouTubeAccount(creatorId)
@@ -80,7 +83,7 @@ test('connects a YouTube channel for the first time and brings in its history', 
 
   await expect(async () => {
     await page.reload()
-    await expect(platforms.getByText('Watch time')).toBeVisible()
+    await expect(platforms.getByText('Watch minutes')).toBeVisible()
   }).toPass()
 })
 
@@ -98,13 +101,15 @@ for (const [reason, answer] of FAILED_TRIES) {
     await page.goto('/')
     await page.getByRole('link', { name: 'Connect YouTube' }).click()
 
-    await expect(page.getByRole('main').getByRole('alert')).toContainText("YouTube didn't connect.")
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
+      'Could not connect YouTube. Try again with',
+    )
     expect(await findYouTubeAccount(creatorId)).toBeNull()
 
     await page.unroute(START_ROUTE)
     await answerConsent(page, { code: 'granted' })
     await page.getByRole('link', { name: 'Connect YouTube' }).click()
-    await expect(page.getByRole('heading', { name: 'YouTube', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Reconnect YouTube' })).toBeVisible()
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
   })
 }
@@ -139,15 +144,14 @@ test('asks for a sign-in when the session has run out', async ({ page, context }
 })
 
 for (const theme of THEMES) {
-  test(`axe: the connect card and a failed try have zero violations in the ${theme} theme`, async ({
+  test(`axe: the connect card has zero violations in the ${theme} theme`, async ({
     page,
     context,
   }) => {
     await seedTwitchCreator(context)
     await preferTheme(page, theme)
 
-    await page.goto('/?googleLinkError=1')
-    await expect(page.getByRole('main').getByRole('alert')).toBeVisible()
+    await page.goto('/')
     await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })

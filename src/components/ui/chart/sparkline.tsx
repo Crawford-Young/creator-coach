@@ -7,7 +7,7 @@ import { makeScales } from '@/components/ui/chart/scales'
 const DEFAULT_WIDTH = 120
 const DEFAULT_HEIGHT = 32
 const STROKE_WIDTH = 2
-const POINT_RADIUS = 2
+const LONE_POINT_SIZE = 4
 const EMPTY_STATE_STROKE_WIDTH = 1
 const EMPTY_STATE_DASH = '2,2'
 
@@ -35,13 +35,20 @@ export function Sparkline(props: SparklineProps): React.JSX.Element {
   // emits a segment for a gap.
   if (segments.length === 0) {
     return (
-      <svg aria-hidden="true" viewBox={viewBox} style={style}>
+      <svg
+        aria-hidden="true"
+        viewBox={viewBox}
+        preserveAspectRatio="none"
+        className="overflow-visible"
+        style={style}
+      >
         <line
           x1={0}
           y1={height / 2}
           x2={width}
           y2={height / 2}
-          stroke="currentColor"
+          stroke="var(--border)"
+          vectorEffect="non-scaling-stroke"
           strokeWidth={EMPTY_STATE_STROKE_WIDTH}
           strokeDasharray={EMPTY_STATE_DASH}
         />
@@ -58,30 +65,31 @@ export function Sparkline(props: SparklineProps): React.JSX.Element {
     .y((point) => y(point.v as number))
 
   return (
-    <svg aria-hidden="true" viewBox={viewBox} style={style}>
-      {segments.map((segment, index) =>
-        segment.length === 1 ? (
-          <circle
-            key={index}
-            cx={x(segment[0].t)}
-            cy={y(segment[0].v as number)}
-            r={POINT_RADIUS}
-            fill={props.color}
-          />
-        ) : (
-          <path
-            key={index}
-            // segment.length is always >=2 here (segmentSeries never emits
-            // empty segments, and the length===1 case is the branch above),
-            // so d3's line() always has defined points to draw and never
-            // returns null — a `?? ''` fallback would be an untestable branch.
-            d={line(segment) as string}
-            fill="none"
-            stroke={props.color}
-            strokeWidth={STROKE_WIDTH}
-          />
-        ),
-      )}
+    <svg
+      aria-hidden="true"
+      viewBox={viewBox}
+      preserveAspectRatio="none"
+      className="overflow-visible"
+      style={style}
+    >
+      {segments.map((segment, index) => (
+        <path
+          key={index}
+          // segmentSeries never emits an empty segment, so d3's line() always
+          // has a point to draw and never returns null; a `?? ''` fallback
+          // would be an untestable branch.
+          d={line(segment) as string}
+          fill="none"
+          stroke={props.color}
+          // The box is stretched to its column. The stroke must not be, and a
+          // circle would turn into an oval, so a lone reading is a zero-length
+          // path whose round cap draws the dot.
+          strokeWidth={segment.length === 1 ? LONE_POINT_SIZE : STROKE_WIDTH}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
     </svg>
   )
 }
