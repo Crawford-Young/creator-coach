@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from 'node:util'
 import { MongoServerError, ObjectId } from 'mongodb'
 import type { Adapter, AdapterSession, AdapterUser } from 'next-auth/adapters'
 import { collections, getDb, type Platform } from '@/db'
+import { hasUniqueIndex } from '@/db/writable'
 import { logStepFailure, type AuthStep } from '@/lib/auth-log'
 
 /** Runs one adapter call; a failure is logged under its step, then goes on to Auth.js. */
@@ -20,6 +22,12 @@ async function logged<T>(step: AuthStep, call: () => T | PromiseLike<T>): Promis
 const UNLINKED_USER_GRACE_MS = 5 * 60 * 1000
 
 const DUPLICATE_KEY_CODE = 11000
+/** The unique indexes in src/db/index-specs.mjs; either may be missing. */
+const ACCOUNT_INDEX_KEY = { provider: 1, providerAccountId: 1 }
+const USER_INDEX_KEY = { userId: 1, provider: 1 }
+/** How long a refused sign-in waits for the database to confirm that index; no answer is a no. */
+const INDEX_CHECK_LIMIT_MS = 2000
+const MAX_LINK_ATTEMPTS = 3
 
 type AccountKey = Parameters<NonNullable<Adapter['getUserByAccount']>>[0]
 type AccountLink = Pick<
@@ -90,23 +98,85 @@ async function assertOnlyAccount({
 }
 
 /**
- * Links a user's one account. The row takes the user's id, so of two links
- * stored at once the database keeps one; the other must be for the same account.
+ * Whether the database confirms the unique index in time. A listed index whose
+ * build state it does not tell counts: it has just refused a link, so it is enforced.
  */
-async function linkOnlyAccount(base: Required<Adapter>, link: AccountLink): Promise<void> {
-  const { userId, provider, providerAccountId } = link
-  await assertOnlyAccount(link)
+async function isAccountIndexConfirmed(): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), INDEX_CHECK_LIMIT_MS)
+  })
   try {
-    await base.linkAccount({ ...link, id: userId })
-  } catch (error) {
-    const isStored =
-      error instanceof MongoServerError &&
-      error.code === DUPLICATE_KEY_CODE &&
-      '_id' in error.keyPattern
-    if (!isStored) throw error
-    const row = { _id: new ObjectId(userId), provider, providerAccountId }
-    if (!(await getDb().collection('accounts').findOne(row))) throw new AccountTakenError()
+    return await Promise.race([hasUniqueIndex('accounts').catch(() => false), limit])
+  } finally {
+    clearTimeout(timer)
   }
+}
+
+/** Runs a write, or returns the refusal of a row that is there already. */
+async function refusalOf(write: () => PromiseLike<unknown>): Promise<MongoServerError | null> {
+  try {
+    await write()
+    return null
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === DUPLICATE_KEY_CODE) return error
+    throw error
+  }
+}
+
+/**
+ * Links a user's one account, or changes nothing and returns the user who has
+ * that account already. The row takes the user's id, so of two links stored at
+ * once for a user the database keeps one; the other must be for the same account.
+ * A row that moved (below) has another id, which the index by user makes up for.
+ *
+ * Of two users linking one account at once, the unique index keeps one. A row
+ * whose user is gone moves to `userId`, but only while it still names that
+ * user; whoever comes second starts over and finds the first.
+ *
+ * A database without that index takes every link, as it did before the index
+ * existed, and an ordinary sign-in is never refused, so it asks nothing more.
+ * After a refusal, finding the owner relies on the index: unless the database
+ * confirms it, or when three tries do not settle who has the account, the
+ * refusal stands.
+ */
+async function linkOnlyAccount(
+  base: Required<Adapter>,
+  link: AccountLink,
+): Promise<AdapterUser | null> {
+  const { userId, provider, providerAccountId } = link
+  const account = { provider, providerAccountId }
+  const own = { userId: new ObjectId(userId) }
+  const accounts = getDb().collection<{ userId: ObjectId }>('accounts')
+  const store = () => refusalOf(async () => base.linkAccount({ ...link, id: userId }))
+  await assertOnlyAccount(link)
+  let refusal = await store()
+  for (let attempt = 1; refusal; attempt += 1) {
+    const { keyPattern } = refusal
+    if ('_id' in keyPattern || isDeepStrictEqual(keyPattern, USER_INDEX_KEY)) {
+      if (await accounts.findOne({ ...own, ...account })) return null
+      throw new AccountTakenError()
+    }
+    const isAccountStored = isDeepStrictEqual(keyPattern, ACCOUNT_INDEX_KEY)
+    if (!isAccountStored || !(await isAccountIndexConfirmed())) throw refusal
+    // Read before the owner: read after, it could be a row someone has just taken over.
+    const row = await accounts.findOne(account)
+    const owner = await findUserByAccount(base, account)
+    if (owner) return owner.id === userId ? null : owner
+    if (row) {
+      const { _id, userId: gone } = row
+      let isMoved = false
+      const taken = await refusalOf(async () => {
+        const { modifiedCount } = await accounts.updateOne({ _id, userId: gone }, { $set: own })
+        isMoved = modifiedCount === 1
+      })
+      if (taken) throw new AccountTakenError()
+      if (isMoved) return null
+    }
+    if (attempt === MAX_LINK_ATTEMPTS) throw refusal
+    refusal = await store()
+  }
+  return null
 }
 
 /** What a sign-in that broke off before linking left: no account, no creator, not recent. */
@@ -135,21 +205,43 @@ async function findUserByEmail(
 /**
  * The MongoDB adapter as sign-in uses it: every call it makes is named in the
  * log when it fails, leftovers of broken sign-ins do not lock anyone out, each
- * person has one account, and no token reaches the account row.
+ * person has one account, two first sign-ins at once end as one user, and no
+ * token reaches the account row.
  * `users` and `accounts` belong to the adapter, hence no `collections()` entry.
  */
 export function signInAdapter(base: Required<Adapter>): Adapter {
+  /**
+   * The users made here and not linked yet, by id. Auth.js links a new user in
+   * the same request, right after making it, and an id is never used twice, so
+   * requests cannot meet here.
+   */
+  const unlinked = new Map<string, AdapterUser>()
+
   return {
     ...base,
     getUserByAccount: (key) => logged('load-user', () => findUserByAccount(base, key)),
     getUserByEmail: (email) => logged('load-user', () => findUserByEmail(base, email)),
-    createUser: (user) => logged('create-user', () => base.createUser(user)),
+    createUser: (data) =>
+      logged('create-user', async () => {
+        const user = await base.createUser(data)
+        unlinked.set(user.id, user)
+        return user
+      }),
     // Only the fields Auth.js reads back. An allow-list: the tokens live encrypted
     // in `platformAccounts`, and nothing reads a copy here.
     linkAccount: ({ userId, type, provider, providerAccountId }) =>
-      logged('link-account', () =>
-        linkOnlyAccount(base, { userId, type, provider, providerAccountId }),
-      ),
+      logged('link-account', async () => {
+        const newUser = unlinked.get(userId)
+        unlinked.delete(userId)
+        const owner = await linkOnlyAccount(base, { userId, type, provider, providerAccountId })
+        if (!owner) return
+        // Not made by this sign-in: someone already signed in, who must stay who they are.
+        if (!newUser) throw new AccountTakenError()
+        // Lost to another first sign-in with this account. Auth.js ignores what
+        // this returns and goes on with the object createUser gave it, for the
+        // session and for events.signIn, so that object becomes the owner.
+        Object.assign(newUser, owner)
+      }),
     createSession: (session) => logged('create-session', () => base.createSession(session)),
     getSessionAndUser: (token) => logged('load-session', () => base.getSessionAndUser(token)),
     // The type also allows a promise of nothing; this adapter answers with the session or null.

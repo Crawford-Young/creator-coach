@@ -45,6 +45,16 @@ export const UNIQUE_INDEXES = [
   { collection: 'platformAccounts', key: { creatorId: 1, platform: 1 } },
   { collection: 'contentItems', key: { platform: 1, externalId: 1 } },
   { collection: 'raidExclusions', key: { creatorId: 1, broadcasterId: 1 } },
+  // One user per Twitch account: src/lib/auth-adapter.ts handles the sign-in
+  // this turns away, and without it signs people in as it did before. Rows
+  // stored twice keep it from being built until a person removes one. The one
+  // exception to the rule above: it refuses the version before it a second row
+  // for an account (two first sign-ins at once, or a row whose user is gone).
+  // After two sign-ins at once a retry succeeds; the row waits for the new code.
+  { collection: 'accounts', key: { provider: 1, providerAccountId: 1 } },
+  // One Twitch account per user. Sign-in keeps to that without the index too;
+  // a user stored with two keeps it from being built, and is left as they are.
+  { collection: 'accounts', key: { userId: 1, provider: 1 } },
 ]
 
 /**

@@ -30,6 +30,9 @@ afterEach(() => {
 it.each([
   'mongodb://a.example:27017,b.example:27017/app?replicaSet=rs0',
   'mongodb+srv://user:p%40ss@cluster.example/',
+  // createClient always reads from the primary, so these change nothing.
+  'mongodb://db.example/?readPreference=secondary&maxStalenessSeconds=120',
+  'mongodb://db.example/?readPreference=primary&maxStalenessSeconds=120',
 ])('accepts %s', async (uri) => {
   await expect(loadWith(uri)).resolves.toBe(uri)
 })

@@ -1,11 +1,12 @@
 import { createEnv } from '@t3-oss/env-nextjs'
-import { MongoClient } from 'mongodb'
+import { MongoClient, ReadPreference } from 'mongodb'
 import { z } from 'zod'
 import { DEFAULT_DB_NAME } from '@/db/indexes'
 
 function isParsable(uri: string): boolean {
   try {
-    new MongoClient(uri)
+    // As in createClient, which overrides what the address says about reads.
+    new MongoClient(uri, { readPreference: ReadPreference.primary })
     return true
   } catch {
     return false

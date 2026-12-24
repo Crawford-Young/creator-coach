@@ -1,5 +1,10 @@
 import { attachDatabasePool } from '@vercel/functions/db-connections'
-import { MongoClient, MongoServerSelectionError, type TopologyDescription } from 'mongodb'
+import {
+  MongoClient,
+  MongoServerSelectionError,
+  ReadPreference,
+  type TopologyDescription,
+} from 'mongodb'
 import { logger } from '@/lib/logger'
 import { AUTH_FAILED_CODES, NETWORK_CODES } from './failure.mjs'
 
@@ -115,6 +120,12 @@ export function createClient(uri: string): MongoClient {
     serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS,
     connectTimeoutMS: CONNECT_TIMEOUT_MS,
     maxIdleTimeMS: MAX_IDLE_TIME_MS,
+    // Whatever the address says: a secondary can lag, and sign-in would take a
+    // user made a moment ago for one that is gone (src/lib/auth-adapter.ts).
+    // The object, not the string 'primary': that one keeps a maxStalenessSeconds
+    // from the address, and the driver then throws.
+    readPreference: ReadPreference.primary,
+    readPreferenceTags: [],
     mongodbLogComponentSeverities: { serverSelection: 'debug' },
     mongodbLogPath: laterFailures,
   })
