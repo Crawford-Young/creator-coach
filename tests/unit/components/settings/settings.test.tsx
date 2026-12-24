@@ -25,6 +25,8 @@ vi.mock('@/lib/ui', async () => ({
   toast,
 }))
 
+const USER = 'user-1'
+
 const PROFILE: PersonaProfile = {
   identity: { mainDraw: 'Honest tutorials', archetype: 'The Mentor' },
   contentPillars: {
@@ -54,7 +56,7 @@ const PROFILE: PersonaProfile = {
 }
 
 function renderSettings(): ReturnType<typeof userEvent.setup> {
-  render(<Settings accounts={[]} profile={PROFILE} youtubeLinkError={undefined} />)
+  render(<Settings accounts={[]} profile={PROFILE} userId={USER} youtubeLinkError={undefined} />)
   return userEvent.setup()
 }
 
@@ -73,7 +75,7 @@ describe('Settings', () => {
   it('takes no persona edits until it can keep them', () => {
     const container = document.body.appendChild(document.createElement('div'))
     container.innerHTML = renderToString(
-      <Settings accounts={[]} profile={PROFILE} youtubeLinkError={undefined} />,
+      <Settings accounts={[]} profile={PROFILE} userId={USER} youtubeLinkError={undefined} />,
     )
 
     expect(within(container).getByLabelText('Main draw')).toBeDisabled()
@@ -112,10 +114,13 @@ describe('Settings', () => {
     await user.click(save())
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Persona profile saved'))
-    expect(savePersonaProfile).toHaveBeenCalledExactlyOnceWith({
-      ...PROFILE,
-      identity: { ...PROFILE.identity, archetype: 'The Guide' },
-    })
+    expect(savePersonaProfile).toHaveBeenCalledExactlyOnceWith(
+      {
+        ...PROFILE,
+        identity: { ...PROFILE.identity, archetype: 'The Guide' },
+      },
+      USER,
+    )
     expect(refresh).toHaveBeenCalledOnce()
     expect(save()).toHaveFocus()
     expect(screen.queryByText('Unsaved changes')).toBeNull()
@@ -150,6 +155,33 @@ describe('Settings', () => {
     expect(refresh).not.toHaveBeenCalled()
     expect(save()).toHaveFocus()
     expect(screen.getByText('Unsaved changes')).toBeVisible()
+  })
+
+  it('says so and keeps the edit when another account is signed in now', async () => {
+    savePersonaProfile.mockResolvedValueOnce({ ok: false, message: 'A different account' })
+    const user = renderSettings()
+
+    await user.type(screen.getByLabelText('Archetype'), ' II')
+    await user.click(save())
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith('A different account'))
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByText('Unsaved changes')).toBeVisible()
+    expect(save()).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('starts over with the answers of the account that is signed in now', () => {
+    const settings = (userId: string, profile: PersonaProfile): React.JSX.Element => (
+      <Settings accounts={[]} profile={profile} userId={userId} youtubeLinkError={undefined} />
+    )
+    const { rerender } = render(settings(USER, PROFILE))
+
+    rerender(
+      settings('user-2', { ...PROFILE, identity: { mainDraw: 'Speed', archetype: 'The Racer' } }),
+    )
+
+    expect(screen.getByLabelText('Archetype')).toHaveValue('The Racer')
   })
 
   it('holds the form still while a save runs', async () => {

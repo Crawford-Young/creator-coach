@@ -90,6 +90,16 @@ async function fillVoice(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 }
 
+/** The required answers of the last chapter, without saving. */
+async function fillRhythm(page: Page): Promise<void> {
+  await page.getByLabel('Weekly schedule').fill('eves')
+  await page.getByLabel('Collab availability').fill('weekends')
+  await page.getByLabel('Energy patterns').fill('morning low')
+  await page.getByLabel('Rest needs').fill('1 day/wk')
+  await page.getByLabel('Primary platform').fill('twitch')
+  await page.getByLabel('Handle').fill('x')
+}
+
 test('takes no answers before the page can keep them', async ({ page, context }) => {
   const { sessionToken, userId } = await seedSession()
   await seedCreator(userId)
@@ -159,6 +169,33 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
 
   await page.goto('/onboarding')
   await expect(page).toHaveURL(`${BASE_URL}/`)
+})
+
+test('a tab left open by one account never saves into the next one', async ({ page, context }) => {
+  test.setTimeout(WIZARD_TIMEOUT_MS)
+  const first = await seedSession()
+  await seedCreator(first.userId)
+  const second = await seedSession()
+  const secondCreatorId = await seedCreator(second.userId)
+  await authenticate(context, first.sessionToken)
+  await page.goto('/onboarding')
+  await fillIdentity(page)
+  await fillVoice(page)
+  await fillRhythm(page)
+
+  await authenticate(context, second.sessionToken)
+  await page.getByRole('button', { name: 'Save profile' }).click()
+
+  await expect(
+    page.getByText("You're signed in to a different account now. Reload the page."),
+  ).toBeVisible()
+  await expect(page.getByLabel('Handle')).toHaveValue('x')
+  expect(await findPersonaProfile(secondCreatorId)).toBeNull()
+
+  await page.reload()
+  // Enabled only after hydration, which is when a draft would come back.
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeEnabled()
+  await expect(page.getByLabel('Main draw')).toHaveValue('')
 })
 
 test('Sign out under the wizard ends the session on a phone', async ({ page, context }) => {

@@ -29,6 +29,7 @@ export default async function SettingsPage({
     <Settings
       accounts={accounts}
       profile={profile}
+      userId={creator.userId}
       youtubeLinkError={toSearchParams(params).get(LINK_ERROR_PARAM) ?? undefined}
     />
   )

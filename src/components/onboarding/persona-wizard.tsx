@@ -27,7 +27,7 @@ import {
 const PENDING_CLASS = 'aria-disabled:cursor-default aria-disabled:opacity-50'
 
 export interface PersonaWizardProps {
-  /** Keys the draft, so another account in the same tab never sees it. */
+  /** Keys the draft and goes with the save, so answers never reach another account. */
   readonly userId: string
 }
 
@@ -89,7 +89,15 @@ export function PersonaWizard({ userId }: PersonaWizardProps): React.JSX.Element
   async function save(): Promise<void> {
     setSubmitting(true)
     try {
-      await savePersonaProfile(personaProfileSchema.parse(assembleProfile(state)))
+      const result = await savePersonaProfile(
+        personaProfileSchema.parse(assembleProfile(state)),
+        userId,
+      )
+      if (!result.ok) {
+        setSubmitting(false)
+        toast.error(result.message)
+        return
+      }
       clearDraft(userId)
       toast.success('Persona profile saved')
       router.push('/')

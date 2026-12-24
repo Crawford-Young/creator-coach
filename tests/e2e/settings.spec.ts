@@ -79,11 +79,15 @@ test('the sidebar switches the theme and the choice survives a reload', async ({
     .getByRole('button', { name: 'Toggle theme' })
   await page.goto('/settings')
   await expect(root).toHaveClass(/dark/)
+  // The icon is drawn only after hydration; an earlier click does nothing.
+  const icon = toggle.locator('svg')
 
+  await expect(icon).toBeVisible()
   await toggle.click()
   await expect(root).toHaveClass(/light/)
   await page.reload()
   await expect(root).toHaveClass(/light/)
+  await expect(icon).toBeVisible()
   await toggle.click()
   await expect(root).toHaveClass(/dark/)
 })
