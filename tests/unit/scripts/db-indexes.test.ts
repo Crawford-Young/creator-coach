@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Db } from 'mongodb'
+import { ObjectId, type Db, type Document } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
 import { NON_UNIQUE_INDEXES, UNIQUE_INDEXES } from '@/db/index-specs.mjs'
@@ -71,16 +71,17 @@ async function runScript(): Promise<string> {
 }
 
 const publishedFile = (): string => path.join(cwd, 'public/index-step.json')
+/** What the site would serve, or null for a 404. */
+const readPublished = (): string | null =>
+  existsSync(publishedFile()) ? readFileSync(publishedFile(), 'utf8') : null
 
 interface DeployResult extends ScriptResult {
-  /** What the site would serve, or null for a 404. */
   readonly published: string | null
 }
 
 async function deployWith(env: Record<string, string>, ...args: string[]): Promise<DeployResult> {
   const result = await run(DEPLOY_SCRIPT, env, ...args)
-  const published = existsSync(publishedFile()) ? readFileSync(publishedFile(), 'utf8') : null
-  return { ...result, published }
+  return { ...result, published: readPublished() }
 }
 
 const deploy = (uri: string, ...args: string[]): Promise<DeployResult> =>
@@ -232,6 +233,12 @@ describe('scripts/db-indexes.mjs', () => {
 })
 
 describe('scripts/db-indexes.mjs, when it fails', () => {
+  const link = (providerAccountId: string, userId: ObjectId): Document => ({
+    provider: 'twitch',
+    providerAccountId,
+    userId,
+  })
+
   it('names the index and the error, not the stored value, and still builds the others', async () => {
     const userId = 'private-user-id'
     await db.collection('creators').insertMany([{ userId }, { userId }])
@@ -248,6 +255,43 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
     expect(output).not.toContain('superseded')
     expect(output).not.toContain(userId)
     expect(await db.collection('creators').countDocuments()).toBe(2)
+  })
+
+  // Two people's worth of data may hang off such rows: which one stays is a person's call.
+  describe.each([
+    [
+      'a Twitch account linked twice',
+      'accounts.provider_1_providerAccountId_1',
+      'accounts.userId_1_provider_1',
+      () => [link('private-id-1', new ObjectId()), link('private-id-1', new ObjectId())],
+    ],
+    [
+      'a person with two Twitch accounts',
+      'accounts.userId_1_provider_1',
+      'accounts.provider_1_providerAccountId_1',
+      () => {
+        const userId = new ObjectId()
+        return [link('private-id-1', userId), link('private-id-2', userId)]
+      },
+    ],
+  ])('on %s', (_case, refused, built, storedRows) => {
+    it.each([
+      ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates, null],
+      ['a production deploy', DEPLOY_SCRIPT, 0, '{"code":"duplicates"}'],
+    ])('leaves it as it is: %s', async (_, script, status, published) => {
+      const rows = storedRows()
+      await db.collection('accounts').insertMany(rows)
+
+      const { code, output } = await run(script, { VERCEL_ENV: 'production' })
+
+      expect(code).toBe(status)
+      expect(readPublished()).toBe(published)
+      expect(output).toContain(`${refused} failed: MongoServerError 11000 DuplicateKey`)
+      expect(output).toContain(`${built} created`)
+      expect(output).not.toContain('private-id')
+      for (const { userId } of rows) expect(output).not.toContain(String(userId))
+      expect(await db.collection('accounts').find().toArray()).toEqual(rows)
+    })
   })
 
   it.each([
