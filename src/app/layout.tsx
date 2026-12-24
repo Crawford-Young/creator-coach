@@ -14,9 +14,6 @@ export const metadata: Metadata = {
   description: 'Your AI-powered creator coaching companion',
 }
 
-/** On a phone a toast is as wide as the page: one at the top starts below the page's heading. */
-const BELOW_HEADING_PX = 72
-
 interface RootLayoutProps {
   readonly children: React.ReactNode
 }

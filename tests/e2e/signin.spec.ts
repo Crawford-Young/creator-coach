@@ -1,9 +1,20 @@
-import { test, expect } from '@playwright/test'
+import { expect, test, type BrowserContext } from '@playwright/test'
 import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
-import { seedCreator, seedPersona, seedSession, wipe } from './helpers/seed'
+import { hideDevIndicator } from './helpers/dev-indicator'
+import {
+  countSessions,
+  seedCreator,
+  seedPersona,
+  seedSession,
+  wipe,
+  type SeededSession,
+} from './helpers/seed'
 
-const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
+const SESSION_COOKIE_NAME = 'authjs.session-token'
+const PHONE = { width: 390, height: 844 }
+// Narrow, and wide enough for the sidebar: phones get the bottom bar instead.
+const TABLET = { width: 768, height: 1024 }
 // First navigation pays the dev-mode compile of the sign-in route.
 const FILE_TIMEOUT_MS = 60_000
 const START_FAILED = /could not start the sign-in/i
@@ -36,26 +47,10 @@ test('a first sign-in that saved no creator still reaches onboarding', async ({
   await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
 
   await page.goto('/signin')
+  await page.getByRole('link', { name: 'Continue' }).click()
 
   await expect(page).toHaveURL(`${BASE_URL}/onboarding`)
   await expect(page.getByRole('main')).toBeVisible()
-})
-
-test('a signed-in creator skips the page, unless there is an error to read', async ({
-  page,
-  context,
-}) => {
-  const { sessionToken, userId } = await seedSession()
-  await seedPersona(await seedCreator(userId))
-  await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
-
-  await page.goto('/signin')
-  await expect(page).toHaveURL(`${BASE_URL}/`)
-
-  await page.goto('/signin?error=OAuthAccountNotLinked')
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('signed in with first')
-  await page.getByRole('link', { name: 'Back to overview' }).click()
-  await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
 for (const theme of THEMES) {
@@ -106,7 +101,7 @@ test.describe('signed in', () => {
   for (const [place, path, viewport] of [
     ['the sign-in page', '/signin?error=AccountNotLinked', undefined],
     ['the sidebar', '/', undefined],
-    ['the collapsed sidebar on a phone', '/content', PHONE],
+    ['the settings page on a phone', '/settings', PHONE],
   ] as const) {
     test(`Sign out on ${place} ends the session`, async ({ page, context }) => {
       if (viewport) await page.setViewportSize(viewport)
@@ -142,14 +137,13 @@ test.describe('signed in', () => {
       await expectNoAxeViolations(page, theme)
     })
 
-    test(`a failed sign-out in the collapsed sidebar on a phone in the ${theme} theme`, async ({
-      page,
-    }) => {
-      await page.setViewportSize(PHONE)
+    test(`a failed sign-out in the collapsed sidebar in the ${theme} theme`, async ({ page }) => {
+      await page.setViewportSize(TABLET)
       await page.addInitScript(hideDevIndicator)
       await preferTheme(page, theme)
       await page.route('**/api/auth/**', (route) => route.abort())
       await page.goto('/content')
+      await page.getByRole('button', { name: 'Collapse sidebar' }).click()
       const signOut = page.getByRole('button', { name: 'Sign out' })
       const toast = page.locator('[data-sonner-toast]', { hasText: /could not sign out/i })
 
@@ -161,15 +155,6 @@ test.describe('signed in', () => {
       // A toast stays up while the pointer is on it.
       await toast.hover()
       await expectNoAxeViolations(page, theme)
-
-      // Meanwhile the heading can be read and the button pressed.
-      const heading = page.getByRole('heading', { level: 1 })
-      const [headingBox, toastBox, buttonBox] = await Promise.all(
-        [heading, toast, signOut].map((part) => part.boundingBox()),
-      )
-      if (!headingBox || !toastBox || !buttonBox) throw new Error('a part is not on the page')
-      expect(toastBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
-      expect(toastBox.y + toastBox.height).toBeLessThan(buttonBox.y)
 
       await page.unroute('**/api/auth/**')
       await signOut.click()

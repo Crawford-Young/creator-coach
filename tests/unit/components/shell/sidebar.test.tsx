@@ -9,13 +9,8 @@ vi.mock('next/navigation', () => ({
   usePathname: () => pathname.current,
 }))
 
-const signOutToSignin = vi.hoisted(() => vi.fn())
-
-vi.mock('@/components/shell/sign-out', () => ({ signOutToSignin }))
-
 afterEach(() => {
   localStorage.clear()
-  signOutToSignin.mockReset()
 })
 
 describe('AppSidebar', () => {
@@ -88,7 +83,8 @@ describe('AppSidebar', () => {
 
     const button = screen.getByRole('button', { name: 'Sign out' })
     expect(button).toHaveTextContent(/^$/)
-    localStorage.clear()
+    await userEvent.hover(button)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Sign out')
   })
 
   // A bare prefix test would light Content for an unrelated /contents route.
@@ -138,14 +134,5 @@ describe('AppSidebar', () => {
     act(() => screen.getByRole('link', { name: /content/i }).blur())
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-  })
-
-  it('signs out', async () => {
-    const user = userEvent.setup()
-    render(<AppSidebar />)
-
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
-
-    expect(signOutToSignin).toHaveBeenCalledOnce()
   })
 })

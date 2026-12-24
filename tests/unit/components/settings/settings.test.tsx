@@ -6,17 +6,20 @@ import { Settings } from '@/components/settings/settings'
 import { assembleProfile, toFormState } from '@/components/onboarding/persona-fields'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
-const { savePersonaProfile, refresh, signOutToSignin, toast } = vi.hoisted(() => ({
+const { savePersonaProfile, refresh, signOut, toast } = vi.hoisted(() => ({
   savePersonaProfile: vi.fn(),
   refresh: vi.fn(),
-  signOutToSignin: vi.fn(),
+  signOut: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
 vi.mock('@/lib/actions/persona', () => ({ savePersonaProfile }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
-vi.mock('next-auth/react', () => ({ signIn: vi.fn() }))
-vi.mock('@/components/shell/sign-out', () => ({ signOutToSignin }))
+vi.mock('next-auth/react', () => ({
+  getCsrfToken: vi.fn().mockResolvedValue('token'),
+  signIn: vi.fn(),
+  signOut,
+}))
 vi.mock('@/lib/ui', async () => ({
   ...(await vi.importActual<typeof import('@/lib/ui')>('@/lib/ui')),
   toast,
@@ -176,6 +179,6 @@ describe('Settings', () => {
     const account = screen.getByRole('region', { name: 'Account' })
     await user.click(within(account).getByRole('button', { name: 'Sign out' }))
 
-    expect(signOutToSignin).toHaveBeenCalledOnce()
+    expect(signOut).toHaveBeenCalledWith({ redirectTo: '/signin' })
   })
 })

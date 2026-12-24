@@ -161,6 +161,20 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   await expect(page).toHaveURL(`${BASE_URL}/`)
 })
 
+test('Sign out under the wizard ends the session on a phone', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  await page.setViewportSize(PHONE)
+  await page.goto('/onboarding')
+
+  await page.getByRole('button', { name: 'Sign out' }).click()
+
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  expect(await countSessions(userId)).toBe(0)
+})
+
 test('a reload keeps the answers and the chapter', async ({ page, context }) => {
   const { sessionToken, userId } = await seedSession()
   await seedCreator(userId)

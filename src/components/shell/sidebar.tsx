@@ -3,9 +3,9 @@
 import { useContext, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, ListVideo, LogOut, RadioTower, Settings } from 'lucide-react'
+import { LayoutDashboard, ListVideo, RadioTower, Settings } from 'lucide-react'
 import { BrandMark } from '@/components/shell/brand-mark'
-import { signOutToSignin } from '@/components/shell/sign-out'
+import { SignoutButton } from '@/components/shell/signout-button'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import {
   Sidebar,
@@ -95,24 +95,22 @@ function NavLink({ label, ...props }: NavLinkProps): React.JSX.Element {
   )
 }
 
-function SignOutButton(): React.JSX.Element {
+/** SignoutButton as a nav row. The tooltip sits on a wrapper: the button's error renders beside it. */
+function SidebarSignout(): React.JSX.Element {
   const { collapsed } = useContext(SidebarContext)
 
   return (
     <CollapsedTooltip label="Sign out">
-      <button
-        type="button"
-        onClick={signOutToSignin}
-        className={cn(
-          'flex w-full items-center rounded-md text-sm font-medium text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground',
-          COARSE_TARGET,
-        )}
-      >
-        <span className="flex h-9 w-10 shrink-0 items-center justify-center" aria-hidden="true">
-          <LogOut size={NAV_ICON_SIZE} />
-        </span>
-        <span className={collapsed ? 'sr-only' : 'truncate pr-3'}>Sign out</span>
-      </button>
+      <div className="min-w-0 flex-1">
+        <SignoutButton
+          variant="ghost"
+          className={cn(
+            'h-9 w-full text-muted-foreground',
+            collapsed ? 'px-0' : 'justify-start gap-3 px-3',
+            COARSE_TARGET,
+          )}
+        />
+      </div>
     </CollapsedTooltip>
   )
 }
@@ -122,8 +120,8 @@ function FooterActions(): React.JSX.Element {
   const { collapsed } = useContext(SidebarContext)
 
   return (
-    <div className={cn('flex', collapsed ? 'flex-col' : 'items-center gap-1')}>
-      <SignOutButton />
+    <div className={cn('flex', collapsed ? 'flex-col' : 'items-start gap-1')}>
+      <SidebarSignout />
       <ThemeToggle
         className={cn(
           'shrink-0 rounded-md text-muted-foreground',

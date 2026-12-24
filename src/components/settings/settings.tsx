@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { ConnectionsCard } from '@/components/settings/connections-card'
 import { PersonaForm } from '@/components/settings/persona-form'
-import { SignOutButton } from '@/components/settings/sign-out-button'
+import { SignoutButton } from '@/components/shell/signout-button'
 import { ThemeToggle } from '@/components/shell/theme-toggle'
 import type { PersonaProfile } from '@/lib/persona/schema'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
@@ -53,7 +53,7 @@ export function Settings({
         <PersonaForm profile={profile} />
       </Section>
       <Section id="account-heading" heading="Account">
-        <SignOutButton />
+        <SignoutButton variant="outline" />
       </Section>
       <nav aria-label="Legal" className="flex gap-4 border-t border-border pt-4">
         <Link href="/privacy" className={LINK_CLASS}>

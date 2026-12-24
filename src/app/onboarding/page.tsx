@@ -28,6 +28,9 @@ export default async function OnboardingPage(): Promise<React.JSX.Element> {
         </div>
       </div>
       <PersonaWizard key={session.user.id} userId={session.user.id} />
+      <div className="text-center">
+        <SignoutButton variant="ghost" />
+      </div>
     </main>
   )
 }

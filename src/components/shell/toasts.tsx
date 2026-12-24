@@ -3,12 +3,8 @@
 import { useTheme } from 'next-themes'
 import { Toaster } from 'sonner'
 
-// Sonner's own red and green are under 4.5:1 on its light toasts. It names the
-// green as our theme does, so `inherit` takes the theme's value from the page.
-const READABLE_TEXT = {
-  '--error-text': 'var(--destructive-text)',
-  '--success-text': 'inherit',
-} as React.CSSProperties
+/** On a phone a toast is as wide as the page: one at the top starts below the page's heading. */
+const BELOW_HEADING_PX = 72
 
 /** Toasts in the theme on screen. Sonner's own default is light. */
 export function Toasts(): React.JSX.Element {
@@ -16,9 +12,8 @@ export function Toasts(): React.JSX.Element {
 
   return (
     <Toaster
-      richColors
       theme={resolvedTheme === 'light' ? 'light' : 'dark'}
-      style={READABLE_TEXT}
+      mobileOffset={{ top: BELOW_HEADING_PX }}
     />
   )
 }

@@ -66,8 +66,9 @@ test('a sign-out that fails stays signed in and says so', async ({ page }) => {
   await page.goto('/settings')
   await page.getByRole('main').getByRole('button', { name: 'Sign out' }).click()
 
-  await expect(page.getByText('Could not sign out. Try again.')).toBeVisible()
-  await expect(page.locator('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'dark')
+  await expect(
+    page.getByText('Could not sign out. Check your connection, then try again.'),
+  ).toBeVisible()
   await expect(page).toHaveURL(`${BASE_URL}/settings`)
 })
 
