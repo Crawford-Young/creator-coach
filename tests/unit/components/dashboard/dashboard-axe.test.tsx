@@ -60,6 +60,22 @@ describe('Overview surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
+  it('raises no violations with the connect card', async () => {
+    const { container } = render(
+      <AppLayout>
+        <DashboardOverview
+          range="90d"
+          accounts={[TWITCH_ACCOUNT]}
+          series={OVERVIEW_SERIES}
+          live={OFFLINE}
+          now={OVERVIEW_NOW}
+        />
+      </AppLayout>,
+    )
+
+    expect(await violationIds(container)).toEqual([])
+  })
+
   it('raises no violations in the nothing-linked empty state', async () => {
     const { container } = render(
       <AppLayout>

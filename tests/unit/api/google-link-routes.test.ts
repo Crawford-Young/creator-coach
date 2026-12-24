@@ -13,6 +13,7 @@ vi.mock('@/lib/tenant', () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
 }))
 vi.mock('@/lib/logger', () => ({ logger: { warn } }))
+vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 vi.mock('@/lib/connections/google-link', async () => ({
   ...(await vi.importActual<typeof import('@/lib/connections/google-link')>(
     '@/lib/connections/google-link',
@@ -47,25 +48,26 @@ describe('Google link callback', () => {
     expect(response.headers.get('location')).toBe(`${ORIGIN}/settings`)
   })
 
-  it.each([new StateMismatchError(), new ScopeDeniedError(), new Error('down')])(
-    'returns to settings with a fixed flag after %s',
-    async (error) => {
-      handleGoogleCallback.mockRejectedValueOnce(error)
-      const response = await returnFromGoogle('error=access_denied&error_description=secret')
-      expect(response.headers.get('location')).toBe(`${ORIGIN}/settings?googleLinkError=1`)
-      expect(warn).toHaveBeenCalledWith(
-        { creatorId: 'creator-1', reason: error.name },
-        'google callback link failed',
-      )
-    },
-  )
+  it.each([
+    [new StateMismatchError(), '1'],
+    [new ScopeDeniedError(), '1'],
+    [new Error('down'), 'our_side'],
+  ])('returns to settings with a fixed flag after %s', async (error, flag) => {
+    handleGoogleCallback.mockRejectedValueOnce(error)
+    const response = await returnFromGoogle('error=access_denied&error_description=secret')
+    expect(response.headers.get('location')).toBe(`${ORIGIN}/settings?googleLinkError=${flag}`)
+    expect(warn).toHaveBeenCalledWith(
+      { creatorId: 'creator-1', reason: error.name },
+      'google callback link failed',
+    )
+  })
 
   it.each([
     ['success', undefined],
     ['failure', new StateMismatchError()],
   ])('clears the state cookie on the path it was set on, after %s', async (_outcome, error) => {
     if (error) handleGoogleCallback.mockRejectedValueOnce(error)
-    const set = stateCookie(await start())
+    const set = stateCookie(await start(new NextRequest(`${ORIGIN}/api/connections/google/start`)))
     const cleared = stateCookie(await returnFromGoogle('code=abc&state=xyz'))
 
     const path = set.find((part) => part.startsWith('Path='))
@@ -77,7 +79,8 @@ describe('Google link callback', () => {
 
   it('links nothing for a signed-out visitor', async () => {
     requireCreator.mockRejectedValueOnce(new UnauthorizedError())
-    expect((await returnFromGoogle('code=abc&state=xyz')).status).toBe(401)
+    const response = await returnFromGoogle('code=abc&state=xyz')
+    expect(response.headers.get('location')).toBe(`${ORIGIN}/`)
     expect(handleGoogleCallback).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import {
   buildGoogleAuthUrl,
@@ -8,12 +8,13 @@ import {
 } from '@/lib/connections/google-link'
 import { env } from '@/env'
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     await requireCreator()
   } catch (error) {
     if (error instanceof UnauthorizedError) {
-      return NextResponse.json({ error: error.message }, { status: 401 })
+      // The dashboard asks for a sign-in; an error body here would be a dead end.
+      return NextResponse.redirect(new URL('/', request.url))
     }
     throw error
   }

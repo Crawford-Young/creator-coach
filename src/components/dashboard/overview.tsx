@@ -5,6 +5,7 @@ import { TrendChart } from '@/components/ui/chart/trend-chart'
 import { PlatformCard } from '@/components/dashboard/platform-card'
 import { RangePicker } from '@/components/dashboard/range-picker'
 import { ReauthBanner } from '@/components/dashboard/reauth-banner'
+import { ConnectYouTubeCard } from '@/components/dashboard/youtube-link'
 import { toOverviewCharts, toPlatformCards } from '@/components/dashboard/serialize'
 import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
 import type { DayMetrics } from '@/lib/metrics/query'
@@ -71,6 +72,7 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
   const platforms = props.accounts.map((account) => account.platform)
   const cards = toPlatformCards(props.accounts, props.series, rangeDays, props.live)
   const charts = toOverviewCharts(props.series, platforms, rangeDays)
+  const hasYouTube = platforms.includes('youtube')
 
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
@@ -98,12 +100,17 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
         // True whether the creator just linked an account or picked a range
         // their ingest never covered — the component cannot tell those apart
         // without a second query, so the copy must not claim either.
-        <Section id="getting-started-heading" heading="Getting started">
+        <Section
+          id="getting-started-heading"
+          heading="Getting started"
+          className="flex flex-col gap-4"
+        >
           <EmptyPanel
             icon={<CalendarClock />}
             message="No data for this range yet"
-            description="If you just connected an account, your first sync runs tonight — check back tomorrow."
+            description="If you just connected an account, its first numbers can take until tomorrow to show up."
           />
+          {!hasYouTube && <ConnectYouTubeCard />}
         </Section>
       ) : (
         <>
@@ -111,6 +118,7 @@ export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Elem
             {cards.map((card) => (
               <PlatformCard key={card.platform} card={card} />
             ))}
+            {!hasYouTube && <ConnectYouTubeCard />}
           </Section>
 
           <Section id="trends-heading" heading="Trends" className={CARD_GRID}>

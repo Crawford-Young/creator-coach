@@ -1,10 +1,9 @@
 import { PlatformLabel } from '@/components/dashboard/platform-label'
+import { YouTubeLinkButton } from '@/components/dashboard/youtube-link'
 import { SigninButton } from '@/components/shell/signin-button'
 import { YoutubeLinkFailed } from '@/components/settings/youtube-link-failed'
-import { Badge, Button, Card } from '@/lib/ui'
+import { Badge, Card } from '@/lib/ui'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
-
-const GOOGLE_LINK_PATH = '/api/connections/google/start'
 
 /** The platforms a creator can link today. */
 const LINKABLE = ['twitch', 'youtube'] as const
@@ -18,12 +17,7 @@ interface ConnectionActionProps {
 function ConnectionAction({ platform, account }: ConnectionActionProps): React.JSX.Element | null {
   const verb = account ? 'Reconnect' : 'Connect'
   if (platform === 'youtube') {
-    return (
-      <Button asChild variant="outline">
-        {/* Not next/link: a prefetch of this route would start the Google flow. */}
-        <a href={GOOGLE_LINK_PATH}>{verb} YouTube</a>
-      </Button>
-    )
+    return <YouTubeLinkButton>{`${verb} YouTube`}</YouTubeLinkButton>
   }
   // Every Twitch sign-in renews this link, so a healthy one needs no button.
   if (account?.status === 'active') return null

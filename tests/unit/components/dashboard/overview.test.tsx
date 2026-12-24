@@ -79,7 +79,7 @@ describe('DashboardOverview', () => {
     expect(screen.getByRole('heading', { name: 'Twitch' })).toBeInTheDocument()
   })
 
-  it('points a creator with nothing linked at onboarding', () => {
+  it('sends a creator with nothing linked to settings', () => {
     render(
       <DashboardOverview range="7d" accounts={[]} series={[]} live={OFFLINE} now={OVERVIEW_NOW} />,
     )
@@ -93,6 +93,44 @@ describe('DashboardOverview', () => {
       '/settings',
     )
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['with numbers', OVERVIEW_SERIES],
+    ['without numbers yet', []],
+  ])('offers to add YouTube next to a Twitch channel %s', (_label, series) => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Add your YouTube channel' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect YouTube' })).toHaveAttribute(
+      'href',
+      '/api/connections/google/start',
+    )
+  })
+
+  it.each([
+    ['with numbers', OVERVIEW_SERIES],
+    ['without numbers yet', []],
+  ])('stops offering YouTube once a channel is connected, %s', (_label, series) => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    expect(screen.queryByRole('link', { name: 'Connect YouTube' })).not.toBeInTheDocument()
   })
 
   // An empty series can mean "just connected" OR "picked a range that predates
@@ -112,7 +150,7 @@ describe('DashboardOverview', () => {
     expect(screen.getByText('No data for this range yet')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'If you just connected an account, your first sync runs tonight — check back tomorrow.',
+        'If you just connected an account, its first numbers can take until tomorrow to show up.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Twitch' })).not.toBeInTheDocument()

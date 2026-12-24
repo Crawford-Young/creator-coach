@@ -80,14 +80,35 @@ describe('ConnectionsCard', () => {
     window.history.replaceState(null, '', '/settings?googleLinkError=1')
     const { container } = render(<ConnectionsCard accounts={[TWITCH]} youtubeLinkError="1" />)
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not connect YouTube. Try again.')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not connect YouTube. Try again with the Google account that owns your channel, and allow everything Google asks for.',
+    )
     expect(window.location.search).toBe('')
     expect((await axe(container)).violations).toEqual([])
   })
 
-  it('says so when Google came back with another channel', () => {
-    render(<ConnectionsCard accounts={[TWITCH]} youtubeLinkError="different_channel" />)
+  it('gives the general message for a code it does not know, and never shows the code', () => {
+    render(<ConnectionsCard accounts={[TWITCH]} youtubeLinkError="anything else" />)
 
-    expect(screen.getByRole('alert')).toHaveTextContent('a different YouTube channel')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Could not connect YouTube\. Try again with/,
+    )
+    expect(screen.queryByText(/anything else/)).toBeNull()
+  })
+
+  it.each([
+    [
+      'different_channel',
+      'That is a different YouTube channel from the one connected here. Choose the connected channel and try again.',
+    ],
+    [
+      'channel_taken',
+      'That YouTube channel is already connected to another Creator Coach account, so nothing changed. Sign in with that account to see its numbers, or connect a different channel.',
+    ],
+    ['our_side', 'Could not connect YouTube because of a problem on our side. Try again later.'],
+  ])('says what happened and what to do for %s', (flag, message) => {
+    render(<ConnectionsCard accounts={[TWITCH]} youtubeLinkError={flag} />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
   })
 })

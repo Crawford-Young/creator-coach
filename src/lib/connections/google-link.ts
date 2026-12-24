@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto'
 import { ObjectId } from 'mongodb'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { reportError } from '@/lib/report-error'
 import { collections, type PlatformAccountDoc } from '@/db'
@@ -37,6 +38,13 @@ export class StateMismatchError extends Error {
   }
 }
 
+export class ConsentCancelledError extends Error {
+  constructor(message = 'Google returned no consent code') {
+    super(message)
+    this.name = 'ConsentCancelledError'
+  }
+}
+
 export class TokenExchangeError extends Error {
   constructor(message = 'Google token exchange failed') {
     super(message)
@@ -58,10 +66,24 @@ export class ChannelLookupError extends Error {
   }
 }
 
+export class ChannelRequestError extends Error {
+  constructor(message = 'YouTube refused the channel lookup') {
+    super(message)
+    this.name = 'ChannelRequestError'
+  }
+}
+
 export class DifferentChannelError extends Error {
   constructor(message = 'Another YouTube channel is already linked') {
     super(message)
     this.name = 'DifferentChannelError'
+  }
+}
+
+export class ChannelTakenError extends Error {
+  constructor(message = 'Another creator already linked this YouTube channel') {
+    super(message)
+    this.name = 'ChannelTakenError'
   }
 }
 
@@ -91,14 +113,17 @@ const tokenResponseSchema = z.object({
 })
 
 const channelsResponseSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.string(),
-      snippet: z.object({
-        title: z.string(),
+  // Google may leave `items` out when the account has no channel.
+  items: z
+    .array(
+      z.object({
+        id: z.string(),
+        snippet: z.object({
+          title: z.string(),
+        }),
       }),
-    }),
-  ),
+    )
+    .default([]),
 })
 
 export interface HandleGoogleCallbackParams {
@@ -109,11 +134,41 @@ export interface HandleGoogleCallbackParams {
 }
 
 /**
+ * True when a first connection would give two creators the same channel. A
+ * creator with a YouTube row is never refused here: linkPlatformAccount
+ * renews that row or refuses another channel. Two first connections in the
+ * same instant can both pass; no unique index backs this check.
+ */
+async function isTakenByAnotherCreator(creatorId: string, channelId: string): Promise<boolean> {
+  const { platformAccounts } = collections()
+  const own = await platformAccounts.findOne({ creatorId, platform: YOUTUBE_PLATFORM })
+  if (own) return false
+  const other = await platformAccounts.findOne({
+    platform: YOUTUBE_PLATFORM,
+    externalId: channelId,
+    creatorId: { $ne: creatorId },
+  })
+  return other !== null
+}
+
+async function backfillHistory(account: PlatformAccountDoc): Promise<void> {
+  const { creatorId } = account
+  try {
+    const result = await backfillYouTubeChannel(account)
+    logger.info({ creatorId, ...result }, 'handleGoogleCallback: backfill complete')
+  } catch (error) {
+    reportError(error)
+    logger.warn({ creatorId }, 'handleGoogleCallback: backfill failed')
+  }
+}
+
+/**
  * Exchanges the Google consent code for tokens, verifies the granted scopes
  * cover GOOGLE_LINK_SCOPES, resolves the linked channel identity, and stores
  * the encrypted tokens in platformAccounts under platform 'youtube', unless
- * another channel is linked there (DifferentChannelError). All
- * logic for the google link flow lives here — the route handlers stay thin.
+ * another channel is linked there (DifferentChannelError) or another creator
+ * linked this one first (ChannelTakenError). All logic for the google link flow
+ * lives here — the route handlers stay thin.
  */
 export async function handleGoogleCallback(params: HandleGoogleCallbackParams): Promise<void> {
   const { code, state, stateCookie, creatorId } = params
@@ -121,6 +176,8 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
   if (!state || !stateCookie || state !== stateCookie) {
     throw new StateMismatchError()
   }
+  // Cancel comes back with `error` and no code.
+  if (!code) throw new ConsentCancelledError()
 
   const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
@@ -162,7 +219,7 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
       { creatorId, status: channelsResponse.status, errorBody },
       'handleGoogleCallback: channel lookup failed',
     )
-    throw new ChannelLookupError()
+    throw new ChannelRequestError()
   }
   const channels = channelsResponseSchema.parse(await channelsResponse.json())
   const channel = channels.items[0]
@@ -170,6 +227,8 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
     logger.warn({ creatorId }, 'handleGoogleCallback: no channel for linked account')
     throw new ChannelLookupError()
   }
+
+  if (await isTakenByAnotherCreator(creatorId, channel.id)) throw new ChannelTakenError()
 
   // Falsy checks (not `!== undefined`): a stored-then-reread BSON field can
   // read back as null, and encryptToken(null) throws — same rationale as
@@ -203,18 +262,9 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
     { $addToSet: { platforms: YOUTUBE_PLATFORM } },
   )
 
-  // Fire-and-forget: a multi-year historical backfill must not add its
-  // latency to the OAuth callback response. linkPlatformAccount doesn't
-  // return the written doc, so re-fetch it first.
+  // linkPlatformAccount doesn't return the written doc, so re-fetch it.
   const linkedAccount = await platformAccounts.findOne({ creatorId, platform: YOUTUBE_PLATFORM })
-  if (linkedAccount) {
-    backfillYouTubeChannel(linkedAccount)
-      .then((result) => {
-        logger.info({ creatorId, ...result }, 'handleGoogleCallback: backfill complete')
-      })
-      .catch((error: unknown) => {
-        reportError(error)
-        logger.warn({ creatorId }, 'handleGoogleCallback: backfill failed')
-      })
-  }
+  // A multi-year backfill must not add its latency to the callback response. `after`
+  // rather than a loose promise: the host may freeze the function once it has answered.
+  if (linkedAccount) after(() => backfillHistory(linkedAccount))
 }

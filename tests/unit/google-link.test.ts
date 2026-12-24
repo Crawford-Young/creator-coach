@@ -6,6 +6,10 @@ import { collections, type CreatorDoc, type PlatformAccountDoc } from '@/db'
 import { decryptToken, isEncrypted } from '@/lib/token-crypto'
 import { env } from '@/env'
 
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: vi.fn(),
+}))
 vi.mock('@/lib/ingest/youtube-backfill', () => ({
   backfillYouTubeChannel: vi.fn().mockResolvedValue({ daysWritten: 0, daysSkipped: 0, chunks: 0 }),
 }))
@@ -13,6 +17,7 @@ vi.mock('@/lib/report-error', () => ({
   reportError: vi.fn(),
 }))
 
+import { after } from 'next/server'
 import { reportError } from '@/lib/report-error'
 import { backfillYouTubeChannel } from '@/lib/ingest/youtube-backfill'
 import {
@@ -22,15 +27,20 @@ import {
   GOOGLE_AUTH_URL,
   GOOGLE_TOKEN_URL,
   GOOGLE_LINK_SCOPES,
+  ChannelTakenError,
+  ConsentCancelledError,
   StateMismatchError,
   ScopeDeniedError,
   TokenExchangeError,
   ChannelLookupError,
+  ChannelRequestError,
   DifferentChannelError,
 } from '@/lib/connections/google-link'
 
 const YOUTUBE_CHANNELS_URL =
   'https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true'
+
+const CHANNEL_ID = 'yt-channel-1'
 
 interface FetchFixture {
   ok?: boolean
@@ -65,7 +75,7 @@ function fixtureTokenResponse(overrides: Record<string, unknown> = {}): Record<s
 
 function fixtureChannelsResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    items: [{ id: 'yt-channel-1', snippet: { title: 'MyChannel' } }],
+    items: [{ id: CHANNEL_ID, snippet: { title: 'MyChannel' } }],
     ...overrides,
   }
 }
@@ -87,12 +97,16 @@ async function seedCreator(
   return { creatorId: _id.toHexString(), userId }
 }
 
-async function flushMicrotasks(): Promise<void> {
-  await new Promise((resolve) => setImmediate(resolve))
+/** Runs what the callback left for after its response. */
+async function runAfterResponse(): Promise<void> {
+  for (const [task] of vi.mocked(after).mock.calls.splice(0)) await (task as () => Promise<void>)()
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Every test links this channel, which only one creator may do.
+  await collections().platformAccounts.deleteMany({ externalId: CHANNEL_ID })
   vi.unstubAllGlobals()
+  vi.mocked(after).mockClear()
   vi.mocked(backfillYouTubeChannel).mockClear()
   vi.mocked(reportError).mockClear()
 })
@@ -135,7 +149,7 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 'a', stateCookie: 'b', creatorId }),
     ).rejects.toThrow(StateMismatchError)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -149,7 +163,18 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 'a', stateCookie: '', creatorId }),
     ).rejects.toThrow(StateMismatchError)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it('stops before the token exchange when Google sends no code, as it does on Cancel', async () => {
+    const { creatorId } = await seedCreator()
+    const fetchMock = mockFetchSequence([])
+
+    await expect(
+      handleGoogleCallback({ code: '', state: 's', stateCookie: 's', creatorId }),
+    ).rejects.toThrow(ConsentCancelledError)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
   })
 
   it('links youtube on the happy path: encrypts tokens, sets fields, adds the platform exactly once', async () => {
@@ -166,7 +191,7 @@ describe('handleGoogleCallback', () => {
     expect(decryptToken(doc!.refreshToken!)).toBe('plain-google-refresh-token')
     expect(doc!.scopes).toEqual(GOOGLE_LINK_SCOPES)
     expect(doc!.status).toBe('active')
-    expect(doc!.externalId).toBe('yt-channel-1')
+    expect(doc!.externalId).toBe(CHANNEL_ID)
     expect(doc!.handle).toBe('MyChannel')
     expect(doc!.linkedAt).toBeInstanceOf(Date)
     const expectedExpiry = Date.now() + 3600 * 1000
@@ -175,14 +200,14 @@ describe('handleGoogleCallback', () => {
     const creator = await collections().creators.findOne({ _id: new ObjectId(creatorId) })
     expect(creator?.platforms).toEqual(expect.arrayContaining(['twitch', 'youtube']))
 
-    // Fire-and-forget backfill: invoked with the just-upserted account doc
-    // (re-fetched, since updateOne's upsert doesn't return it), not awaited
-    // by handleGoogleCallback itself.
+    // The backfill waits for the response, then gets the just-upserted account doc
+    // (re-fetched, since updateOne's upsert doesn't return it).
+    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    await runAfterResponse()
     expect(backfillYouTubeChannel).toHaveBeenCalledTimes(1)
     expect(backfillYouTubeChannel).toHaveBeenCalledWith(
-      expect.objectContaining({ creatorId, platform: 'youtube', externalId: 'yt-channel-1' }),
+      expect.objectContaining({ creatorId, platform: 'youtube', externalId: CHANNEL_ID }),
     )
-    await flushMicrotasks() // let the .then() handler execute for coverage
 
     // Second link for the same creator must not duplicate the platform entry.
     mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
@@ -201,7 +226,7 @@ describe('handleGoogleCallback', () => {
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(ScopeDeniedError)
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -229,7 +254,7 @@ describe('handleGoogleCallback', () => {
       },
       {
         body: fixtureChannelsResponse({
-          items: [{ id: 'yt-channel-1', snippet: { title: 'Renamed' } }],
+          items: [{ id: CHANNEL_ID, snippet: { title: 'Renamed' } }],
         }),
       },
     ])
@@ -271,7 +296,47 @@ describe('handleGoogleCallback', () => {
     expect(rows).toEqual([linked])
     const creator = await collections().creators.findOne({ _id: new ObjectId(creatorId) })
     expect(creator?.platforms).toEqual([])
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it('refuses a channel that someone else connected and writes nothing', async () => {
+    const first = await seedCreator()
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
+    await handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', ...first })
+    const onChannel = { externalId: CHANNEL_ID }
+    const before = await collections().platformAccounts.find(onChannel).toArray()
+    vi.mocked(after).mockClear()
+
+    const second = await seedCreator()
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
+    await expect(
+      handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', ...second }),
+    ).rejects.toThrow(ChannelTakenError)
+
+    expect(await collections().platformAccounts.find(onChannel).toArray()).toEqual(before)
+    const creator = await collections().creators.findOne({ _id: new ObjectId(second.creatorId) })
+    expect(creator?.platforms).toEqual([])
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it('renews a channel that the creator and someone else both connected earlier', async () => {
+    const { creatorId } = await seedCreator()
+    const other = await seedCreator()
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
+    await handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', ...other })
+    const { platformAccounts } = collections()
+    const theirs = await platformAccounts.findOne({ creatorId: other.creatorId })
+    await platformAccounts.insertOne({
+      ...theirs!,
+      _id: new ObjectId(),
+      creatorId,
+      status: 'reauth_required',
+    })
+
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: fixtureChannelsResponse() }])
+    await handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId })
+
+    expect((await platformAccounts.findOne({ creatorId }))?.status).toBe('active')
   })
 
   it('calls the token endpoint with a POST body containing client_secret, never in the URL', async () => {
@@ -304,7 +369,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(TokenExchangeError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -316,24 +381,27 @@ describe('handleGoogleCallback', () => {
 
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
-    ).rejects.toThrow(ChannelLookupError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    ).rejects.toThrow(ChannelRequestError)
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
   })
 
-  it('throws a typed error and writes nothing when the channels response has no items', async () => {
+  it.each([
+    ['an empty items list', []],
+    ['no items key at all', undefined],
+  ])('says there is no channel and writes nothing for %s', async (_label, items) => {
     const { creatorId } = await seedCreator()
     mockFetchSequence([
       { body: fixtureTokenResponse() },
-      { body: fixtureChannelsResponse({ items: [] }) },
+      { body: fixtureChannelsResponse({ items }) },
     ])
 
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow(ChannelLookupError)
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -346,7 +414,7 @@ describe('handleGoogleCallback', () => {
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -354,15 +422,12 @@ describe('handleGoogleCallback', () => {
 
   it('rejects a schema-violating channels response and writes nothing', async () => {
     const { creatorId } = await seedCreator()
-    mockFetchSequence([
-      { body: fixtureTokenResponse() },
-      { body: { items: [{ id: 'yt-channel-1' }] } },
-    ])
+    mockFetchSequence([{ body: fixtureTokenResponse() }, { body: { items: [{ id: CHANNEL_ID }] } }])
 
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
     ).rejects.toThrow()
-    expect(backfillYouTubeChannel).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
     expect(doc).toBeNull()
@@ -374,7 +439,7 @@ describe('handleGoogleCallback', () => {
     vi.mocked(backfillYouTubeChannel).mockRejectedValueOnce(new Error('backfill boom'))
 
     await handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId })
-    await flushMicrotasks() // let the .catch() handler execute for coverage
+    await runAfterResponse()
 
     expect(backfillYouTubeChannel).toHaveBeenCalledTimes(1)
     expect(reportError).toHaveBeenCalledTimes(1)

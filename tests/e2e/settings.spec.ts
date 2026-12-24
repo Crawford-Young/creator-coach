@@ -52,13 +52,13 @@ test('an expired link says so without breaking the page', async ({ page }) => {
 
 test('a failed YouTube link is reported once, beside the way to retry it', async ({ page }) => {
   await page.goto('/settings?googleLinkError=1')
-  await expect(page.getByText('Could not connect YouTube. Try again.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+  await expect(page.getByText('Could not connect YouTube.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Connect YouTube', exact: true })).toBeVisible()
   await expect(page).toHaveURL(`${BASE_URL}/settings`)
 
   await page.reload()
-  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
-  await expect(page.getByText('Could not connect YouTube. Try again.')).toBeHidden()
+  await expect(page.getByRole('link', { name: 'Connect YouTube', exact: true })).toBeVisible()
+  await expect(page.getByText('Could not connect YouTube.')).toBeHidden()
 })
 
 test('a sign-out that fails stays signed in and says so', async ({ page }) => {
