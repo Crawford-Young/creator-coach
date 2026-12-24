@@ -65,6 +65,13 @@ export class ChannelLookupError extends Error {
   }
 }
 
+export class ChannelRequestError extends Error {
+  constructor(message = 'YouTube refused the channel lookup') {
+    super(message)
+    this.name = 'ChannelRequestError'
+  }
+}
+
 export class DifferentChannelError extends Error {
   constructor(message = 'Another YouTube channel is already linked') {
     super(message)
@@ -155,8 +162,9 @@ async function backfillHistory(account: PlatformAccountDoc): Promise<void> {
  * Exchanges the Google consent code for tokens, verifies the granted scopes
  * cover GOOGLE_LINK_SCOPES, resolves the linked channel identity, and stores
  * the encrypted tokens in platformAccounts under platform 'youtube', unless
- * another channel is linked there (DifferentChannelError). All
- * logic for the google link flow lives here — the route handlers stay thin.
+ * another channel is linked there (DifferentChannelError) or another creator
+ * linked this one first (ChannelTakenError). All logic for the google link flow
+ * lives here — the route handlers stay thin.
  */
 export async function handleGoogleCallback(params: HandleGoogleCallbackParams): Promise<void> {
   const { code, state, stateCookie, creatorId } = params
@@ -205,7 +213,7 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
       { creatorId, status: channelsResponse.status, errorBody },
       'handleGoogleCallback: channel lookup failed',
     )
-    throw new ChannelLookupError()
+    throw new ChannelRequestError()
   }
   const channels = channelsResponseSchema.parse(await channelsResponse.json())
   const channel = channels.items[0]

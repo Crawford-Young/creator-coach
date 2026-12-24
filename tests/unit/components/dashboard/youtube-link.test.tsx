@@ -37,6 +37,14 @@ describe('YouTubeLinkError', () => {
     )
   })
 
+  it('does not blame the Google account for a failure on our side', () => {
+    render(<YouTubeLinkError code="our_side" />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "YouTube didn't connect because of a problem on our side. Try again in a few minutes.",
+    )
+  })
+
   it.each(['1', 'anything else'])('says how to try again for %s', (code) => {
     render(<YouTubeLinkError code={code} />)
 

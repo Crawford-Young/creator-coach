@@ -33,6 +33,7 @@ import {
   ScopeDeniedError,
   TokenExchangeError,
   ChannelLookupError,
+  ChannelRequestError,
   DifferentChannelError,
 } from '@/lib/connections/google-link'
 
@@ -380,7 +381,7 @@ describe('handleGoogleCallback', () => {
 
     await expect(
       handleGoogleCallback({ code: 'abc', state: 's', stateCookie: 's', creatorId }),
-    ).rejects.toThrow(ChannelLookupError)
+    ).rejects.toThrow(ChannelRequestError)
     expect(after).not.toHaveBeenCalled()
 
     const doc = await collections().platformAccounts.findOne({ creatorId, platform: 'youtube' })
