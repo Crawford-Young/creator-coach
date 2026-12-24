@@ -159,6 +159,7 @@ async function linkOnlyAccount(
     }
     const isAccountStored = isDeepStrictEqual(keyPattern, ACCOUNT_INDEX_KEY)
     if (!isAccountStored || !(await isAccountIndexConfirmed())) throw refusal
+    // Read before the owner: read after, it could be a row someone has just taken over.
     const row = await accounts.findOne(account)
     const owner = await findUserByAccount(base, account)
     if (owner) return owner.id === userId ? null : owner

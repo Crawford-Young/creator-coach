@@ -142,6 +142,42 @@ describe('signInAdapter linking an account', () => {
     expect(await rowsOf(link)).toMatchObject([{ userId: new ObjectId(id) }])
   })
 
+  it('accepts the link again when it is a row that moved to the person', async () => {
+    const { id } = await base.createUser(newUser())
+    const link = newLink(id)
+    // A moved row keeps its own id, so the refusal names the account instead.
+    const moved = { ...link, _id: new ObjectId(), userId: new ObjectId(id) }
+    await getDb().collection('accounts').insertOne(moved)
+
+    await signIn.linkAccount!(link)
+
+    expect(await rowsOf(link)).toEqual([moved])
+  })
+
+  it('leaves the row of a deleted user with whoever takes it during the lookup', async () => {
+    const winner = await signIn.createUser!(newUser())
+    const link = newLink(winner.id)
+    const orphan = { ...link, userId: new ObjectId() }
+    await getDb().collection('accounts').insertOne(orphan)
+    let isTaken = false
+    const getUser: typeof base.getUser = async (id) => {
+      const user = await base.getUser(id)
+      if (!user && !isTaken) {
+        isTaken = true
+        await signIn.linkAccount!(link)
+      }
+      return user
+    }
+    const late = signInAdapter({ ...base, getUser })
+    const loser = await late.createUser!(newUser())
+
+    await late.linkAccount!({ ...link, userId: loser.id })
+
+    expect(isTaken).toBe(true)
+    expect(loser).toEqual(winner)
+    expect(await rowsOf(link)).toMatchObject([{ userId: new ObjectId(winner.id) }])
+  })
+
   it('leaves the row with its owner when the owner cannot be read', async () => {
     const winner = await signIn.createUser!(newUser())
     const link = newLink(winner.id)

@@ -631,21 +631,46 @@ describe('each person signs in with one Twitch account', () => {
       return () => overtaker
     }
 
-    it('links one of two new accounts that arrive at once', async () => {
-      const owner = await withoutLink()
-      await collections().platformAccounts.deleteMany({ creatorId: owner.creatorId })
-      const [first, second] = [newPerson(), newPerson()]
-      const overtaker = overtake(() => {
-        fakeTwitch(second)
-        return owner.browser.signIn()
+    // The new row's `_id` settles these, so a deploy without the index is safe too.
+    describe.each([
+      ['with', []],
+      ['without', [USER_INDEX]],
+    ])('%s the index by user', (_label, missing) => {
+      beforeAll(async () => {
+        for (const name of missing) await getDb().collection('accounts').dropIndex(name)
       })
-      fakeTwitch(first)
+      afterAll(async () => {
+        await getDb().collection('accounts').deleteMany({})
+        await ensureIndexes()
+      })
 
-      expect(await owner.browser.signIn()).toBe(REFUSED)
+      it('links one of two new accounts that arrive at once', async () => {
+        const owner = await withoutLink()
+        await collections().platformAccounts.deleteMany({ creatorId: owner.creatorId })
+        const [first, second] = [newPerson(), newPerson()]
+        const overtaker = overtake(() => {
+          fakeTwitch(second)
+          return owner.browser.signIn()
+        })
+        fakeTwitch(first)
 
-      expect(await overtaker()).toBe('/')
-      expect(await linksOf(owner)).toEqual([second.id])
-      expect(loggedLines()).toEqual([LINK_REFUSED])
+        expect(await owner.browser.signIn()).toBe(REFUSED)
+
+        expect(await overtaker()).toBe('/')
+        expect(await linksOf(owner)).toEqual([second.id])
+        expect(loggedLines()).toEqual([LINK_REFUSED])
+      })
+
+      it('accepts the same account twice at once', async () => {
+        const owner = await withoutLink()
+        const overtaker = overtake(() => owner.browser.signIn())
+        fakeTwitch(owner.person)
+
+        expect(await owner.browser.signIn()).toBe('/')
+
+        expect(await overtaker()).toBe('/')
+        expect(await linksOf(owner)).toEqual([owner.person.id])
+      })
     })
 
     // Taking over the row of a deleted user keeps that row's id, so only the
@@ -671,17 +696,6 @@ describe('each person signs in with one Twitch account', () => {
       expect(await overtaker()).toBe('/')
       expect(await linksOf(owner)).toEqual([second.id])
       expect(loggedLines()).toEqual([LINK_REFUSED])
-    })
-
-    it('accepts the same account twice at once', async () => {
-      const owner = await withoutLink()
-      const overtaker = overtake(() => owner.browser.signIn())
-      fakeTwitch(owner.person)
-
-      expect(await owner.browser.signIn()).toBe('/')
-
-      expect(await overtaker()).toBe('/')
-      expect(await linksOf(owner)).toEqual([owner.person.id])
     })
   })
 
