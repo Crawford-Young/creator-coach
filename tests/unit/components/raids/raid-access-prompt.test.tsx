@@ -38,6 +38,12 @@ describe('RaidAccessPrompt', () => {
     },
   )
 
+  it('gives the button a finger-sized height on a phone', () => {
+    render(<RaidAccessPrompt status="reauth" />)
+
+    expect(screen.getByRole('button', { name: 'Continue with Twitch' })).toHaveClass('min-h-11')
+  })
+
   it('says so when the sign-in cannot start', async () => {
     vi.mocked(getProviders).mockResolvedValue(null)
     render(<RaidAccessPrompt status="reauth" />)

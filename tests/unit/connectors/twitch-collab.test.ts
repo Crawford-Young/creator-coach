@@ -227,7 +227,7 @@ describe('getSchedule', () => {
     await expect(getSchedule(account, '501', session)).rejects.toMatchObject({
       name: 'TimeoutError',
     })
-    expect(timeout).toHaveBeenCalledWith(4_000)
+    expect(timeout.mock.calls.filter(([ms]) => ms === 4_000)).toHaveLength(1)
   })
 
   it('keeps streams that end before a vacation starts or start after it', async () => {
