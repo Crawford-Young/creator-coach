@@ -8,6 +8,7 @@ import {
 } from '@/db'
 import { logger } from '@/lib/logger'
 import { addDays, settledAnalyticsBoundary, writeChannelAnalyticsRange } from './youtube-analytics'
+import { requestLimit } from './request-limit'
 import { getFreshGoogleToken, ReauthRequiredError } from './token-refresh'
 import {
   BROADCAST_TYPE,
@@ -136,7 +137,10 @@ function bearerHeaders(accessToken: string): Record<string, string> {
  */
 async function authorizedGet(account: PlatformAccountDoc, url: string): Promise<unknown> {
   const token = await getFreshGoogleToken(account)
-  const response = await fetch(url, { headers: bearerHeaders(token.accessToken) })
+  const response = await fetch(url, {
+    headers: bearerHeaders(token.accessToken),
+    signal: requestLimit(),
+  })
   if (response.ok) {
     return response.json()
   }
@@ -148,7 +152,10 @@ async function authorizedGet(account: PlatformAccountDoc, url: string): Promise<
   }
 
   const refreshed = await getFreshGoogleToken(account, { forceRefresh: true })
-  const retryResponse = await fetch(url, { headers: bearerHeaders(refreshed.accessToken) })
+  const retryResponse = await fetch(url, {
+    headers: bearerHeaders(refreshed.accessToken),
+    signal: requestLimit(),
+  })
   if (retryResponse.ok) {
     return retryResponse.json()
   }

@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { reportError } from '@/lib/report-error'
 import { collections, type PlatformAccountDoc } from '@/db'
 import { linkPlatformAccount } from '@/lib/connections/link-account'
+import { requestLimit } from '@/lib/connectors/request-limit'
 import { encryptToken } from '@/lib/token-crypto'
 import { logger } from '@/lib/logger'
 import { backfillYouTubeChannel } from '@/lib/ingest/youtube-backfill'
@@ -187,6 +188,7 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
       grant_type: 'authorization_code',
       redirect_uri: googleCallbackRedirectUri(),
     }),
+    signal: requestLimit(),
   })
   if (!tokenResponse.ok) {
     logger.warn(
@@ -206,6 +208,7 @@ export async function handleGoogleCallback(params: HandleGoogleCallbackParams): 
 
   const channelsResponse = await fetch(GOOGLE_CHANNELS_URL, {
     headers: { Authorization: `Bearer ${token.access_token}` },
+    signal: requestLimit(),
   })
   if (!channelsResponse.ok) {
     // Google's error body names the failure reason (accessNotConfigured,
