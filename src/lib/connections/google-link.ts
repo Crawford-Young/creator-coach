@@ -112,14 +112,17 @@ const tokenResponseSchema = z.object({
 })
 
 const channelsResponseSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.string(),
-      snippet: z.object({
-        title: z.string(),
+  // Google may leave `items` out when the account has no channel.
+  items: z
+    .array(
+      z.object({
+        id: z.string(),
+        snippet: z.object({
+          title: z.string(),
+        }),
       }),
-    }),
-  ),
+    )
+    .default([]),
 })
 
 export interface HandleGoogleCallbackParams {

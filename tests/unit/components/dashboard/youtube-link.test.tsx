@@ -41,7 +41,7 @@ describe('YouTubeLinkError', () => {
     render(<YouTubeLinkError code="our_side" />)
 
     expect(screen.getByRole('alert')).toHaveTextContent(
-      "YouTube didn't connect because of a problem on our side. Try again in a few minutes.",
+      "YouTube didn't connect because of a problem on our side. Try again later.",
     )
   })
 

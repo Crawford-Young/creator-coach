@@ -388,11 +388,14 @@ describe('handleGoogleCallback', () => {
     expect(doc).toBeNull()
   })
 
-  it('throws a typed error and writes nothing when the channels response has no items', async () => {
+  it.each([
+    ['an empty items list', []],
+    ['no items key at all', undefined],
+  ])('says there is no channel and writes nothing for %s', async (_label, items) => {
     const { creatorId } = await seedCreator()
     mockFetchSequence([
       { body: fixtureTokenResponse() },
-      { body: fixtureChannelsResponse({ items: [] }) },
+      { body: fixtureChannelsResponse({ items }) },
     ])
 
     await expect(

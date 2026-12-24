@@ -23,10 +23,7 @@ const LINK_ERRORS = new Map([
     'channel_taken',
     'That YouTube channel is already connected to another Creator Coach account, so nothing changed. Sign in with that account to see its numbers, or connect a different channel.',
   ],
-  [
-    'our_side',
-    "YouTube didn't connect because of a problem on our side. Try again in a few minutes.",
-  ],
+  ['our_side', "YouTube didn't connect because of a problem on our side. Try again later."],
 ])
 const OTHER_LINK_ERROR =
   "YouTube didn't connect. Try again with the Google account that owns your channel, and allow everything Google asks for."
