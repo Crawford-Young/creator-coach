@@ -24,10 +24,12 @@ const ALL_FIELDS = CHAPTERS.flatMap(chapterFields)
 
 export interface PersonaFormProps {
   readonly profile: PersonaProfile
+  /** Whose answers these are; the save is refused for any other account. */
+  readonly userId: string
 }
 
 /** The saved persona, every chapter at once: editing needs no walkthrough. */
-export function PersonaForm({ profile }: PersonaFormProps): React.JSX.Element {
+export function PersonaForm({ profile, userId }: PersonaFormProps): React.JSX.Element {
   const router = useRouter()
   const idPrefix = useId()
   const formRef = useRef<HTMLFormElement>(null)
@@ -61,7 +63,14 @@ export function PersonaForm({ profile }: PersonaFormProps): React.JSX.Element {
     }
     setSubmitting(true)
     try {
-      await savePersonaProfile(personaProfileSchema.parse(assembleProfile(state)))
+      const result = await savePersonaProfile(
+        personaProfileSchema.parse(assembleProfile(state)),
+        userId,
+      )
+      if (!result.ok) {
+        toast.error(result.message)
+        return
+      }
       setSaved(state)
       toast.success('Persona profile saved')
       // Drops the client cache, so coming back shows the saved answers.

@@ -11,6 +11,8 @@ import { collections } from '@/db'
 
 const mockRequireCreator = requireCreator as unknown as ReturnType<typeof vi.fn>
 
+const USER_ID = 'user-1'
+
 const validProfile = {
   identity: { mainDraw: 'community heart', archetype: 'community-heart' },
   contentPillars: {
@@ -44,23 +46,23 @@ beforeEach(() => vi.clearAllMocks())
 describe('savePersonaProfile', () => {
   it('rejects an invalid payload and does not insert a document', async () => {
     const creatorId = randomUUID()
-    mockRequireCreator.mockResolvedValueOnce({ id: creatorId })
+    mockRequireCreator.mockResolvedValueOnce({ id: creatorId, userId: USER_ID })
 
-    await expect(savePersonaProfile({})).rejects.toThrow()
+    await expect(savePersonaProfile({}, USER_ID)).rejects.toThrow()
 
     await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(0)
   })
 
   it('refuses an answer over the maximum length and keeps the saved profile', async () => {
     const creatorId = randomUUID()
-    mockRequireCreator.mockResolvedValue({ id: creatorId })
-    await savePersonaProfile(validProfile)
+    mockRequireCreator.mockResolvedValue({ id: creatorId, userId: USER_ID })
+    await savePersonaProfile(validProfile, USER_ID)
 
     const tooLong = {
       ...validProfile,
       philosophy: { ...validProfile.philosophy, statement: 'a'.repeat(PERSONA_TEXT_MAX + 1) },
     }
-    await expect(savePersonaProfile(tooLong)).rejects.toThrow()
+    await expect(savePersonaProfile(tooLong, USER_ID)).rejects.toThrow()
 
     const doc = await collections().personaProfiles.findOne({ creatorId })
     expect(doc?.data).toEqual(validProfile)
@@ -68,9 +70,9 @@ describe('savePersonaProfile', () => {
 
   it('upserts a document scoped to the session creator on valid input', async () => {
     const creatorId = randomUUID()
-    mockRequireCreator.mockResolvedValueOnce({ id: creatorId })
+    mockRequireCreator.mockResolvedValueOnce({ id: creatorId, userId: USER_ID })
 
-    const result = await savePersonaProfile(validProfile)
+    const result = await savePersonaProfile(validProfile, USER_ID)
 
     expect(result).toEqual({ ok: true })
     const doc = await collections().personaProfiles.findOne({ creatorId })
@@ -83,16 +85,16 @@ describe('savePersonaProfile', () => {
 
   it('is idempotent for a second save by the same creator — updates the single document in place', async () => {
     const creatorId = randomUUID()
-    mockRequireCreator.mockResolvedValue({ id: creatorId })
+    mockRequireCreator.mockResolvedValue({ id: creatorId, userId: USER_ID })
 
-    await savePersonaProfile(validProfile)
+    await savePersonaProfile(validProfile, USER_ID)
     const first = await collections().personaProfiles.findOne({ creatorId })
 
     const updatedProfile = {
       ...validProfile,
       philosophy: { ...validProfile.philosophy, statement: 'community first' },
     }
-    await savePersonaProfile(updatedProfile)
+    await savePersonaProfile(updatedProfile, USER_ID)
     const second = await collections().personaProfiles.findOne({ creatorId })
 
     await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(1)
@@ -101,12 +103,33 @@ describe('savePersonaProfile', () => {
     expect(second?.updatedAt.getTime()).toBeGreaterThan(first?.updatedAt.getTime() ?? 0)
   })
 
+  it('refuses answers from a form another account opened', async () => {
+    const creatorId = randomUUID()
+    mockRequireCreator.mockResolvedValueOnce({ id: creatorId, userId: USER_ID })
+
+    await expect(savePersonaProfile(validProfile, 'user-2')).resolves.toEqual({
+      ok: false,
+      message: "You're signed in to a different account now. Reload the page.",
+    })
+
+    await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(0)
+  })
+
+  it('refuses answers that do not say who they are for', async () => {
+    const creatorId = randomUUID()
+    mockRequireCreator.mockResolvedValueOnce({ id: creatorId, userId: USER_ID })
+
+    await expect(savePersonaProfile(validProfile, undefined)).rejects.toThrow()
+
+    await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(0)
+  })
+
   it('propagates a requireCreator failure and does not insert a document', async () => {
     const authError = new Error('Not authenticated')
     mockRequireCreator.mockRejectedValueOnce(authError)
     const before = await collections().personaProfiles.countDocuments()
 
-    await expect(savePersonaProfile(validProfile)).rejects.toThrow('Not authenticated')
+    await expect(savePersonaProfile(validProfile, USER_ID)).rejects.toThrow('Not authenticated')
 
     const after = await collections().personaProfiles.countDocuments()
     expect(after).toBe(before)
