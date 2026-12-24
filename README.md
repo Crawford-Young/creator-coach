@@ -116,6 +116,6 @@ The Google OAuth app runs in **Testing** status, so refresh tokens expire every 
 
 Playwright boots the dev server through `tests/e2e/start-server.mjs`, which spins up an in-memory MongoDB (`mongodb-memory-server`, port 27097) and injects placeholder env vars — a server booted this way never touches a real Atlas cluster and needs no real credentials. Outside CI, Playwright instead reuses whatever already holds :3000, so stop your own dev server first. Specs authenticate by seeding a session document directly into the memory database (database session strategy), not by driving the Twitch OAuth flow.
 
-Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/settings`, `/raids` and its Collab tab) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
+Every page route (`/signin`, `/onboarding`, `/`, `/content`, `/content/[id]`, `/settings`, `/raids` and its Collab tab, `/privacy`, `/terms`) has a browser-axe sweep in both themes that first asserts the `<html>` theme class; `/` is swept both empty and seeded.
 
 Twitch and Claude are stubbed inside the server: `start-server.mjs` preloads `tests/e2e/helpers/stub-upstreams.mjs`, which answers their hosts and throws on any other non-local one (logged as `e2e stub: no answer for ...`). The first digit of the seeded Twitch id picks the scenario; the list is at the top of that file.

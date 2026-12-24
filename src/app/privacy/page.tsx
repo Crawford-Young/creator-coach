@@ -139,8 +139,9 @@ export default function PrivacyPage(): React.JSX.Element {
         </ul>
         <p>
           Signing out deletes that session. The app does not delete the other data on its own, and
-          it has no button for deleting it. Server logs can include the ID the app gives you and,
-          when something fails, details of the error and the request, such as a video’s ID.
+          it has no button for deleting it. Server logs can include the ID the app gives you, the ID
+          of a connected account and, when something fails, details of the error and the request,
+          such as a video’s ID.
         </p>
       </LegalSection>
 

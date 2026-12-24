@@ -40,7 +40,8 @@ export default function TermsPage(): React.JSX.Element {
 
       <LegalSection title="The figures">
         <p>
-          The dashboard shows saved figures. A sync that updates them runs once a day at 06:00 UTC.
+          The dashboard shows saved figures. A sync that updates them runs once a day, in the hour
+          after 06:00 UTC.
         </p>
         <p>
           If Twitch or Google stops accepting the app’s access to an account, the sync skips that
