@@ -201,17 +201,26 @@ test('years of history name the year, with room for every label', async ({ page,
     await page.goto('/?range=all')
     await expect(chart).toHaveAttribute('aria-valuetext', /^[A-Z][a-z]{2} \d{1,2}, \d{4}, /)
     await expect(labels.first()).toHaveText(/^[A-Z][a-z]{2} \d{4}$/)
-    const names = await labels.allTextContents()
-    expect(new Set(names).size).toBe(names.length)
+    // The chart draws again when a scrollbar narrows it, so the labels are read in one go.
+    await expect(async () => {
+      const names = await labels.allTextContents()
+      expect(new Set(names).size).toBe(names.length)
 
-    const card = await chart.locator('..').boundingBox()
-    let previousEnd = card?.x ?? 0
-    for (const label of await labels.all()) {
-      const box = await label.boundingBox()
-      expect(box?.x).toBeGreaterThan(previousEnd)
-      previousEnd = (box?.x ?? 0) + (box?.width ?? 0)
-    }
-    expect(previousEnd).toBeLessThan((card?.x ?? 0) + (card?.width ?? 0))
+      const card = await chart.locator('..').boundingBox()
+      const boxes = await labels.evaluateAll((texts) =>
+        texts.map((text) => {
+          const { left, right } = text.getBoundingClientRect()
+          return { left, right }
+        }),
+      )
+      expect(boxes.length).toBeGreaterThan(0)
+      let previousEnd = card?.x ?? 0
+      for (const { left, right } of boxes) {
+        expect(left).toBeGreaterThan(previousEnd)
+        previousEnd = right
+      }
+      expect(previousEnd).toBeLessThan((card?.x ?? 0) + (card?.width ?? 0))
+    }).toPass({ timeout: 10_000 })
     expect(
       await page.getByRole('main').evaluate((main) => main.scrollWidth - main.clientWidth),
     ).toBe(0)
