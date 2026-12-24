@@ -125,7 +125,8 @@ test('a platform filter narrows the table and an unknown sort falls back', async
   ).toHaveAttribute('aria-current', 'page')
 })
 
-const PHONE = { width: 320, height: 640 }
+// Tall enough for every row where scrollbars take up room: only the width is under test.
+const PHONE = { width: 320, height: 800 }
 const LONG_WORD = 'https://example.com/'.padEnd(90, 'abcdefghij')
 
 test('a phone shows each item’s title, date and views without scrolling', async ({

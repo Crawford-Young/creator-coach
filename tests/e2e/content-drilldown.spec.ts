@@ -154,7 +154,8 @@ test('an item title keeps a readable width beside the sidebar', async ({ page, c
   const href = await itemHref(page, title)
 
   for (const { width, atLeast } of [
-    { width: 320, atLeast: 280 },
+    // The page's 288px, less a scrollbar where one takes up room.
+    { width: 320, atLeast: 270 },
     { width: 768, atLeast: 400 },
     { width: 1024, atLeast: 400 },
   ]) {
