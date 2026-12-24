@@ -1,6 +1,7 @@
 import { reportError } from '@/lib/report-error'
 import { z } from 'zod'
 import { collections, type ContentItemDoc, type ContentType, type PlatformAccountDoc } from '@/db'
+import { requestLimit } from '@/lib/connectors/request-limit'
 import { getFreshTwitchToken } from '@/lib/connectors/token-refresh'
 import { logger } from '@/lib/logger'
 import { env } from '@/env'
@@ -174,7 +175,7 @@ export async function fetchHelix(
   { method = 'GET', retryRateLimit = true, body, timeoutMs }: HelixRequestOptions = {},
   deadline?: Deadline,
 ): Promise<Response> {
-  const signal =
+  const limit =
     timeoutMs === undefined
       ? deadline?.signal
       : AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(deadline ? [deadline.signal] : [])])
@@ -186,7 +187,8 @@ export async function fetchHelix(
         'Client-Id': env.AUTH_TWITCH_ID,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      signal,
+      // Made per try: a wait for the rate limit must not use it up.
+      signal: limit ?? requestLimit(),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
 
@@ -218,7 +220,7 @@ export class TwitchValidateEndpointError extends TwitchApiError {}
 async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<boolean> {
   const response = await fetch(TWITCH_VALIDATE_URL, {
     headers: { Authorization: `OAuth ${accessToken}` },
-    signal,
+    signal: signal ?? requestLimit(),
   })
   if (response.status === HTTP_UNAUTHORIZED) return false
   if (response.status === HTTP_TOO_MANY_REQUESTS) throw new TwitchRateLimitError()

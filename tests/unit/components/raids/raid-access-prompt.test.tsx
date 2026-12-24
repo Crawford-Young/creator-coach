@@ -1,12 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { signIn } from 'next-auth/react'
+import { getProviders, signIn } from 'next-auth/react'
 import { RaidAccessPrompt } from '@/components/raids/raid-access-prompt'
 
-vi.mock('next-auth/react', () => ({ signIn: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('next-auth/react', () => ({ getProviders: vi.fn(), signIn: vi.fn() }))
 
-beforeEach(() => vi.mocked(signIn).mockClear())
+beforeEach(() => {
+  vi.mocked(getProviders)
+    .mockReset()
+    .mockResolvedValue({} as never)
+  vi.mocked(signIn)
+    .mockReset()
+    .mockResolvedValue(undefined as never)
+})
 
 describe('RaidAccessPrompt', () => {
   it.each([
@@ -30,4 +37,19 @@ describe('RaidAccessPrompt', () => {
       expect(signIn).toHaveBeenCalledExactlyOnceWith('twitch', { redirectTo: '/raids' })
     },
   )
+
+  it('gives the button a finger-sized height on a phone', () => {
+    render(<RaidAccessPrompt status="reauth" />)
+
+    expect(screen.getByRole('button', { name: 'Continue with Twitch' })).toHaveClass('min-h-11')
+  })
+
+  it('says so when the sign-in cannot start', async () => {
+    vi.mocked(getProviders).mockResolvedValue(null)
+    render(<RaidAccessPrompt status="reauth" />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Continue with Twitch' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not start the sign-in/i)
+  })
 })

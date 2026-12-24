@@ -107,6 +107,19 @@ describe('/signin for someone signed in', () => {
     },
   )
 
+  it('says nothing changed after a stop on Twitch', async () => {
+    signedInAs('Aria')
+
+    const page = await openPage({ error: 'OAuthCallbackError' })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Twitch did not finish that, so nothing changed\. You are still signed in\.$/,
+    )
+    expect(page).toHaveTextContent('You are signed in as Aria')
+    expect(screen.getByRole('link', { name: 'Continue' })).toBeInTheDocument()
+    expect(twitchButton()).toBeNull()
+  })
+
   it.each(['MissingCSRF', 'Configuration'])(
     'says who is still signed in and to try again after %s',
     async (error) => {
@@ -123,20 +136,17 @@ describe('/signin for someone signed in', () => {
     },
   )
 
-  it.each([
-    ['OAuthCallbackError'],
-    ['<b>call 555</b>'],
-    ['constructor'],
-    [''],
-    [['AccountNotLinked', 'call 555']],
-  ])('shows who is signed in and no error for %s', async (error) => {
-    signedInAs('Aria')
+  it.each([['<b>call 555</b>'], ['constructor'], [''], [['AccountNotLinked', 'call 555']]])(
+    'shows who is signed in and no error for %s',
+    async (error) => {
+      signedInAs('Aria')
 
-    const page = await openPage({ error })
+      const page = await openPage({ error })
 
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(page).toHaveTextContent('You are signed in as Aria')
-  })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(page).toHaveTextContent('You are signed in as Aria')
+    },
+  )
 
   it.each([null, '', '  '])('never falls back to the email for the name %j', async (name) => {
     signedInAs(name)

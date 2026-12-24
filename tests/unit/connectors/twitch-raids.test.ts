@@ -480,12 +480,12 @@ describe('HelixSession', () => {
       expect(helix.calls).toHaveLength(2)
     })
 
-    it('without one, waits as long as Twitch asks and aborts nothing', async () => {
+    it('without one, waits as long as Twitch asks', async () => {
       const account = await seedTwitchAccount()
       limitedFor(60_000)
       await expect(getOwnStream(account)).rejects.toBeInstanceOf(TwitchRateLimitError)
       expect(sleep).toHaveBeenCalledOnce()
-      expect(helix.calls[0]!.signal).toBeNull()
+      expect(helix.calls).toHaveLength(2)
     })
   })
 })

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { MS_PER_DAY } from '@/lib/metrics/range'
 import { reportError } from '@/lib/report-error'
 import { collections, type MetricSnapshotDoc, type PlatformAccountDoc } from '@/db'
+import { requestLimit } from './request-limit'
 import { getFreshGoogleToken } from './token-refresh'
 
 const YOUTUBE_ANALYTICS_API_BASE = 'https://youtubeanalytics.googleapis.com/v2'
@@ -50,7 +51,10 @@ function bearerHeaders(accessToken: string): Record<string, string> {
  */
 export async function authorizedGet(account: PlatformAccountDoc, url: string): Promise<unknown> {
   const token = await getFreshGoogleToken(account)
-  const response = await fetch(url, { headers: bearerHeaders(token.accessToken) })
+  const response = await fetch(url, {
+    headers: bearerHeaders(token.accessToken),
+    signal: requestLimit(),
+  })
   if (response.ok) {
     return response.json()
   }
@@ -62,7 +66,10 @@ export async function authorizedGet(account: PlatformAccountDoc, url: string): P
   }
 
   const refreshed = await getFreshGoogleToken(account, { forceRefresh: true })
-  const retryResponse = await fetch(url, { headers: bearerHeaders(refreshed.accessToken) })
+  const retryResponse = await fetch(url, {
+    headers: bearerHeaders(refreshed.accessToken),
+    signal: requestLimit(),
+  })
   if (retryResponse.ok) {
     return retryResponse.json()
   }
