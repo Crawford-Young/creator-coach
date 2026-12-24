@@ -193,6 +193,8 @@ test('a tab left open by one account never saves into the next one', async ({ pa
   expect(await findPersonaProfile(secondCreatorId)).toBeNull()
 
   await page.reload()
+  // Enabled only after hydration, which is when a draft would come back.
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeEnabled()
   await expect(page.getByLabel('Main draw')).toHaveValue('')
 })
 
