@@ -87,6 +87,15 @@ describe('ConnectionsCard', () => {
     expect((await axe(container)).violations).toEqual([])
   })
 
+  it('gives the general message for a code it does not know, and never shows the code', () => {
+    render(<ConnectionsCard accounts={[TWITCH]} youtubeLinkError="anything else" />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Could not connect YouTube\. Try again with/,
+    )
+    expect(screen.queryByText(/anything else/)).toBeNull()
+  })
+
   it.each([
     [
       'different_channel',

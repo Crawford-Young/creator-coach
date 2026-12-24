@@ -19,5 +19,5 @@ export const DifferentChannel: Story = { args: { flag: 'different_channel' } }
 /** Someone else already connected this channel. */
 export const ChannelTaken: Story = { args: { flag: 'channel_taken' } }
 
-/** Our database or Google's token service refused; another try would not help. */
+/** Our database or Google's token service refused; another try right away would not help. */
 export const OurSide: Story = { args: { flag: 'our_side' } }

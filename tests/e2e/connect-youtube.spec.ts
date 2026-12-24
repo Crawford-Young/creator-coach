@@ -62,7 +62,7 @@ test('connects a YouTube channel for the first time and brings in its history', 
   await answerConsent(page, { code: 'granted' })
 
   await page.goto('/')
-  await page.getByRole('link', { name: 'Connect YouTube' }).click()
+  await page.getByRole('link', { name: 'Connect YouTube', exact: true }).click()
 
   await expect(page.getByRole('link', { name: 'Reconnect YouTube' })).toBeVisible()
   await expect(page).toHaveURL(`${BASE_URL}/settings`)
@@ -70,7 +70,7 @@ test('connects a YouTube channel for the first time and brings in its history', 
   await page.goto('/')
   const platforms = page.getByRole('region', { name: 'Platforms' })
   await expect(platforms.getByRole('heading', { name: 'YouTube', exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Connect YouTube', exact: true })).toHaveCount(0)
 
   const account = await findYouTubeAccount(creatorId)
   expect(account).toMatchObject({
@@ -99,7 +99,7 @@ for (const [reason, answer] of FAILED_TRIES) {
     await answerConsent(page, answer)
 
     await page.goto('/')
-    await page.getByRole('link', { name: 'Connect YouTube' }).click()
+    await page.getByRole('link', { name: 'Connect YouTube', exact: true }).click()
 
     await expect(page.getByRole('main').getByRole('alert')).toContainText(
       'Could not connect YouTube. Try again with',
@@ -108,7 +108,7 @@ for (const [reason, answer] of FAILED_TRIES) {
 
     await page.unroute(START_ROUTE)
     await answerConsent(page, { code: 'granted' })
-    await page.getByRole('link', { name: 'Connect YouTube' }).click()
+    await page.getByRole('link', { name: 'Connect YouTube', exact: true }).click()
     await expect(page.getByRole('link', { name: 'Reconnect YouTube' })).toBeVisible()
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
   })
@@ -125,13 +125,13 @@ test('refuses a channel that another account connected, without saying whose', a
   await answerConsent(page, { code: 'granted' })
 
   await page.goto('/')
-  await page.getByRole('link', { name: 'Connect YouTube' }).click()
+  await page.getByRole('link', { name: 'Connect YouTube', exact: true }).click()
 
   await expect(page.getByRole('main').getByRole('alert')).toContainText(
     'already connected to another Creator Coach account',
   )
   await expect(page.getByText('Someone Else')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Connect YouTube', exact: true })).toBeVisible()
   expect(await findYouTubeAccount(creatorId)).toBeNull()
 })
 
@@ -139,7 +139,7 @@ test('asks for a sign-in when the session has run out', async ({ page, context }
   await seedTwitchCreator(context)
   await page.goto('/')
   await context.clearCookies()
-  await page.getByRole('link', { name: 'Connect YouTube' }).click()
+  await page.getByRole('link', { name: 'Connect YouTube', exact: true }).click()
   await expect(page).toHaveURL(`${BASE_URL}/signin`)
 })
 
@@ -152,7 +152,7 @@ for (const theme of THEMES) {
     await preferTheme(page, theme)
 
     await page.goto('/')
-    await expect(page.getByRole('link', { name: 'Connect YouTube' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Connect YouTube', exact: true })).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })
 }
