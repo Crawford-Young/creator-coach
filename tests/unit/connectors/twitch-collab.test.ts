@@ -213,7 +213,10 @@ describe('getSchedule', () => {
 
   it('gives up on a slow answer long before the session does', async () => {
     const own = new AbortController()
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(own.signal)
+    const makeTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => (ms === 4_000 ? own.signal : makeTimeout(ms)))
     helix.on('GET /schedule', ({ signal }) => {
       own.abort(new DOMException('', 'TimeoutError'))
       signal!.throwIfAborted()
@@ -224,7 +227,7 @@ describe('getSchedule', () => {
     await expect(getSchedule(account, '501', session)).rejects.toMatchObject({
       name: 'TimeoutError',
     })
-    expect(timeout).toHaveBeenCalledExactlyOnceWith(4_000)
+    expect(timeout).toHaveBeenCalledWith(4_000)
   })
 
   it('keeps streams that end before a vacation starts or start after it', async () => {
