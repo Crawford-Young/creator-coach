@@ -109,7 +109,8 @@ function SidebarSignout(): React.JSX.Element {
         <SignoutButton
           variant="ghost"
           className={cn(
-            'h-9 w-full text-muted-foreground',
+            // The hover of the navigation rows, not the button's accent fill.
+            'h-9 w-full text-muted-foreground hover:bg-item-hover hover:text-foreground',
             collapsed ? cn('px-0', COLLAPSED_WIDTH) : 'justify-start gap-3 px-3',
             COARSE_TARGET,
           )}

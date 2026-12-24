@@ -88,6 +88,23 @@ for (const theme of THEMES) {
   })
 }
 
+test('Sign out hovers like the navigation rows beside it', async ({ page }) => {
+  await page.goto('/')
+  const sidebar = page.getByRole('complementary', { name: 'Main sidebar' })
+  const background = (node: Element): string => getComputedStyle(node).backgroundColor
+
+  const row = sidebar.getByRole('link', { name: 'Settings' })
+  const atRest = await row.evaluate(background)
+  await row.hover()
+  await expect(row).not.toHaveCSS('background-color', atRest)
+  await expect.poll(() => row.evaluate((node) => node.getAnimations().length)).toBe(0)
+  const hovered = await row.evaluate(background)
+
+  const signOut = sidebar.getByRole('button', { name: 'Sign out' })
+  await signOut.hover()
+  await expect(signOut).toHaveCSS('background-color', hovered)
+})
+
 test.describe('on a touch tablet', () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true })
 
