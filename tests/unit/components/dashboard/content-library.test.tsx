@@ -129,6 +129,27 @@ describe('ContentLibrary', () => {
       ).toBeInTheDocument()
     })
 
+    // Offering the filter that is already on would be advice that changes nothing.
+    it.each([
+      ['platform', { platform: 'youtube' }, 'items. Sorting ranks only these; filter by type to'],
+      ['type', { type: 'clip' }, 'items. Sorting ranks only these; filter by platform to'],
+      ['platform and type', { platform: 'twitch', type: 'clip' }, 'matches. Sorting ranks only'],
+    ] as const)('suggests only filters still open when %s is set', (_set, filters, text) => {
+      render(
+        <ContentLibrary
+          rows={CONTENT_ROWS}
+          query={{ ...DEFAULT_CONTENT_QUERY, ...filters }}
+          truncated
+        />,
+      )
+
+      expect(
+        screen.getByText(`Showing the ${CONTENT_LIST_LIMIT} most recently published ${text}`, {
+          exact: false,
+        }),
+      ).toBeInTheDocument()
+    })
+
     it('says nothing about a bound when the whole library is listed', () => {
       render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} />)
 

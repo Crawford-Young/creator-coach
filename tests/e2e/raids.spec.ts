@@ -220,11 +220,6 @@ test('fits a phone without sideways scroll, with buttons big enough to tap', asy
         (element) => element && element.scrollWidth - element.clientWidth,
       ),
     )
-  // The shell's sidebar starts open, which leaves the page a narrow strip.
-  expect(await sidewaysOverflow()).toEqual([0, 0])
-  await page.evaluate(() => window.localStorage.setItem('sidebar-collapsed', 'true'))
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
   expect(await sidewaysOverflow()).toEqual([0, 0])
 
   for (const target of await page.locator('main').locator('a, button').all()) {

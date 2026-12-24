@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext } from '@playwright/test'
+import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 import {
   countSessions,
@@ -11,7 +11,9 @@ import {
 
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
-const PHONE = { width: 390, height: 844 }
+const PHONE = { width: 375, height: 812 }
+const DESKTOP = { width: 1280, height: 800 }
+const LONG_WORD = 'x'.repeat(65)
 const WIZARD_TIMEOUT_MS = 90_000
 // Deviation (in-scope, see task report): default 30s test timeout is too tight for a
 // FIRST navigation to /onboarding — that route's module graph (mongodb driver,
@@ -72,6 +74,45 @@ test('seeded session with an existing persona redirects /onboarding to /', async
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
 })
 
+async function fillIdentity(page: Page): Promise<void> {
+  await page.getByLabel('Main draw').fill('community heart')
+  await page.getByLabel('Archetype').fill('community-heart')
+  await page.getByLabel('Audience description').fill('the campfire')
+  await page.getByLabel('Who it serves').fill('regulars')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+}
+
+/** The required answers of the second chapter; the rest are lists that may stay empty. */
+async function fillVoice(page: Page): Promise<void> {
+  await page.getByLabel('Anchor name').fill('CS2')
+  await page.getByLabel('Anchor mode').fill('ranked + squad nights')
+  await page.getByLabel('Philosophy statement').fill('people first')
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+}
+
+test('takes no answers before the page can keep them', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  let release = (): void => undefined
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/_next/static/**/*.js*', async (route) => {
+    await released
+    await route.continue()
+  })
+
+  await page.goto('/onboarding', { waitUntil: 'commit' })
+  await expect(page.getByLabel('Main draw')).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
+  release()
+  await fillIdentity(page)
+
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).toBeInViewport()
+  await expect(page).toHaveURL(`${BASE_URL}/onboarding`)
+})
+
 test('full wizard walk persists a persona profile and re-gates onboarding', async ({
   page,
   context,
@@ -83,52 +124,32 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
 
   await page.goto('/onboarding')
 
-  // Step 1: Identity
-  await page.getByLabel('Main draw').fill('community heart')
-  await page.getByLabel('Archetype').fill('community-heart')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  // Chapter 1: Identity and draw
+  await fillIdentity(page)
 
-  // Step 2: Content pillars
-  await page.getByLabel('Anchor name').fill('CS2')
-  await page.getByLabel('Anchor mode').fill('ranked + squad nights')
+  // Chapter 2: Voice and pillars
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).toBeInViewport()
   await page.getByLabel('Rotation').fill('Valorant')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 3: Voice
   await page.getByLabel('Tone words').fill('calm')
-  await page.getByLabel('Sample lines').fill('gg')
+  await page.getByLabel('Sample lines').fill('gg, well played')
   await page.getByLabel('Dos').fill('uplift')
   await page.getByLabel("Don'ts").fill('rage')
   await page.getByLabel('Wildcard dial').fill('6')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 4: Philosophy
   await page.getByLabel('Values').fill('care')
-  await page.getByLabel('Statement').fill('people first')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await fillVoice(page)
 
-  // Step 5: Audience
-  await page.getByLabel('Description').fill('the campfire')
-  await page.getByLabel('Serves who').fill('regulars')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 6: Constraints
-  await page.getByLabel('Timezone').fill('Europe/London')
+  // Chapter 3: Rhythm and platforms. The browser's own timezone is filled in.
+  await expect(page.getByLabel('Timezone')).toHaveValue('America/New_York')
+  await page.getByLabel('Timezone').selectOption('Europe/London')
   await page.getByLabel('Weekly schedule').fill('eves')
   await page.getByLabel('Collab availability').fill('weekends')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 7: Sustainability
   await page.getByLabel('Energy patterns').fill('morning low')
   await page.getByLabel('Burnout triggers').fill('over-streaming')
   await page.getByLabel('Rest needs').fill('1 day/wk')
-  await page.getByRole('button', { name: 'Next', exact: true }).click()
-
-  // Step 8: Platforms
-  await page.getByLabel('Platform type').fill('twitch')
+  await page.getByLabel('Primary platform').fill('twitch')
   await page.getByLabel('Handle').fill('x')
   await page.getByLabel('Clip targets').fill('tiktok')
-  await page.getByRole('button', { name: 'Submit' }).click()
+  await page.getByRole('button', { name: 'Save profile' }).click()
 
   await expect(page).toHaveURL(`${BASE_URL}/`)
 
@@ -154,6 +175,54 @@ test('Sign out under the wizard ends the session on a phone', async ({ page, con
   expect(await countSessions(userId)).toBe(0)
 })
 
+test('a reload keeps the answers and the chapter', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto('/onboarding')
+  await fillIdentity(page)
+  await page.getByLabel('Anchor name').fill('CS2')
+
+  await page.reload()
+
+  await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
+  await expect(page.getByRole('heading', { name: 'Voice and pillars' })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByLabel('Main draw')).toHaveValue('community heart')
+  // A hydration mismatch would surface here.
+  expect(errors).toEqual([])
+})
+
+test('one long unbroken answer never makes the wizard scroll sideways', async ({
+  page,
+  context,
+}) => {
+  const { sessionToken, userId } = await seedSession()
+  await seedCreator(userId)
+  await authenticate(context, sessionToken)
+  await page.setViewportSize(PHONE)
+  await page.goto('/onboarding')
+  await fillIdentity(page)
+  await page.getByLabel('Tone words').fill(`${LONG_WORD}, ${'warm and direct '.repeat(5)}`)
+  await page.getByLabel('Sample lines').fill(LONG_WORD)
+
+  const preview = page.getByRole('region', { name: 'Persona preview' })
+  await expect(preview.getByRole('listitem')).toHaveCount(2)
+  const widths = await page.evaluate(() => ({
+    content: document.documentElement.scrollWidth,
+    screen: document.documentElement.clientWidth,
+  }))
+  expect(widths.content).toBe(widths.screen)
+
+  // Side by side, the preview keeps its share instead of squeezing the form.
+  await page.setViewportSize(DESKTOP)
+  const form = await page.locator('form').boundingBox()
+  const card = await preview.boundingBox()
+  expect(form!.width).toBeGreaterThan(card!.width)
+})
+
 for (const theme of THEMES) {
   test(`axe: anon sign-in page has zero violations in the ${theme} theme`, async ({ page }) => {
     await preferTheme(page, theme)
@@ -174,6 +243,22 @@ for (const theme of THEMES) {
 
     await page.goto('/onboarding')
     await expect(page.getByLabel('Main draw')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+
+    // Again with every field in its error state.
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByText('Main draw is required')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+
+    await fillIdentity(page)
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByText('Anchor name is required')).toBeVisible()
+    await page.getByLabel('Tone words').fill('calm, dry')
+    await expectNoAxeViolations(page, theme)
+
+    await fillVoice(page)
+    await page.getByRole('button', { name: 'Save profile' }).click()
+    await expect(page.getByText('Weekly schedule is required')).toBeVisible()
     await expectNoAxeViolations(page, theme)
   })
 

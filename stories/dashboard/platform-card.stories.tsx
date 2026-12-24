@@ -81,8 +81,7 @@ export const YouTube: Story = {
         },
         {
           key: 'watchTimeMin',
-          label: 'Watch time',
-          unit: 'min',
+          label: 'Watch minutes',
           value: 41280,
           delta: null,
           points: points([5600, 6100, 5400, 6300, 5900, 6080, 5900]),

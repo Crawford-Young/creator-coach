@@ -1,14 +1,29 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
+import { hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { PersonaWizard } from '@/components/onboarding/persona-wizard'
+import { writeDraft } from '@/components/onboarding/persona-draft'
+import { INITIAL_STATE } from '@/components/onboarding/persona-fields'
 import { savePersonaProfile } from '@/lib/actions/persona'
-import type { PersonaProfile } from '@/lib/persona/schema'
 import { toast } from '@/lib/ui'
 
 vi.mock('@/lib/actions/persona', () => ({
   savePersonaProfile: vi.fn().mockResolvedValue({ ok: true }),
 }))
+
+function stubMachineTimezone(timeZone: string): void {
+  const { resolvedOptions } = Intl.DateTimeFormat.prototype
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...resolvedOptions.call(this), timeZone }
+  })
+}
+
+const USER = 'user-1'
 
 const push = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
@@ -26,7 +41,14 @@ const savePersonaProfileMock = vi.mocked(savePersonaProfile)
 const toastSuccess = vi.mocked(toast.success)
 const toastError = vi.mocked(toast.error)
 
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
 beforeEach(() => {
+  sessionStorage.clear()
   push.mockClear()
   savePersonaProfileMock.mockClear()
   savePersonaProfileMock.mockResolvedValue({ ok: true })
@@ -36,177 +58,442 @@ beforeEach(() => {
 
 type WizardUser = ReturnType<typeof userEvent.setup>
 
-async function completeAllSteps(user: WizardUser, fillPlatforms = true): Promise<void> {
-  await user.type(screen.getByLabelText(/main draw/i), 'Honest tutorials')
-  await user.type(screen.getByLabelText(/archetype/i), 'The Mentor')
-  await user.click(screen.getByRole('button', { name: /next/i }))
+const next = (): HTMLElement => screen.getByRole('button', { name: 'Next' })
+const save = (): HTMLElement => screen.getByRole('button', { name: 'Save profile' })
 
-  await user.type(screen.getByLabelText(/anchor name/i), 'Deep Dives')
-  await user.type(screen.getByLabelText(/anchor mode/i), 'long-form')
-  await user.click(screen.getByRole('button', { name: /next/i }))
+async function completeIdentity(user: WizardUser): Promise<void> {
+  await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
+  await user.type(screen.getByLabelText('Archetype'), ' The Mentor ')
+  await user.type(screen.getByLabelText('Audience description'), 'Beginner devs')
+  await user.type(screen.getByLabelText('Who it serves'), 'New coders')
+  await user.click(next())
+}
 
-  const dial = screen.getByLabelText(/wildcard dial/i)
-  await user.clear(dial)
-  await user.type(dial, '7')
-  await user.click(screen.getByRole('button', { name: /next/i }))
+async function completeVoice(user: WizardUser): Promise<void> {
+  await user.type(screen.getByLabelText('Anchor name'), 'Deep Dives')
+  await user.type(screen.getByLabelText('Anchor mode'), 'long-form')
+  await user.type(screen.getByLabelText('Philosophy statement'), ' Teach with care ')
+  await user.click(next())
+}
 
-  await user.type(screen.getByLabelText(/statement/i), 'Teach with care')
-  await user.click(screen.getByRole('button', { name: /next/i }))
-
-  await user.type(screen.getByLabelText(/description/i), 'Beginner devs')
-  await user.type(screen.getByLabelText(/serves who/i), 'New coders')
-  await user.click(screen.getByRole('button', { name: /next/i }))
-
-  await user.type(screen.getByLabelText(/timezone/i), 'America/New_York')
-  await user.type(screen.getByLabelText(/weekly schedule/i), 'Mon and Wed')
-  await user.type(screen.getByLabelText(/collab availability/i), 'Weekends')
-  await user.click(screen.getByRole('button', { name: /next/i }))
-
-  await user.type(screen.getByLabelText(/energy patterns/i), 'Mornings best')
-  await user.type(screen.getByLabelText(/rest needs/i), 'One day off')
-  await user.click(screen.getByRole('button', { name: /next/i }))
-
-  if (!fillPlatforms) return
-  await user.type(screen.getByLabelText(/platform type/i), 'youtube')
-  await user.type(screen.getByLabelText(/handle/i), '@mentor')
+async function completeRhythm(user: WizardUser): Promise<void> {
+  await user.type(screen.getByLabelText('Weekly schedule'), 'Mon and Wed')
+  await user.type(screen.getByLabelText('Collab availability'), 'Weekends')
+  await user.type(screen.getByLabelText('Energy patterns'), 'Mornings best')
+  await user.type(screen.getByLabelText('Rest needs'), 'One day off')
+  await user.type(screen.getByLabelText('Primary platform'), 'youtube')
+  await user.type(screen.getByLabelText('Handle'), ' @mentor ')
 }
 
 describe('PersonaWizard', () => {
-  it('renders the identity step first', () => {
-    render(<PersonaWizard />)
-    expect(screen.getByLabelText(/main draw/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/archetype/i)).toBeInTheDocument()
+  it('opens on the first of three chapters without taking focus', () => {
+    render(<PersonaWizard userId={USER} />)
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Identity and draw' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Audience' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(document.body).toHaveFocus()
   })
 
-  it('blocks advancing and shows an error when the current step is invalid', async () => {
+  it('ties each error to its field, focuses the first, and clears it on typing', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
+    await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
+    await user.type(screen.getByLabelText('Who it serves'), '   ')
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await user.click(next())
 
-    // Still on identity step (error rendered, did not advance)
-    expect(screen.getByLabelText(/main draw/i)).toBeInTheDocument()
-    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
+    const archetype = screen.getByLabelText('Archetype')
+    expect(archetype).toHaveFocus()
+    expect(archetype).toBeInvalid()
+    expect(archetype).toHaveAccessibleDescription(
+      'Archetype is required For example mentor, competitor or host.',
+    )
+    expect(screen.getByLabelText('Main draw')).toBeValid()
+    expect(screen.getByLabelText('Who it serves')).toHaveAccessibleDescription(
+      'Who it serves is required',
+    )
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+
+    await user.type(archetype, 'T')
+    expect(archetype).toBeValid()
+    expect(archetype).toHaveAccessibleDescription('For example mentor, competitor or host.')
   })
 
-  it('walks every step, uses Back, and submits an assembled profile', async () => {
+  it('moves focus to the new chapter and keeps answers when going back', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
 
-    // Step 1: Identity
-    await user.type(screen.getByLabelText(/main draw/i), 'Honest tutorials')
-    await user.type(screen.getByLabelText(/archetype/i), 'The Mentor')
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByRole('heading', { name: 'Voice and pillars' })).toHaveFocus()
 
-    // Step 2: Content Pillars
-    await user.type(screen.getByLabelText(/anchor name/i), 'Deep Dives')
-    await user.type(screen.getByLabelText(/anchor mode/i), 'long-form')
-    // trailing comma exercises toArray filter(Boolean)
-    await user.type(screen.getByLabelText(/rotation/i), 'news, tips,')
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('heading', { name: 'Identity and draw' })).toHaveFocus()
+    expect(screen.getByLabelText('Archetype')).toHaveValue(' The Mentor ')
+  })
 
-    // Use Back, then forward again to cover the back branch
-    await user.click(screen.getByRole('button', { name: /back/i }))
-    expect(screen.getByLabelText(/anchor name/i)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /next/i }))
+  it('advances on Enter and fills the preview while typing', async () => {
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    const preview = within(screen.getByRole('region', { name: 'Persona preview' }))
+    await completeIdentity(user)
+    expect(preview.getByText('The Mentor')).toBeInTheDocument()
 
-    // Step 3: Voice
-    await user.type(screen.getByLabelText(/tone words/i), 'warm, direct')
-    await user.type(screen.getByLabelText(/sample lines/i), 'Let us dig in')
-    await user.type(screen.getByLabelText(/^dos/i), 'be kind')
-    await user.type(screen.getByLabelText(/don'?ts/i), 'be vague')
-    const dial = screen.getByLabelText(/wildcard dial/i)
+    await user.type(screen.getByLabelText('Anchor name'), 'Deep Dives{Enter}')
+    expect(screen.getByLabelText('Anchor mode')).toHaveFocus()
+    expect(preview.getByText('Deep Dives')).toBeInTheDocument()
+  })
+
+  it.each(['11', '-1', '2.5', ''])('rejects %o on the wildcard dial', async (value) => {
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    const dial = screen.getByLabelText('Wildcard dial')
+    await user.clear(dial)
+    if (value) await user.type(dial, value)
+    await completeVoice(user)
+
+    expect(dial).toBeInvalid()
+    expect(dial).toHaveFocus()
+    expect(screen.getByText('Wildcard dial must be a whole number from 0 to 10')).toBeVisible()
+  })
+
+  it('saves every answer in the shape of the profile', async () => {
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+
+    await user.type(screen.getByLabelText(/^Rotation/), 'news, tips,')
+    await user.type(screen.getByLabelText(/^Tone words/), 'warm, direct')
+    await user.type(
+      screen.getByLabelText(/^Sample lines/),
+      'Slowly, now{Enter}{Enter}Let us dig in',
+    )
+    await user.type(screen.getByLabelText(/^Dos/), 'be kind, always{Enter}say thanks')
+    await user.type(screen.getByLabelText(/^Don'ts/), 'be vague, ever{Enter}rush')
+    const dial = screen.getByLabelText('Wildcard dial')
     await user.clear(dial)
     await user.type(dial, '7')
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await user.type(screen.getByLabelText(/^Values/), 'craft, honesty')
+    await completeVoice(user)
 
-    // Step 4: Philosophy
-    await user.type(screen.getByLabelText(/values/i), 'craft, honesty')
-    await user.type(screen.getByLabelText(/statement/i), 'Teach with care')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    // Step 5: Audience
-    await user.type(screen.getByLabelText(/description/i), 'Beginner devs')
-    await user.type(screen.getByLabelText(/serves who/i), 'New coders')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    // Step 6: Constraints
-    await user.type(screen.getByLabelText(/timezone/i), 'America/New_York')
-    await user.type(screen.getByLabelText(/weekly schedule/i), 'Mon and Wed')
-    await user.type(screen.getByLabelText(/collab availability/i), 'Weekends')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    // Step 7: Sustainability
-    await user.type(screen.getByLabelText(/energy patterns/i), 'Mornings best')
-    await user.type(screen.getByLabelText(/burnout triggers/i), 'crunch, noise')
-    await user.type(screen.getByLabelText(/rest needs/i), 'One day off')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    // Step 8: Platforms
-    await user.type(screen.getByLabelText(/platform type/i), 'youtube')
-    await user.type(screen.getByLabelText(/handle/i), '@mentor')
-    await user.type(screen.getByLabelText(/clip targets/i), 'tiktok, shorts')
-
-    await user.click(screen.getByRole('button', { name: /submit/i }))
+    await user.type(screen.getByLabelText(/^Burnout triggers/), 'crunch, noise')
+    await user.type(screen.getByLabelText(/^Clip targets/), 'tiktok, shorts')
+    await completeRhythm(user)
+    await user.click(save())
 
     expect(savePersonaProfileMock).toHaveBeenCalledTimes(1)
-    const payload = savePersonaProfileMock.mock.calls[0][0] as PersonaProfile
-    expect(payload.identity.archetype).toBe('The Mentor')
-    expect(payload.contentPillars.rotation).toEqual(['news', 'tips'])
-    expect(Array.isArray(payload.platforms.clipTargets)).toBe(true)
-    expect(payload.platforms.clipTargets).toEqual(['tiktok', 'shorts'])
-    expect(payload.voice.wildcardDial).toBe(7)
+    expect(savePersonaProfileMock).toHaveBeenCalledWith({
+      identity: { mainDraw: 'Honest tutorials', archetype: 'The Mentor' },
+      audience: { description: 'Beginner devs', servesWho: 'New coders' },
+      contentPillars: {
+        anchor: { name: 'Deep Dives', mode: 'long-form' },
+        rotation: ['news', 'tips'],
+      },
+      voice: {
+        toneWords: ['warm', 'direct'],
+        sampleLines: ['Slowly, now', 'Let us dig in'],
+        dos: ['be kind, always', 'say thanks'],
+        donts: ['be vague, ever', 'rush'],
+        wildcardDial: 7,
+      },
+      philosophy: { values: ['craft', 'honesty'], statement: 'Teach with care' },
+      constraints: {
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        weeklySchedule: 'Mon and Wed',
+        collabAvailability: 'Weekends',
+      },
+      sustainability: {
+        energyPatterns: 'Mornings best',
+        burnoutTriggers: ['crunch', 'noise'],
+        restNeeds: 'One day off',
+      },
+      platforms: {
+        primary: { type: 'youtube', handle: '@mentor' },
+        clipTargets: ['tiktok', 'shorts'],
+      },
+    })
+    expect(toastSuccess).toHaveBeenCalledWith('Persona profile saved')
     expect(push).toHaveBeenCalledWith('/')
   })
 
-  it('blocks advancing when the wildcard dial is out of range', async () => {
+  it('suggests the timezone on its own chapter and keeps one that was picked', async () => {
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
+    const timezoneName = Intl.DateTimeFormat().resolvedOptions().timeZone
+    await completeIdentity(user)
+    const preview = within(screen.getByRole('region', { name: 'Persona preview' }))
+    expect(preview.queryByText(timezoneName)).toBeNull()
+    await completeVoice(user)
+    expect(preview.getByText(timezoneName)).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Timezone'), 'Europe/London')
 
-    await user.type(screen.getByLabelText(/main draw/i), 'Honest tutorials')
-    await user.type(screen.getByLabelText(/archetype/i), 'The Mentor')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    await user.type(screen.getByLabelText(/anchor name/i), 'Deep Dives')
-    await user.type(screen.getByLabelText(/anchor mode/i), 'long-form')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    const dial = screen.getByLabelText(/wildcard dial/i)
-    await user.clear(dial)
-    await user.type(dial, '11')
-    await user.click(screen.getByRole('button', { name: /next/i }))
-
-    // Still on the voice step, error surfaced, did not advance.
-    expect(screen.getByLabelText(/wildcard dial/i)).toBeInTheDocument()
-    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(next())
+    expect(screen.getByLabelText('Timezone')).toHaveValue('Europe/London')
   })
 
-  it('blocks submitting when the final step is incomplete', async () => {
-    const user = userEvent.setup()
-    render(<PersonaWizard />)
+  it.each(['Etc/Unknown', '+01:00'])(
+    'asks for a timezone when the machine says %s',
+    async (zone) => {
+      stubMachineTimezone(zone)
+      const user = userEvent.setup()
+      render(<PersonaWizard userId={USER} />)
+      await completeIdentity(user)
+      await completeVoice(user)
+      expect(screen.getByLabelText('Timezone')).toHaveValue('')
 
-    await completeAllSteps(user, false)
-    // Only fill one of the two required platform fields, leave handle empty.
-    await user.type(screen.getByLabelText(/platform type/i), 'youtube')
-    await user.click(screen.getByRole('button', { name: /submit/i }))
+      await completeRhythm(user)
+      await user.click(save())
+      expect(screen.getByLabelText('Timezone')).toHaveFocus()
+      expect(screen.getByText('Timezone is required')).toBeVisible()
+      expect(savePersonaProfileMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('leaves the errors of a chapter behind when going back', async () => {
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await user.click(next())
+    expect(screen.getByText('Anchor name is required')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(next())
+    expect(screen.getByLabelText('Anchor name')).toBeValid()
+  })
+
+  it('does not save an incomplete last chapter', async () => {
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.clear(screen.getByLabelText('Handle'))
+    await user.click(save())
 
     expect(savePersonaProfileMock).not.toHaveBeenCalled()
-    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Handle')).toHaveFocus()
   })
 
-  it('surfaces an error toast and stays put when the save fails', async () => {
-    savePersonaProfileMock.mockRejectedValueOnce(new Error('save failed'))
+  it('locks the form while saving, keeps focus, and frees it when the save fails', async () => {
+    let fail: (error: Error) => void = () => undefined
+    savePersonaProfileMock.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
     const user = userEvent.setup()
-    render(<PersonaWizard />)
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
 
-    await completeAllSteps(user)
-    await user.click(screen.getByRole('button', { name: /submit/i }))
-
+    const saving = screen.getByRole('button', { name: 'Saving…' })
+    expect(saving).toHaveAttribute('aria-disabled', 'true')
+    expect(saving).toHaveFocus()
+    await user.click(saving)
     expect(savePersonaProfileMock).toHaveBeenCalledTimes(1)
-    expect(toastError).toHaveBeenCalledTimes(1)
+    const back = screen.getByRole('button', { name: 'Back' })
+    expect(back).toHaveAttribute('aria-disabled', 'true')
+    await user.click(back)
+    expect(screen.getByText('Chapter 3 of 3')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Rest needs'), ' and more')
+    expect(screen.getByLabelText('Rest needs')).toHaveValue('One day off')
+    saving.focus()
+
+    fail(new Error('save failed'))
+    const freed = await screen.findByRole('button', { name: 'Save profile' })
+    expect(freed).toHaveAttribute('aria-disabled', 'false')
+    expect(freed).toHaveFocus()
+    expect(toastError).toHaveBeenCalledWith('Could not save your persona profile')
     expect(toastSuccess).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
-    // Submit becomes available again after the failure (not stuck disabled).
-    expect(screen.getByRole('button', { name: /submit/i })).toBeEnabled()
+  })
+})
+
+/** A reload: the page goes and comes back, and only the tab's storage is left. */
+function reload(unmount: () => void, userId = USER): () => void {
+  unmount()
+  return render(<PersonaWizard userId={userId} />).unmount
+}
+
+function refuse(): never {
+  throw new DOMException('blocked', 'SecurityError')
+}
+
+describe('PersonaWizard draft', () => {
+  it('keeps the answers and the chapter through a reload, without moving focus', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await user.type(screen.getByLabelText('Anchor name'), 'Deep Dives')
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 2 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Anchor name')).toHaveValue('Deep Dives')
+    expect(document.body).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByLabelText('Main draw')).toHaveValue('Honest tutorials')
+    expect(screen.getByRole('heading', { name: 'Identity and draw' })).toHaveFocus()
+  })
+
+  it('keeps an answer typed on the first chapter', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await user.type(screen.getByLabelText('Main draw'), 'Honest tutorials')
+
+    reload(unmount)
+
+    expect(screen.getByLabelText('Main draw')).toHaveValue('Honest tutorials')
+  })
+
+  it('keeps a step back made after a restore', async () => {
+    const user = userEvent.setup()
+    const first = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    const unmount = reload(first.unmount)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+  })
+
+  it('restores under Strict Mode, which runs effects twice', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    unmount()
+
+    render(<PersonaWizard userId={USER} />, { wrapper: StrictMode })
+
+    expect(screen.getByText('Chapter 2 of 3')).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+  })
+
+  it('restores after hydrating the server markup, with no mismatch', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    unmount()
+    const container = document.body.appendChild(document.createElement('div'))
+    // The server has no storage, so its markup is the empty first chapter.
+    vi.stubGlobal('sessionStorage', undefined)
+    container.innerHTML = renderToString(<PersonaWizard userId={USER} />)
+    vi.unstubAllGlobals()
+    expect(container).toHaveTextContent('Chapter 1 of 3')
+
+    const onRecoverableError = vi.fn()
+    let root: Root | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <PersonaWizard userId={USER} />, { onRecoverableError })
+    })
+
+    expect(onRecoverableError).not.toHaveBeenCalled()
+    expect(container).toHaveTextContent('Chapter 2 of 3')
+    expect(document.body).toHaveFocus()
+    act(() => root?.unmount())
+  })
+
+  it('takes no answers until it can keep them', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    container.innerHTML = renderToString(<PersonaWizard userId={USER} />)
+
+    expect(within(container).getByLabelText('Main draw')).toBeDisabled()
+    expect(within(container).getByRole('button', { name: 'Next' })).toBeDisabled()
+    container.remove()
+
+    render(<PersonaWizard userId={USER} />)
+
+    expect(screen.getByLabelText('Main draw')).toBeEnabled()
+    expect(next()).toBeEnabled()
+  })
+
+  it('shows another account in the same tab nothing', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+
+    reload(unmount, 'user-2')
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Main draw')).toHaveValue('')
+  })
+
+  it('writes nothing for an untouched form', () => {
+    render(<PersonaWizard userId={USER} />)
+
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('keeps a restored answer that was then erased erased', async () => {
+    writeDraft(USER, { chapterIndex: 0, state: { ...INITIAL_STATE, mainDraw: 'x' } })
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    expect(screen.getByLabelText('Main draw')).toHaveValue('x')
+    await user.clear(screen.getByLabelText('Main draw'))
+
+    reload(unmount)
+
+    expect(screen.getByLabelText('Main draw')).toHaveValue('')
+  })
+
+  it('ignores a draft it cannot read', () => {
+    sessionStorage.setItem(`creator-coach:persona-draft:${USER}`, '{"chapterIndex":9}')
+
+    render(<PersonaWizard userId={USER} />)
+
+    expect(screen.getByText('Chapter 1 of 3')).toBeInTheDocument()
+  })
+
+  it('works when storage refuses every call', async () => {
+    vi.stubGlobal('sessionStorage', { getItem: refuse, setItem: refuse, removeItem: refuse })
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+
+    expect(push).toHaveBeenCalledWith('/')
+  })
+
+  it('drops the draft once the save succeeds, and not before', async () => {
+    let finish: () => void = () => undefined
+    savePersonaProfileMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ ok: true })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+    expect(sessionStorage).toHaveLength(1)
+
+    await act(async () => finish())
+
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('keeps the draft when the save fails', async () => {
+    savePersonaProfileMock.mockRejectedValueOnce(new Error('save failed'))
+    const user = userEvent.setup()
+    const { unmount } = render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+    expect(toastError).toHaveBeenCalled()
+
+    reload(unmount)
+
+    expect(screen.getByText('Chapter 3 of 3')).toBeInTheDocument()
+    expect(screen.getByLabelText('Handle')).toHaveValue(' @mentor ')
   })
 })

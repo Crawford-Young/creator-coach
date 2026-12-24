@@ -1,22 +1,23 @@
-import Image from 'next/image'
 import Link from 'next/link'
-import { ArrowLeft, ExternalLink } from 'lucide-react'
-import { Badge, Button, Card, CardDescription, CardHeader, CardTitle } from '@/lib/ui'
+import { ArrowLeft, CalendarClock, ExternalLink } from 'lucide-react'
+import { Badge, Button, EmptyPanel } from '@/lib/ui'
+import { ItemThumbnail } from '@/components/dashboard/item-thumbnail'
+import { PlatformLabel } from '@/components/dashboard/platform-label'
 import { RangePicker } from '@/components/dashboard/range-picker'
 import { toChartPoints } from '@/components/ui/chart/segment'
-import { hasSeriesColor, platformColor } from '@/components/ui/chart/series-color'
+import { hasSeriesColor } from '@/components/ui/chart/series-color'
 import { TrendChart, type TrendSeries } from '@/components/ui/chart/trend-chart'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import { CONTENT_PATH } from '@/lib/content-query'
 import { DATE_FORMAT } from '@/lib/format'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
-import { resolveThumbnail } from '@/lib/thumbnail'
 import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
 import type { ContentDetail } from '@/lib/metrics/content-item'
 import type { DayMetrics } from '@/lib/metrics/query'
 
-// Rendered at 320x180 (16:9); the source is filled at twice that so a 2x
-// display stays sharp — next/image scales it per density from there.
+// Rendered at up to 320x180 (16:9), 280 wide beside the title; the source is
+// filled at twice that so a 2x display stays sharp — next/image scales it per
+// density from there.
 const THUMBNAIL_DISPLAY = { width: 320, height: 180 } as const
 const THUMBNAIL_SOURCE = { width: 640, height: 360 } as const
 const ICON_SIZE = 16
@@ -82,33 +83,6 @@ function toItemCharts(
   }))
 }
 
-interface ThumbnailProps {
-  readonly url: string | undefined
-}
-
-function Thumbnail({ url }: ThumbnailProps): React.JSX.Element {
-  const src = resolveThumbnail(url, THUMBNAIL_SOURCE)
-  // Decorative either way: the heading beside it names the item.
-  if (src === null) {
-    return (
-      <span
-        data-testid="thumbnail-placeholder"
-        aria-hidden="true"
-        className="block aspect-video w-full max-w-80 shrink-0 rounded-md bg-muted"
-      />
-    )
-  }
-  return (
-    <Image
-      src={src}
-      alt=""
-      width={THUMBNAIL_DISPLAY.width}
-      height={THUMBNAIL_DISPLAY.height}
-      className="aspect-video w-full max-w-80 shrink-0 rounded-md object-cover"
-    />
-  )
-}
-
 export interface ItemDetailProps {
   readonly item: ContentDetail
   readonly series: readonly DayMetrics[]
@@ -139,12 +113,12 @@ export function ItemDetail({
   )
   const charts = toItemCharts(item, series, rangeDays)
   const hasReadings = charts.some((chart) => chart.series.points.some((point) => point.v !== null))
-  const platformLabel = PLATFORM_LABEL[item.platform]
 
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex flex-col gap-4 p-4 md:p-6">
       <div>
-        <Button asChild size="sm" variant="ghost">
+        {/* Pulled left so the arrow, not the button's padding, lines up with the page. */}
+        <Button asChild size="sm" variant="ghost" className="-ml-3">
           <Link href={CONTENT_PATH}>
             <ArrowLeft aria-hidden="true" size={ICON_SIZE} />
             Back to content
@@ -152,64 +126,63 @@ export function ItemDetail({
         </Button>
       </div>
 
-      <header className="flex flex-col gap-6 md:flex-row md:items-start">
-        <Thumbnail url={item.thumbnailUrl} />
-        <div className="flex min-w-0 flex-col gap-4">
-          <h1 className="text-3xl font-semibold tracking-tight break-words text-foreground">
+      {/* Side by side only from lg: next to the sidebar a tablet leaves the title 160px. */}
+      <header className="grid gap-4 lg:grid-cols-[280px_1fr] lg:gap-6">
+        <ItemThumbnail
+          url={item.thumbnailUrl}
+          display={THUMBNAIL_DISPLAY}
+          source={THUMBNAIL_SOURCE}
+          className="w-full max-w-80 rounded-md"
+        />
+        <div className="flex min-w-0 flex-col items-start gap-3">
+          <h1 className="max-w-full text-2xl font-semibold tracking-tight break-words text-foreground">
             {contentTitle(item.title, item.type)}
           </h1>
           <div className="flex flex-wrap items-center gap-3 text-sm text-foreground">
-            <span className="inline-flex items-center gap-2">
-              <span
-                data-testid="platform-dot"
-                aria-hidden="true"
-                className="size-2 shrink-0 rounded-full"
-                style={{ backgroundColor: platformColor(item.platform) }}
-              />
-              {platformLabel}
-            </span>
+            <PlatformLabel platform={item.platform} />
             <Badge variant="secondary">{CONTENT_TYPE_LABEL[item.type]}</Badge>
           </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Published</dt>
-            <dd className="text-foreground">
-              <time dateTime={item.publishedAt.toISOString()}>
-                {DATE_FORMAT.format(item.publishedAt)}
-              </time>
-            </dd>
+          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div className="flex gap-2">
+              <dt className="text-muted-foreground">Published</dt>
+              <dd className="text-foreground">
+                <time dateTime={item.publishedAt.toISOString()}>
+                  {DATE_FORMAT.format(item.publishedAt)}
+                </time>
+              </dd>
+            </div>
             {item.durationSec !== undefined && (
-              <>
+              <div className="flex gap-2">
                 <dt className="text-muted-foreground">Duration</dt>
-                <dd className="font-mono text-foreground">
+                <dd className="font-mono text-foreground tabular-nums">
                   <time dateTime={`PT${item.durationSec}S`}>
                     {formatDuration(item.durationSec)}
                   </time>
                 </dd>
-              </>
+              </div>
             )}
           </dl>
-          <div>
-            <Button asChild variant="outline" size="sm">
-              <a href={item.url} target="_blank" rel="noopener noreferrer">
-                Watch on {platformLabel}
-                <span className="sr-only"> (opens in a new tab)</span>
-                <ExternalLink aria-hidden="true" size={ICON_SIZE} />
-              </a>
-            </Button>
-          </div>
+          <Button asChild variant="outline" size="sm">
+            <a href={item.url} target="_blank" rel="noopener noreferrer">
+              Watch on {PLATFORM_LABEL[item.platform]}
+              <span className="sr-only"> (opens in a new tab)</span>
+              <ExternalLink aria-hidden="true" size={ICON_SIZE} />
+            </a>
+          </Button>
         </div>
       </header>
 
-      <section aria-labelledby="item-metrics-heading" className="flex flex-col gap-6">
+      <section aria-labelledby="item-metrics-heading" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 id="item-metrics-heading" className="text-xl font-semibold text-foreground">
+          <h2 id="item-metrics-heading" className="text-lg font-semibold text-foreground">
             Metrics
           </h2>
           <RangePicker active={range} params={params} />
         </div>
 
         {hasReadings ? (
-          <div className="grid gap-8 xl:grid-cols-2">
+          // A last chart with no neighbour takes the whole row.
+          <div className="grid gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2">
             {charts.map((chart) => (
               <TrendChart
                 key={chart.key}
@@ -220,15 +193,11 @@ export function ItemDetail({
             ))}
           </div>
         ) : (
-          <Card>
-            <CardHeader className="flex flex-col gap-2">
-              <CardTitle>No metric history yet</CardTitle>
-              <CardDescription>
-                Nothing was recorded for this item in the selected range. Each nightly sync adds a
-                reading.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+          <EmptyPanel
+            icon={<CalendarClock />}
+            message="No metric history yet"
+            description="Nothing was recorded for this item in the selected range. Each nightly sync adds a reading."
+          />
         )}
       </section>
     </div>

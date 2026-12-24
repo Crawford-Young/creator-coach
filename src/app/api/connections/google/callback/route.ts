@@ -3,10 +3,22 @@ import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import {
   DifferentChannelError,
   handleGoogleCallback,
-  StateMismatchError,
   GOOGLE_STATE_COOKIE,
 } from '@/lib/connections/google-link'
 import { logger } from '@/lib/logger'
+
+// The path `start` sets the cookie on; a delete without it leaves the cookie in place.
+const STATE_COOKIE_PATH = '/api/connections/google'
+const LINKED_PATH = '/settings'
+// One of two fixed values follows: nothing Google sends back is repeated in the URL.
+const FAILED_PATH = '/settings?googleLinkError='
+
+/** Back to the page that shows the link, with the one-use state cookie gone. */
+function finish(request: NextRequest, path: string): NextResponse {
+  const response = NextResponse.redirect(new URL(path, request.url))
+  response.cookies.delete({ name: GOOGLE_STATE_COOKIE, path: STATE_COOKIE_PATH })
+  return response
+}
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   let creatorId: string
@@ -26,20 +38,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     await handleGoogleCallback({ code, state, stateCookie, creatorId })
   } catch (error) {
-    if (error instanceof StateMismatchError) {
-      return NextResponse.json({ error: error.message }, { status: 403 })
-    }
     logger.warn(
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',
     )
     const linkError = error instanceof DifferentChannelError ? 'different_channel' : '1'
-    const response = NextResponse.redirect(new URL(`/?googleLinkError=${linkError}`, request.url))
-    response.cookies.delete(GOOGLE_STATE_COOKIE)
-    return response
+    return finish(request, `${FAILED_PATH}${linkError}`)
   }
-
-  const response = NextResponse.redirect(new URL('/', request.url))
-  response.cookies.delete(GOOGLE_STATE_COOKIE)
-  return response
+  return finish(request, LINKED_PATH)
 }

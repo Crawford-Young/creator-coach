@@ -15,6 +15,7 @@ const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 30
 // Older than the widest bounded preset, so 'all' shows more than '90d'.
 const HISTORY_DAYS = 120
+const YEARS_OF_DAYS = 900
 const DAY_MS = 24 * 60 * 60 * 1000
 const AUDIENCE_CHART = 'Followers & subscribers'
 // First navigation pays the dev-mode compile of the dashboard module graph.
@@ -107,6 +108,160 @@ test('overview with a month of data scrolls inside the shell, not the page', asy
   await expectDocumentFitsViewport(page)
 })
 
+test('a laptop screen holds the cards and the first row of charts', async ({ page, context }) => {
+  await seedDashboard(context)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+
+  const chart = page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })
+  await expect(chart).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('slider', { name: 'Views, by day' })).toBeInViewport({ ratio: 1 })
+})
+
+test('a phone never scrolls sideways', async ({ page, context }) => {
+  const creatorId = await seedSignedInCreator(context)
+  await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
+  // The longest name YouTube allows is 100 characters.
+  await seedPlatformAccount(creatorId, 'youtube', 'A very long channel name '.repeat(4).trim())
+  await seedChannelDays(creatorId, 'twitch', SEEDED_DAYS, (day) => ({ followers: 1000 + day }))
+  await seedChannelDays(creatorId, 'youtube', SEEDED_DAYS, (day) => ({
+    subscribers: 98_765_432 + day,
+    views: 9_876_543_210 + day * 1000,
+  }))
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 640 })
+    await page.goto('/')
+    await expect(page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })).toBeAttached()
+
+    const overflow = await page
+      .getByRole('main')
+      .evaluate((main) => main.scrollWidth - main.clientWidth)
+    expect(overflow, `at ${width}px`).toBe(0)
+  }
+})
+
+test('reading another day never moves the plot', async ({ page, context }) => {
+  const creatorId = await seedSignedInCreator(context)
+  await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
+  await seedPlatformAccount(creatorId, 'youtube', 'E2E YouTube')
+  await seedChannelDays(creatorId, 'twitch', SEEDED_DAYS, (day) => ({
+    followers: 1_234_000 + day,
+  }))
+  // Half the days have no YouTube figure, so the reading gets shorter there.
+  await seedChannelDays(creatorId, 'youtube', Math.floor(SEEDED_DAYS / 2), (day) => ({
+    subscribers: 2_345_000 + day,
+  }))
+  const chart = page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })
+
+  for (const width of [320, 480, 1180, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/')
+    await chart.focus()
+    await page.keyboard.press('Home')
+    const first = await chart.boundingBox()
+    await page.keyboard.press('End')
+    expect(await chart.boundingBox()).toEqual(first)
+  }
+})
+
+test('no large figure runs into the next column', async ({ page, context }) => {
+  const creatorId = await seedSignedInCreator(context)
+  await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
+  await seedPlatformAccount(creatorId, 'youtube', 'E2E YouTube')
+  await seedChannelDays(creatorId, 'twitch', SEEDED_DAYS, (day) => ({ followers: 1000 + day }))
+  await seedChannelDays(creatorId, 'youtube', SEEDED_DAYS, (day) => ({
+    subscribers: 9_999_900 + day,
+    views: 9_876_543_210 + day,
+    watchTimeMin: 330_000 + day,
+  }))
+
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/')
+    const figures = page.getByRole('main').locator('p.text-xl')
+    await expect(figures).toHaveCount(4)
+    const overflowing = await figures.evaluateAll((nodes) =>
+      nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
+    )
+    expect(overflowing).toEqual([])
+  }
+})
+
+test('years of history name the year, with room for every label', async ({ page, context }) => {
+  const creatorId = await seedSignedInCreator(context)
+  await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
+  await seedPlatformAccount(creatorId, 'youtube', 'E2E YouTube')
+  await seedChannelDays(creatorId, 'twitch', YEARS_OF_DAYS, (day) => ({ followers: day * 9 }))
+  await seedChannelDays(creatorId, 'youtube', SEEDED_DAYS, (day) => ({ subscribers: 800 + day }))
+  const chart = page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })
+  const labels = chart.locator('[data-axis="x"] text')
+
+  for (const width of [320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/?range=all')
+    await expect(chart).toHaveAttribute('aria-valuetext', /^[A-Z][a-z]{2} \d{1,2}, \d{4}, /)
+    await expect(labels.first()).toHaveText(/^[A-Z][a-z]{2} \d{4}$/)
+    const names = await labels.allTextContents()
+    expect(new Set(names).size).toBe(names.length)
+
+    const card = await chart.locator('..').boundingBox()
+    let previousEnd = card?.x ?? 0
+    for (const label of await labels.all()) {
+      const box = await label.boundingBox()
+      expect(box?.x).toBeGreaterThan(previousEnd)
+      previousEnd = (box?.x ?? 0) + (box?.width ?? 0)
+    }
+    expect(previousEnd).toBeLessThan((card?.x ?? 0) + (card?.width ?? 0))
+    expect(
+      await page.getByRole('main').evaluate((main) => main.scrollWidth - main.clientWidth),
+    ).toBe(0)
+
+    // Reading out a day still leaves the plot where it is.
+    await chart.focus()
+    await page.keyboard.press('Home')
+    const first = await chart.boundingBox()
+    await page.keyboard.press('End')
+    expect(await chart.boundingBox()).toEqual(first)
+  }
+})
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('a tap reads the day under the finger, and it stays', async ({ page, context }) => {
+    await seedDashboard(context)
+    await page.goto('/')
+
+    const chart = page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })
+    await chart.scrollIntoViewIfNeeded()
+    // The left edge of the plot. The default range is wider than the data, so
+    // that is the first seeded day.
+    await chart.tap({ position: { x: 60, y: 60 } })
+
+    const reading = page.getByTestId('trend-reading').first()
+    await expect(reading).toContainText('1,000')
+    await expect(chart).toHaveAttribute('aria-valuenow', '0')
+
+    // A tap anywhere else lets go of it.
+    await page.getByRole('heading', { level: 1 }).tap()
+    await expect(reading).toContainText('1,290')
+  })
+})
+
+test('the arrow keys read a chart day by day', async ({ page, context }) => {
+  await seedDashboard(context)
+  await page.goto('/')
+
+  const chart = page.getByRole('slider', { name: `${AUDIENCE_CHART}, by day` })
+  const reading = page.getByTestId('trend-reading').first()
+  await chart.focus()
+  await expect(reading).toContainText('1,290')
+  await page.keyboard.press('ArrowLeft')
+  await expect(reading).toContainText('1,280')
+  await page.keyboard.press('Home')
+  await expect(reading).toContainText('1,000')
+})
+
 test('every range preset rewrites the URL and the data on screen', async ({ page, context }) => {
   const creatorId = await seedSignedInCreator(context)
   await seedPlatformAccount(creatorId, 'twitch', 'e2e_twitch')
@@ -158,7 +313,7 @@ test('every expired link raises a banner with its own reconnect action', async (
   const twitch = banners.filter({ hasText: 'Twitch access for e2e_twitch expired' })
   const youtube = banners.filter({ hasText: 'YouTube access for E2E YouTube expired' })
   await expect(twitch.getByText('Twitch access for e2e_twitch expired')).toBeVisible()
-  await expect(twitch.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+  await expect(twitch.getByRole('button', { name: 'Reconnect Twitch' })).toBeVisible()
   await expect(youtube.getByText('YouTube access for E2E YouTube expired')).toBeVisible()
   await expect(youtube.getByRole('link', { name: 'Reconnect YouTube' })).toHaveAttribute(
     'href',
@@ -174,7 +329,7 @@ test('only the expired link is flagged', async ({ page, context }) => {
 
   const main = page.getByRole('main')
   await expect(main.getByText(/access for .+ expired/)).toHaveText(/^YouTube access/)
-  await expect(main.getByRole('button', { name: 'Continue with Twitch' })).toHaveCount(0)
+  await expect(main.getByRole('button', { name: 'Reconnect Twitch' })).toHaveCount(0)
 })
 
 test('active links raise no reauth banner', async ({ page, context }) => {
@@ -185,7 +340,7 @@ test('active links raise no reauth banner', async ({ page, context }) => {
   await expect(page.getByRole('table', { name: AUDIENCE_CHART })).toBeAttached()
   await expect(main.getByText(/access for .+ expired/)).toHaveCount(0)
   await expect(main.getByRole('link', { name: 'Reconnect YouTube' })).toHaveCount(0)
-  await expect(main.getByRole('button', { name: 'Continue with Twitch' })).toHaveCount(0)
+  await expect(main.getByRole('button', { name: 'Reconnect Twitch' })).toHaveCount(0)
 })
 
 for (const theme of THEMES) {
