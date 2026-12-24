@@ -156,7 +156,7 @@ describe('signInAdapter linking an account', () => {
   })
 
   it.each([
-    ['a duplicate key on another index', serverError(11000, { _id: 1 })],
+    ['a duplicate key on another index', serverError(11000, { email: 1 })],
     ['another server error', serverError(13, ACCOUNT_KEY)],
   ])('fails on %s, and signs nobody in as the owner', async (_label, error) => {
     const winner = await signIn.createUser!(newUser())

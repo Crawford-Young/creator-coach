@@ -87,7 +87,7 @@ export class Browser {
   private async send(path: string, form?: Record<string, string>): Promise<Response> {
     const request = new NextRequest(`${ORIGIN}${path}`, {
       method: form ? 'POST' : 'GET',
-      headers: { cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ') },
+      headers: { cookie: this.cookieHeader() },
       ...(form && { body: new URLSearchParams(form) }),
     })
     const response = await (form ? handlers.POST(request) : handlers.GET(request))
@@ -113,6 +113,28 @@ export class Browser {
     const end = await this.send(`/api/auth/callback/twitch?${query}`)
     const landed = new URL(end.headers.get('location') ?? '')
     return landed.pathname + landed.search
+  }
+
+  /** Signs out as the button does; returns where Auth.js sends the browser. */
+  async signOut(): Promise<string> {
+    const { csrfToken } = (await (await this.send('/api/auth/csrf')).json()) as {
+      csrfToken: string
+    }
+    const end = await this.send('/api/auth/signout', { csrfToken, callbackUrl: '/signin' })
+    const landed = new URL(end.headers.get('location') ?? '')
+    return landed.pathname + landed.search
+  }
+
+  /** The `cookie` header this browser would send now. */
+  cookieHeader(): string {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ')
+  }
+
+  /** A second browser holding a copy of this one's cookies. */
+  copy(): Browser {
+    const browser = new Browser()
+    for (const [name, value] of this.cookies) browser.cookies.set(name, value)
+    return browser
   }
 
   /** What Auth.js says about this browser's session: null when signed out. */

@@ -52,6 +52,9 @@ export const UNIQUE_INDEXES = [
   // for an account (two first sign-ins at once, or a row whose user is gone).
   // After two sign-ins at once a retry succeeds; the row waits for the new code.
   { collection: 'accounts', key: { provider: 1, providerAccountId: 1 } },
+  // One Twitch account per user. Sign-in keeps to that without the index too;
+  // a user stored with two keeps it from being built, and is left as they are.
+  { collection: 'accounts', key: { userId: 1, provider: 1 } },
 ]
 
 /**

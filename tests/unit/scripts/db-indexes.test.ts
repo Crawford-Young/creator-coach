@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ObjectId, type Db } from 'mongodb'
+import { ObjectId, type Db, type Document } from 'mongodb'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { getClient } from '@/db'
 import { NON_UNIQUE_INDEXES, UNIQUE_INDEXES } from '@/db/index-specs.mjs'
@@ -233,6 +233,12 @@ describe('scripts/db-indexes.mjs', () => {
 })
 
 describe('scripts/db-indexes.mjs, when it fails', () => {
+  const link = (providerAccountId: string, userId: ObjectId): Document => ({
+    provider: 'twitch',
+    providerAccountId,
+    userId,
+  })
+
   it('names the index and the error, not the stored value, and still builds the others', async () => {
     const userId = 'private-user-id'
     await db.collection('creators').insertMany([{ userId }, { userId }])
@@ -252,27 +258,40 @@ describe('scripts/db-indexes.mjs, when it fails', () => {
   })
 
   // Two people's worth of data may hang off such rows: which one stays is a person's call.
-  it.each([
-    ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates, null],
-    ['a production deploy', DEPLOY_SCRIPT, 0, '{"code":"duplicates"}'],
-  ])('leaves a Twitch account linked twice as it is: %s', async (_, script, status, published) => {
-    const key = { provider: 'twitch', providerAccountId: 'private-twitch-id' }
-    const rows = [
-      { ...key, userId: new ObjectId() },
-      { ...key, userId: new ObjectId() },
-    ]
-    await db.collection('accounts').insertMany(rows)
+  describe.each([
+    [
+      'a Twitch account linked twice',
+      'accounts.provider_1_providerAccountId_1',
+      'accounts.userId_1_provider_1',
+      () => [link('private-id-1', new ObjectId()), link('private-id-1', new ObjectId())],
+    ],
+    [
+      'a person with two Twitch accounts',
+      'accounts.userId_1_provider_1',
+      'accounts.provider_1_providerAccountId_1',
+      () => {
+        const userId = new ObjectId()
+        return [link('private-id-1', userId), link('private-id-2', userId)]
+      },
+    ],
+  ])('on %s', (_case, refused, built, storedRows) => {
+    it.each([
+      ['just db-indexes', SCRIPT, INDEX_STEP_STATUS.duplicates, null],
+      ['a production deploy', DEPLOY_SCRIPT, 0, '{"code":"duplicates"}'],
+    ])('leaves it as it is: %s', async (_, script, status, published) => {
+      const rows = storedRows()
+      await db.collection('accounts').insertMany(rows)
 
-    const { code, output } = await run(script, { VERCEL_ENV: 'production' })
+      const { code, output } = await run(script, { VERCEL_ENV: 'production' })
 
-    expect(code).toBe(status)
-    expect(readPublished()).toBe(published)
-    expect(output).toContain(
-      'accounts.provider_1_providerAccountId_1 failed: MongoServerError 11000 DuplicateKey',
-    )
-    expect(output).not.toContain(key.providerAccountId)
-    for (const { userId } of rows) expect(output).not.toContain(userId.toHexString())
-    expect(await db.collection('accounts').find().toArray()).toEqual(rows)
+      expect(code).toBe(status)
+      expect(readPublished()).toBe(published)
+      expect(output).toContain(`${refused} failed: MongoServerError 11000 DuplicateKey`)
+      expect(output).toContain(`${built} created`)
+      expect(output).not.toContain('private-id')
+      for (const { userId } of rows) expect(output).not.toContain(String(userId))
+      expect(await db.collection('accounts').find().toArray()).toEqual(rows)
+    })
   })
 
   it.each([

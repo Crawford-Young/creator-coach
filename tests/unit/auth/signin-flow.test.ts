@@ -2,12 +2,28 @@
 import { randomUUID } from 'node:crypto'
 import { Collection, MongoServerSelectionError, ObjectId, type Document } from 'mongodb'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { collections, getDb } from '@/db'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest'
+import { collections, ensureIndexes, getDb } from '@/db'
+import { authConfig } from '@/lib/auth'
 import { logger } from '@/lib/logger'
 import { decryptToken, encryptToken } from '@/lib/token-crypto'
 import { Browser, fakeTwitch, type FakePerson } from '../../helpers/fake-twitch'
 import { server } from '../../mocks/server'
+
+// Its own database, because some tests here drop an index on accounts.
+vi.hoisted(() => {
+  process.env.MONGODB_DB = `signin-flow-${process.pid}`
+})
 
 // The real Auth.js handler, adapter and database; only Twitch is fake.
 vi.mock('@/lib/token-crypto', async (importActual) => {
@@ -15,6 +31,8 @@ vi.mock('@/lib/token-crypto', async (importActual) => {
   return { ...actual, encryptToken: vi.fn(actual.encryptToken) }
 })
 
+const ACCOUNT_INDEX = 'provider_1_providerAccountId_1'
+const USER_INDEX = 'userId_1_provider_1'
 const SECRET_URI = 'mongodb://admin:hunter2@db.example.test'
 let errorLog: MockInstance<typeof logger.error>
 
@@ -25,7 +43,7 @@ function newPerson(): Required<FakePerson> {
 
 /** Makes one driver method fail as an unreachable server does, on one collection. */
 function breakDatabase(
-  method: 'find' | 'findOne' | 'findOneAndUpdate' | 'insertOne',
+  method: 'find' | 'findOne' | 'findOneAndDelete' | 'findOneAndUpdate' | 'insertOne',
   name: string,
 ): void {
   const real = Collection.prototype[method] as (...args: unknown[]) => unknown
@@ -58,6 +76,8 @@ function loggedLines(): readonly unknown[] {
   return errorLog.mock.calls.map(([fields]) => fields)
 }
 
+beforeAll(() => ensureIndexes())
+afterAll(() => getDb().dropDatabase())
 beforeEach(() => {
   errorLog = vi.spyOn(logger, 'error')
 })
@@ -144,27 +164,6 @@ describe('Twitch sign-in through the real handler', () => {
     expect(linked?.accessToken).not.toContain(tokens.access)
   })
 
-  it('signs in with a second Twitch account and leaves the first one linked', async () => {
-    const first = newPerson()
-    const firstTokens = fakeTwitch(first)
-    const browser = new Browser()
-    await browser.signIn()
-    const userId = await browser.userId()
-    fakeTwitch(newPerson())
-
-    expect(await browser.signIn()).toBe('/')
-
-    expect(await browser.userId()).toBe(userId)
-    const creator = await collections().creators.findOne({ userId })
-    const linked = await collections()
-      .platformAccounts.find({ creatorId: creator?._id.toHexString() })
-      .toArray()
-    expect(linked.map((row) => [row.externalId, decryptToken(row.accessToken)])).toEqual([
-      [first.id, firstTokens.access],
-    ])
-    expect(errorLog).not.toHaveBeenCalled()
-  })
-
   it('returns to /signin with a code when Twitch reports a refusal', async () => {
     fakeTwitch(newPerson())
     const answer = { error: 'access_denied', error_description: 'secret words' }
@@ -217,6 +216,22 @@ describe('Twitch sign-in through the real handler', () => {
     expect(await browser.session()).toBeNull()
 
     expect(loggedLines()).toEqual([{ step: 'load-session', errors: ['MongoServerSelectionError'] }])
+  })
+
+  it('logs one end-session line, without the token, when a session cannot be deleted', async () => {
+    fakeTwitch(newPerson())
+    const browser = new Browser()
+    await browser.signIn()
+    const userId = new ObjectId(await browser.userId())
+    const session = await getDb().collection('sessions').findOne({ userId })
+    expect(session?.sessionToken).toEqual(expect.any(String))
+    breakDatabase('findOneAndDelete', 'sessions')
+
+    expect(await browser.signOut()).toBe('/signin')
+
+    expect(loggedLines()).toEqual([{ step: 'end-session', errors: ['MongoServerSelectionError'] }])
+    const output = JSON.stringify(errorLog.mock.calls)
+    for (const secret of [SECRET_URI, session?.sessionToken]) expect(output).not.toContain(secret)
   })
 
   it('keeps the person signed in when the tokens cannot be encrypted', async () => {
@@ -348,9 +363,360 @@ describe('sign-ins that used to be locked out', () => {
     expect(await browser.signIn()).toBe('/')
     const userId = await browser.userId()
     expect(await browser.signIn()).toBe('/')
-
     expect(await browser.userId()).toBe(userId)
+
+    const fresh = new Browser()
+    expect(await fresh.signIn()).toBe('/')
+    expect(await fresh.userId()).toBe(userId)
     const rows = await getDb().collection('accounts').find(key).toArray()
     expect(rows).toEqual([{ ...orphan, userId: new ObjectId(userId) }])
+  })
+})
+
+describe('each person signs in with one Twitch account', () => {
+  const REFUSED = '/signin?error=AccountNotLinked'
+  const LINK_REFUSED = { step: 'link-account', errors: ['AccountNotLinked'] }
+  const LOAD_REFUSED = { step: 'load-user', errors: ['AccountNotLinked'] }
+  const STALE_TOKEN = 'stale-token'
+
+  interface SignedIn {
+    readonly person: Required<FakePerson>
+    readonly browser: Browser
+    readonly userId: string
+    readonly creatorId: string
+  }
+
+  async function creatorIdOf(userId: string | undefined): Promise<string> {
+    const creator = await collections().creators.findOne({ userId })
+    return creator!._id.toHexString()
+  }
+
+  async function signedIn(person = newPerson()): Promise<SignedIn> {
+    fakeTwitch(person)
+    const browser = new Browser()
+    expect(await browser.signIn()).toBe('/')
+    const userId = (await browser.userId())!
+    return { person, browser, userId, creatorId: await creatorIdOf(userId) }
+  }
+
+  const accountRow = (person: FakePerson, userId: string): Document => ({
+    userId: new ObjectId(userId),
+    type: 'oidc',
+    provider: 'twitch',
+    providerAccountId: person.id,
+  })
+
+  /** Every stored row about these people, tokens and scopes included. */
+  async function storedAbout(owner: SignedIn, ...others: FakePerson[]): Promise<Document[][]> {
+    const people = [owner.person, ...others]
+    const ids = people.map(({ id }) => id)
+    const emails = people.map(({ email }) => email)
+    const db = getDb()
+    const users = await db
+      .collection('users')
+      .find({ email: { $in: emails } })
+      .toArray()
+    const userIds = [owner.userId, ...users.map(({ _id }) => _id.toHexString())]
+    const accounts = { $or: [{ providerAccountId: { $in: ids } }, { userId: users[0]?._id }] }
+    const channels = { $or: [{ externalId: { $in: ids } }, { creatorId: owner.creatorId }] }
+    return [
+      users,
+      await db.collection('accounts').find(accounts).toArray(),
+      await db
+        .collection('creators')
+        .find({ userId: { $in: userIds } })
+        .toArray(),
+      await db.collection('platformAccounts').find(channels).toArray(),
+    ]
+  }
+
+  /** Signs `person` in on the owner's browser; nothing stored and nobody signed in may change. */
+  async function expectNothingChanged(
+    owner: SignedIn,
+    person: FakePerson,
+    landsOn: string,
+  ): Promise<void> {
+    const before = await storedAbout(owner, person)
+    const signInEvent = vi.spyOn(authConfig.events!, 'signIn' as never)
+    fakeTwitch(person)
+
+    expect(await owner.browser.signIn()).toBe(landsOn)
+
+    expect(signInEvent).not.toHaveBeenCalled()
+    expect(await storedAbout(owner, person)).toEqual(before)
+    expect(await owner.browser.userId()).toBe(owner.userId)
+    expect(await owner.browser.session()).toMatchObject({ user: { email: owner.person.email } })
+  }
+
+  it('keeps the signed-in person as they are when another Twitch account comes back', async () => {
+    const owner = await signedIn()
+
+    await expectNothingChanged(owner, newPerson(), REFUSED)
+
+    expect(loggedLines()).toEqual([LINK_REFUSED])
+  })
+
+  it('reconnects an expired channel only with its own Twitch account', async () => {
+    const owner = await signedIn()
+    const { platformAccounts } = collections()
+    const channel = { creatorId: owner.creatorId, platform: 'twitch' as const }
+    await platformAccounts.updateOne(channel, {
+      $set: { status: 'reauth_required', accessToken: STALE_TOKEN, scopes: [] },
+    })
+
+    await expectNothingChanged(owner, newPerson(), REFUSED)
+
+    const tokens = fakeTwitch(owner.person)
+    expect(await owner.browser.signIn()).toBe('/')
+    expect(authConfig.events!.signIn).toHaveBeenCalledTimes(1)
+    const renewed = await platformAccounts.findOne(channel)
+    expect(renewed).toMatchObject({ status: 'active', externalId: owner.person.id })
+    expect(renewed?.scopes).not.toEqual([])
+    expect(decryptToken(renewed!.accessToken)).toBe(tokens.access)
+  })
+
+  it('gives the other person their own account in their own browser', async () => {
+    const owner = await signedIn()
+    const other = newPerson()
+    await expectNothingChanged(owner, other, REFUSED)
+
+    const own = await signedIn(other)
+
+    expect(own.userId).not.toBe(owner.userId)
+    expect(own.creatorId).not.toBe(owner.creatorId)
+    const channels = await collections()
+      .platformAccounts.find({ creatorId: own.creatorId })
+      .toArray()
+    expect(channels.map(({ externalId }) => externalId)).toEqual([other.id])
+    expect(await own.browser.session()).toMatchObject({ user: { email: other.email } })
+  })
+
+  it('keeps two people apart when one signs in on the other one’s browser', async () => {
+    const owner = await signedIn()
+    const other = await signedIn()
+
+    await expectNothingChanged(owner, other.person, '/signin?error=OAuthAccountNotLinked')
+
+    expect(loggedLines()).toEqual([{ step: 'link-account', errors: ['OAuthAccountNotLinked'] }])
+  })
+
+  it('goes by the link, whatever channel is stored', async () => {
+    const owner = await signedIn()
+    const other = newPerson()
+    const accounts = getDb().collection('accounts')
+    await accounts.deleteMany({ providerAccountId: owner.person.id })
+    await accounts.insertOne(accountRow(owner.person, owner.userId))
+    await collections().platformAccounts.updateOne(
+      { creatorId: owner.creatorId },
+      { $set: { externalId: other.id } },
+    )
+
+    await expectNothingChanged(owner, other, REFUSED)
+
+    expect((await signedIn(owner.person)).userId).toBe(owner.userId)
+  })
+
+  // Such rows keep an index from being built, so a deploy can meet them for good.
+  describe.each([
+    ['neither index on accounts', [ACCOUNT_INDEX, USER_INDEX]],
+    ['only the one that allows an account once', [USER_INDEX]],
+  ])('with links stored earlier, and %s', (_label, missing) => {
+    beforeAll(async () => {
+      for (const name of missing) await getDb().collection('accounts').dropIndex(name)
+    })
+    afterAll(async () => {
+      await getDb().collection('accounts').deleteMany({})
+      await ensureIndexes()
+    })
+
+    it('opens an account with the Twitch account the person started with', async () => {
+      const owner = await signedIn()
+      const later = newPerson()
+      await getDb().collection('accounts').insertOne(accountRow(later, owner.userId))
+      // The oldest link decides, not the stored channel.
+      await collections().platformAccounts.updateOne(
+        { creatorId: owner.creatorId },
+        { $set: { externalId: later.id } },
+      )
+      const before = await storedAbout(owner, later)
+      fakeTwitch(later)
+      const fresh = new Browser()
+
+      expect(await fresh.signIn()).toBe(REFUSED)
+
+      expect(await fresh.session()).toBeNull()
+      expect(await storedAbout(owner, later)).toEqual(before)
+      expect(loggedLines()).toEqual([LOAD_REFUSED])
+      await expectNothingChanged(owner, later, REFUSED)
+      expect((await signedIn(owner.person)).userId).toBe(owner.userId)
+    })
+
+    it('passes over links of deleted users, whatever they had linked first', async () => {
+      const person = newPerson()
+      const gone = idFrom(60).toHexString()
+      await getDb()
+        .collection('accounts')
+        .insertMany([accountRow(newPerson(), gone), accountRow(person, gone)])
+
+      const { browser, userId } = await signedIn(person)
+
+      expect(userId).not.toBe(gone)
+      expect(await browser.signIn()).toBe('/')
+      expect(await browser.userId()).toBe(userId)
+    })
+
+    it.runIf(missing.includes(ACCOUNT_INDEX))(
+      'finds the account a person started with among their links',
+      async () => {
+        const owner = await signedIn()
+        const other = newPerson()
+        await getDb().collection('accounts').insertOne(accountRow(other, owner.userId))
+        const own = await leaveUnlinkedUser(other.email, 30)
+        await getDb().collection('accounts').insertOne(accountRow(other, own.toHexString()))
+
+        expect((await signedIn(other)).userId).toBe(own.toHexString())
+      },
+    )
+  })
+
+  describe('for a signed-in person whose link is missing', () => {
+    async function withoutLink(): Promise<SignedIn> {
+      const owner = await signedIn()
+      await getDb().collection('accounts').deleteMany({ providerAccountId: owner.person.id })
+      return owner
+    }
+    const linksOf = async ({ userId }: SignedIn): Promise<string[]> => {
+      const rows = await getDb()
+        .collection('accounts')
+        .find({ userId: new ObjectId(userId) })
+        .toArray()
+      return rows.map(({ providerAccountId }) => providerAccountId as string)
+    }
+
+    it('links the account of their channel again', async () => {
+      const owner = await withoutLink()
+
+      fakeTwitch(owner.person)
+      expect(await owner.browser.signIn()).toBe('/')
+
+      expect(await linksOf(owner)).toEqual([owner.person.id])
+      expect((await signedIn(owner.person)).userId).toBe(owner.userId)
+    })
+
+    it('refuses an account that is not the one of their channel', async () => {
+      const owner = await withoutLink()
+
+      await expectNothingChanged(owner, newPerson(), REFUSED)
+
+      expect(loggedLines()).toEqual([LINK_REFUSED])
+    })
+
+    /** Lets the second sign-in finish while the first is about to store its link. */
+    function overtake(
+      second: () => Promise<string>,
+      method: 'insertOne' | 'updateOne' = 'insertOne',
+    ): () => Promise<string> | undefined {
+      const real = Collection.prototype[method] as (...args: unknown[]) => unknown
+      let overtaker: Promise<string> | undefined
+      vi.spyOn(Collection.prototype, method).mockImplementation(async function (
+        this: Collection,
+        ...args: unknown[]
+      ) {
+        if (this.collectionName === 'accounts' && !overtaker) {
+          overtaker = second()
+          await overtaker
+        }
+        return real.apply(this, args)
+      } as never)
+      return () => overtaker
+    }
+
+    it('links one of two new accounts that arrive at once', async () => {
+      const owner = await withoutLink()
+      await collections().platformAccounts.deleteMany({ creatorId: owner.creatorId })
+      const [first, second] = [newPerson(), newPerson()]
+      const overtaker = overtake(() => {
+        fakeTwitch(second)
+        return owner.browser.signIn()
+      })
+      fakeTwitch(first)
+
+      expect(await owner.browser.signIn()).toBe(REFUSED)
+
+      expect(await overtaker()).toBe('/')
+      expect(await linksOf(owner)).toEqual([second.id])
+      expect(loggedLines()).toEqual([LINK_REFUSED])
+    })
+
+    // Taking over the row of a deleted user keeps that row's id, so only the
+    // index by user can refuse the other link.
+    it.each([
+      ['a new one is stored second', 'insertOne'],
+      ['the row of a deleted user is taken over second', 'updateOne'],
+    ] as const)('links one of two accounts at once when %s', async (_label, method) => {
+      const owner = await withoutLink()
+      await collections().platformAccounts.deleteMany({ creatorId: owner.creatorId })
+      const [fresh, orphaned] = [newPerson(), newPerson()]
+      const orphan = accountRow(orphaned, idFrom(60).toHexString())
+      await getDb().collection('accounts').insertOne(orphan)
+      const [first, second] = method === 'insertOne' ? [fresh, orphaned] : [orphaned, fresh]
+      const overtaker = overtake(() => {
+        fakeTwitch(second)
+        return owner.browser.signIn()
+      }, method)
+      fakeTwitch(first)
+
+      expect(await owner.browser.signIn()).toBe(REFUSED)
+
+      expect(await overtaker()).toBe('/')
+      expect(await linksOf(owner)).toEqual([second.id])
+      expect(loggedLines()).toEqual([LINK_REFUSED])
+    })
+
+    it('accepts the same account twice at once', async () => {
+      const owner = await withoutLink()
+      const overtaker = overtake(() => owner.browser.signIn())
+      fakeTwitch(owner.person)
+
+      expect(await owner.browser.signIn()).toBe('/')
+
+      expect(await overtaker()).toBe('/')
+      expect(await linksOf(owner)).toEqual([owner.person.id])
+    })
+  })
+
+  it.each([
+    ['load-user', 'find', 'accounts'],
+    ['link-account', 'findOne', 'accounts'],
+    ['link-account', 'findOne', 'creators'],
+    ['link-account', 'findOne', 'platformAccounts'],
+  ] as const)('links nothing when the %s check fails on %s %s', async (step, method, name) => {
+    const owner = await signedIn()
+    // Without this the first check already settles it and the later ones never run.
+    if (name !== 'accounts') {
+      await getDb().collection('accounts').deleteMany({ providerAccountId: owner.person.id })
+    }
+    const other = newPerson()
+    const before = await storedAbout(owner, other)
+    fakeTwitch(other)
+    breakDatabase(method, name)
+
+    expect(await owner.browser.signIn()).toBe('/signin?error=Configuration')
+
+    vi.restoreAllMocks()
+    expect(await storedAbout(owner, other)).toEqual(before)
+    expect(await owner.browser.userId()).toBe(owner.userId)
+  })
+
+  it('signs nobody in when the oldest link cannot be read', async () => {
+    const { person } = await signedIn()
+    breakDatabase('findOne', 'accounts')
+    const browser = new Browser()
+
+    expect(await browser.signIn()).toBe('/signin?error=Configuration')
+
+    expect(await browser.session()).toBeNull()
+    expect(loggedLines()).toEqual([{ step: 'load-user', errors: ['MongoServerSelectionError'] }])
+    expect(await usersWith(person.email)).toHaveLength(1)
   })
 })

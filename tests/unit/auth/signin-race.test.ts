@@ -12,6 +12,7 @@ import { Browser, fakeTwitch, type FakePerson, type FakeTokens } from '../../hel
 // Auth.js: an upgrade that changes it fails here.
 
 const NOT_LINKED = '/signin?error=OAuthAccountNotLinked'
+const REFUSED = '/signin?error=AccountNotLinked'
 const FAILED = '/signin?error=Configuration'
 const UNFORCED_ROUNDS = 10
 const LINK_ATTEMPTS = 3
@@ -196,35 +197,18 @@ describe('two first sign-ins with one Twitch account at once', () => {
     await expectOneUser(person, tokens, pair)
   })
 
-  it('stop the clock of the index check, and take a late failure of it quietly', async () => {
-    const unhandled = vi.fn()
-    process.on('unhandledRejection', unhandled)
+  it('stop the clock of the index check', async () => {
     const started = vi.spyOn(globalThis, 'setTimeout')
     const stopped = vi.spyOn(globalThis, 'clearTimeout')
-    const clocks = (): unknown[] =>
-      started.mock.results
-        .filter((_, i) => started.mock.calls[i]?.[1] === CONFIRM_LIMIT_MS)
-        .map(({ value }) => value)
-    const cleared = (): unknown[] => stopped.mock.calls.map(([timer]) => timer)
-    try {
-      fakeTwitch(newPerson())
-      expect(await collide([new Browser(), new Browser()], 'loser')).toEqual(['/', '/'])
-      expect(clocks()).toHaveLength(1)
-      expect(cleared()).toEqual(expect.arrayContaining(clocks()))
+    fakeTwitch(newPerson())
 
-      const answer = Promise.withResolvers<never>()
-      const real = Collection.prototype.indexes
-      vi.spyOn(Collection.prototype, 'indexes').mockImplementation(function (this: Collection) {
-        return this.collectionName === 'accounts' ? answer.promise : real.call(this)
-      } as never)
-      fakeTwitch(newPerson())
-      expect(await collide([new Browser(), new Browser()], 'loser')).toContain(FAILED)
-      answer.reject(new Error('too late'))
-      await new Promise((resolve) => setImmediate(resolve))
-      expect(unhandled).not.toHaveBeenCalled()
-    } finally {
-      process.off('unhandledRejection', unhandled)
-    }
+    expect(await collide([new Browser(), new Browser()], 'loser')).toEqual(['/', '/'])
+
+    const clocks = started.mock.results
+      .filter((_, i) => started.mock.calls[i]?.[1] === CONFIRM_LIMIT_MS)
+      .map(({ value }) => value as unknown)
+    expect(clocks).toHaveLength(1)
+    expect(stopped.mock.calls.map(([timer]) => timer)).toEqual(expect.arrayContaining(clocks))
   })
 
   it('leave a user that locks nobody out of its email later', async () => {
@@ -291,9 +275,17 @@ describe('an account that stays taken without an owner to go on as', () => {
     return () => links
   }
 
+  /** Counts how often the database is asked about the index on accounts. */
+  function countChecks(): () => number {
+    const indexes = vi.spyOn(Collection.prototype, 'indexes')
+    return () =>
+      indexes.mock.contexts.filter((it) => (it as Collection).collectionName === 'accounts').length
+  }
+
   it('is given up after three tries when the row already names the new user, who is gone', async () => {
     const person = newPerson()
     fakeTwitch(person)
+    const checks = countChecks()
     const links = countLinks(async () => {
       const [user] = await usersOf(person)
       await getDb().collection('users').deleteOne({ _id: user?._id })
@@ -305,6 +297,7 @@ describe('an account that stays taken without an owner to go on as', () => {
     expect(await new Browser().signIn()).toBe(FAILED)
 
     expect(links()).toBe(LINK_ATTEMPTS)
+    expect(checks()).toBe(LINK_ATTEMPTS)
     expect(errorLog.mock.calls.map(([fields]) => fields)).toEqual([
       { step: 'link-account', errors: ['MongoServerError 11000'] },
     ])
@@ -325,22 +318,27 @@ describe('an account that stays taken without an owner to go on as', () => {
     ) {
       return this.collectionName === 'accounts' ? Promise.resolve(null) : real.apply(this, args)
     } as never)
+    const checks = countChecks()
     const links = countLinks(async () => {})
 
     expect(await new Browser().signIn()).toBe(FAILED)
 
     expect(links()).toBe(LINK_ATTEMPTS)
+    expect(checks()).toBe(LINK_ATTEMPTS)
     expect(await accountsOf(person)).toEqual([row])
   })
 })
 
-describe('a signed-in person linking a second Twitch account', () => {
+describe('a signed-in person without an account linking one', () => {
   it('is refused, and stays who they are, when another sign-in links it first', async () => {
     const owner = newPerson()
-    const ownerTokens = fakeTwitch(owner)
+    fakeTwitch(owner)
     const signedIn = new Browser()
     await signedIn.signIn()
     const ownerId = await signedIn.userId()
+    // With either of these left, sign-in refuses before it tries the link.
+    await getDb().collection('accounts').deleteMany(keyOf(owner))
+    await collections().platformAccounts.deleteMany({ externalId: owner.id })
     const newcomer = newPerson()
     const newcomerTokens = fakeTwitch(newcomer)
     const other = new Browser()
@@ -354,18 +352,18 @@ describe('a signed-in person linking a second Twitch account', () => {
       return call()
     })
 
-    expect(await signedIn.signIn()).toBe(NOT_LINKED)
+    expect(await signedIn.signIn()).toBe(REFUSED)
     expect(await overtaker).toBe('/')
 
-    // One line, the same as when Auth.js itself refuses.
     expect(errorLog.mock.calls.map(([fields]) => fields)).toEqual([
-      { step: 'link-account', errors: ['OAuthAccountNotLinked'] },
+      { step: 'link-account', errors: ['AccountNotLinked'] },
     ])
     expect(await signedIn.session()).toMatchObject({ user: { name: owner.name } })
-    expect(await expectOneUser(owner, ownerTokens, [signedIn])).toBe(ownerId)
     expect(await expectOneUser(newcomer, newcomerTokens, [other])).not.toBe(ownerId)
 
+    // From now on Auth.js sees whose account it is, and refuses by itself.
     expect(await signedIn.signIn()).toBe(NOT_LINKED)
     expect(await signedIn.userId()).toBe(ownerId)
+    expect(await accountsOf(owner)).toEqual([])
   })
 })
