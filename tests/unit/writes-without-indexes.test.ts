@@ -117,11 +117,11 @@ describe('without the indexes', () => {
   })
 
   it('refuses to save a persona', async () => {
-    vi.mocked(requireCreator).mockResolvedValue({ id: CREATOR_ID } as never)
+    vi.mocked(requireCreator).mockResolvedValue({ id: CREATOR_ID, userId: 'user-1' } as never)
     const { personaInputSchema } = await import('@/lib/persona/schema')
     vi.spyOn(personaInputSchema, 'parse').mockReturnValue({} as never)
 
-    await expect(savePersonaProfile({})).rejects.toMatchObject(REFUSED)
+    await expect(savePersonaProfile({}, 'user-1')).rejects.toMatchObject(REFUSED)
     expect(await collections().personaProfiles.countDocuments()).toBe(0)
   })
 

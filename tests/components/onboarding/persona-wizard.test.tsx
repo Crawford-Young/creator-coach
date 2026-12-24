@@ -183,36 +183,39 @@ describe('PersonaWizard', () => {
     await user.click(save())
 
     expect(savePersonaProfileMock).toHaveBeenCalledTimes(1)
-    expect(savePersonaProfileMock).toHaveBeenCalledWith({
-      identity: { mainDraw: 'Honest tutorials', archetype: 'The Mentor' },
-      audience: { description: 'Beginner devs', servesWho: 'New coders' },
-      contentPillars: {
-        anchor: { name: 'Deep Dives', mode: 'long-form' },
-        rotation: ['news', 'tips'],
+    expect(savePersonaProfileMock).toHaveBeenCalledWith(
+      {
+        identity: { mainDraw: 'Honest tutorials', archetype: 'The Mentor' },
+        audience: { description: 'Beginner devs', servesWho: 'New coders' },
+        contentPillars: {
+          anchor: { name: 'Deep Dives', mode: 'long-form' },
+          rotation: ['news', 'tips'],
+        },
+        voice: {
+          toneWords: ['warm', 'direct'],
+          sampleLines: ['Slowly, now', 'Let us dig in'],
+          dos: ['be kind, always', 'say thanks'],
+          donts: ['be vague, ever', 'rush'],
+          wildcardDial: 7,
+        },
+        philosophy: { values: ['craft', 'honesty'], statement: 'Teach with care' },
+        constraints: {
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          weeklySchedule: 'Mon and Wed',
+          collabAvailability: 'Weekends',
+        },
+        sustainability: {
+          energyPatterns: 'Mornings best',
+          burnoutTriggers: ['crunch', 'noise'],
+          restNeeds: 'One day off',
+        },
+        platforms: {
+          primary: { type: 'youtube', handle: '@mentor' },
+          clipTargets: ['tiktok', 'shorts'],
+        },
       },
-      voice: {
-        toneWords: ['warm', 'direct'],
-        sampleLines: ['Slowly, now', 'Let us dig in'],
-        dos: ['be kind, always', 'say thanks'],
-        donts: ['be vague, ever', 'rush'],
-        wildcardDial: 7,
-      },
-      philosophy: { values: ['craft', 'honesty'], statement: 'Teach with care' },
-      constraints: {
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        weeklySchedule: 'Mon and Wed',
-        collabAvailability: 'Weekends',
-      },
-      sustainability: {
-        energyPatterns: 'Mornings best',
-        burnoutTriggers: ['crunch', 'noise'],
-        restNeeds: 'One day off',
-      },
-      platforms: {
-        primary: { type: 'youtube', handle: '@mentor' },
-        clipTargets: ['tiktok', 'shorts'],
-      },
-    })
+      USER,
+    )
     expect(toastSuccess).toHaveBeenCalledWith('Persona profile saved')
     expect(push).toHaveBeenCalledWith('/')
   })
@@ -479,6 +482,22 @@ describe('PersonaWizard draft', () => {
     await act(async () => finish())
 
     expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('says so and keeps the draft when another account is signed in now', async () => {
+    savePersonaProfileMock.mockResolvedValueOnce({ ok: false, message: 'A different account' })
+    const user = userEvent.setup()
+    render(<PersonaWizard userId={USER} />)
+    await completeIdentity(user)
+    await completeVoice(user)
+    await completeRhythm(user)
+    await user.click(save())
+
+    expect(toastError).toHaveBeenCalledExactlyOnceWith('A different account')
+    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(save()).toHaveAttribute('aria-disabled', 'false')
+    expect(sessionStorage).toHaveLength(1)
   })
 
   it('keeps the draft when the save fails', async () => {
