@@ -83,6 +83,10 @@ function CollapsedTooltip({ label, children }: CollapsedTooltipProps): React.JSX
 const COARSE_TARGET =
   'relative pointer-coarse:min-h-11 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-1 pointer-coarse:before:inset-y-0 pointer-coarse:before:content-[""]'
 
+// The library's 44px minimum would overflow the collapsed row. It has to be
+// spelled the library's way to replace that class.
+const COLLAPSED_WIDTH = '[@media(pointer:coarse)]:min-w-0'
+
 interface NavLinkProps extends React.ComponentProps<typeof Link> {
   readonly label: string
 }
@@ -106,7 +110,7 @@ function SidebarSignout(): React.JSX.Element {
           variant="ghost"
           className={cn(
             'h-9 w-full text-muted-foreground',
-            collapsed ? 'px-0' : 'justify-start gap-3 px-3',
+            collapsed ? cn('px-0', COLLAPSED_WIDTH) : 'justify-start gap-3 px-3',
             COARSE_TARGET,
           )}
         />
@@ -126,9 +130,7 @@ function FooterActions(): React.JSX.Element {
         className={cn(
           'shrink-0 rounded-md text-muted-foreground',
           COARSE_TARGET,
-          // The library's 44px minimum would overflow the collapsed row. It has
-          // to be spelled the library's way to replace that class.
-          collapsed && 'w-full [@media(pointer:coarse)]:min-w-0',
+          collapsed && cn('w-full', COLLAPSED_WIDTH),
         )}
       />
     </div>
