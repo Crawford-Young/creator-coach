@@ -1,13 +1,9 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import type { Db } from 'mongodb'
-import { describe, expect, it } from 'vitest'
+import { Collection, MongoServerSelectionError, type Db } from 'mongodb'
+import { describe, expect, it, vi } from 'vitest'
 import { getClient } from '@/db'
-import {
-  assertTimeseriesCollections,
-  createIndexes,
-  TIMESERIES_COLLECTIONS,
-} from '@/db/index-specs.mjs'
+import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/index-specs.mjs'
 
 async function createTimeseries(db: Db): Promise<void> {
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
@@ -47,7 +43,6 @@ describe('index specs', () => {
       'platformAccounts.creatorId_1_platform_1',
       'contentItems.platform_1_externalId_1',
       'raidExclusions.creatorId_1_broadcasterId_1',
-      'incomingRaids.messageId_1',
       'contentItems.creatorId_1_publishedAt_-1__id_-1',
       'raidLog.creatorId_1_startedAt_-1',
       'incomingRaids.creatorId_1_receivedAt_-1',
@@ -55,6 +50,42 @@ describe('index specs', () => {
       `metricSnapshots.${SNAPSHOT_ITEM_INDEX}`,
     ])
     await db.dropDatabase()
+  })
+
+  it('createIndexes builds the others when one fails, then throws the first error', async () => {
+    const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
+    await createTimeseries(db)
+    await db.collection('creators').insertMany([{ userId: 'same' }, { userId: 'same' }])
+    await db.collection('contentItems').createIndex({ platform: 1, externalId: 1 })
+    const results: [string, unknown][] = []
+
+    const building = createIndexes(db, (name, error) => results.push([name, error]))
+
+    await expect(building).rejects.toMatchObject({ code: 11000 })
+    expect(results).toEqual([
+      ['creators.userId_1', expect.objectContaining({ code: 11000 })],
+      ['personaProfiles.creatorId_1', undefined],
+      ['platformAccounts.creatorId_1_platform_1', undefined],
+      ['contentItems.platform_1_externalId_1', expect.objectContaining({ code: 86 })],
+      ['raidExclusions.creatorId_1_broadcasterId_1', undefined],
+      ['contentItems.creatorId_1_publishedAt_-1__id_-1', undefined],
+      ['raidLog.creatorId_1_startedAt_-1', undefined],
+      ['incomingRaids.creatorId_1_receivedAt_-1', undefined],
+      ['channelSightings.meta.creatorId_1_seenAt_-1', undefined],
+      [`metricSnapshots.${SNAPSHOT_ITEM_INDEX}`, undefined],
+    ])
+    await db.dropDatabase()
+  })
+
+  it('createIndexes stops at once when no server answers', async () => {
+    const createIndex = vi
+      .spyOn(Collection.prototype, 'createIndex')
+      .mockRejectedValue(new MongoServerSelectionError('gone', {} as never))
+
+    await expect(createIndexes(getClient().db('never-written'))).rejects.toThrow('gone')
+
+    expect(createIndex).toHaveBeenCalledTimes(1)
+    createIndex.mockRestore()
   })
 
   // The app and the tests share createIndexes: only the ops script may drop.
@@ -70,23 +101,17 @@ describe('index specs', () => {
     expect(await db.collection('contentItems').indexExists(superseded)).toBe(true)
     await db.dropDatabase()
   })
-  it('accepts collections that are missing or time-series', async () => {
-    const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
-    await expect(assertTimeseriesCollections(db)).resolves.toBeUndefined()
 
-    await createTimeseries(db)
-
-    await expect(assertTimeseriesCollections(db)).resolves.toBeUndefined()
-    await db.dropDatabase()
-  })
-
-  it('names every collection that exists plain', async () => {
+  it('createIndexes builds the same indexes on plain collections, which stay plain', async () => {
     const db = getClient().db(`index-specs-${randomUUID().slice(0, 8)}`)
     for (const { name } of TIMESERIES_COLLECTIONS) await db.createCollection(name)
 
-    await expect(assertTimeseriesCollections(db)).rejects.toThrow(
-      /^metricSnapshots, channelSightings: not a time-series collection/,
-    )
+    await createIndexes(db)
+
+    for (const { name } of TIMESERIES_COLLECTIONS) {
+      expect(await db.listCollections({ name }).toArray()).toMatchObject([{ type: 'collection' }])
+      expect(await db.collection(name).indexes()).toHaveLength(2) // and _id
+    }
     await db.dropDatabase()
   })
 })

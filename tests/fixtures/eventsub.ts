@@ -1,6 +1,9 @@
 import { createHmac, randomUUID } from 'node:crypto'
 
-export const EVENTSUB_TEST_SECRET = 'placeholder-eventsub-secret'
+// AUTH_SECRET in tests/placeholder.env, and the key the app must derive from it,
+// computed outside the app: HKDF-SHA256, no salt, 'creator-coach/twitch-eventsub/v1' as info.
+export const TEST_AUTH_SECRET = 'placeholder-secret-not-production'
+export const TEST_SIGNING_KEY = '36eea67f5fc541addd11e7f0c14e50d19bef42d6d00a7b95a023e8eb2c42e0a5'
 
 export interface SignedMessage {
   readonly body: string
@@ -20,7 +23,7 @@ export function signMessage(body: string, options: SignOptions = {}): SignedMess
     type = 'notification',
     id = randomUUID(),
     timestamp = new Date().toISOString(),
-    secret = EVENTSUB_TEST_SECRET,
+    secret = TEST_SIGNING_KEY,
   } = options
   const digest = createHmac('sha256', secret).update(`${id}${timestamp}${body}`).digest('hex')
   return {

@@ -9,6 +9,7 @@ import {
   queueRaid,
   TwitchApiError,
   TwitchRateLimitError,
+  TwitchValidateEndpointError,
   TwitchValidationError,
 } from '@/lib/connectors/twitch'
 import { loadRaidAccess } from '@/lib/raids/access'
@@ -44,8 +45,8 @@ function pendingRaidCutoff(): Date {
 
 /**
  * The code for a failed call, reporting what a creator can't cause. Only the
- * raid endpoints pass a `codeForStatus`: the same status from a read says
- * nothing about the raid.
+ * raid endpoints pass a `codeForStatus`: the same status from a read or from
+ * the token check says nothing about the raid.
  */
 function codeForError(
   error: unknown,
@@ -55,7 +56,9 @@ function codeForError(
   if (error instanceof ReauthRequiredError) return 'reauth'
   if (error instanceof TwitchRateLimitError) return 'read_limited'
   if (error instanceof TwitchApiError) {
-    const code = error.status === HTTP_UNAUTHORIZED ? 'reauth' : codeForStatus(error.status)
+    let code: RaidErrorCode = 'failed'
+    if (error.status === HTTP_UNAUTHORIZED) code = 'reauth'
+    else if (!(error instanceof TwitchValidateEndpointError)) code = codeForStatus(error.status)
     // A 401 here outlived a forced refresh, so it is worth seeing.
     if (code === 'failed' || code === 'reauth') reportError(error)
     return code
@@ -115,10 +118,13 @@ async function raidLiveTarget(
 ): Promise<RaidStartResult> {
   const { creatorId } = account
   const session = createHelixSession(account, { timeoutMs: COMMAND_TIMEOUT_MS })
-  const [own, [target]] = await Promise.all([
+  const live = await Promise.all([
     getOwnStream(account, session),
     getStreamsByUserIds(account, [toBroadcasterId], session),
-  ])
+  ]).catch(codeForError)
+  // Only reads so far, so this failure can't have reached the raid endpoint.
+  if (typeof live === 'string') return failure(live === 'failed' ? 'not_sent' : live)
+  const [own, [target]] = live
   if (!own) return failure('offline')
   if (!target) return failure('target_offline')
 
@@ -196,14 +202,17 @@ export async function cancelRaidFor(creatorId: string): Promise<RaidActionResult
   return OK
 }
 
-/** Idempotent: the unique index makes the loser of two concurrent upserts match the winner's row. */
+/**
+ * Idempotent: MongoDB keeps _id unique with no index of ours, so the loser of
+ * two concurrent upserts matches the winner's row.
+ */
 export async function excludeChannelFor(
   creatorId: string,
   broadcasterId: string,
 ): Promise<RaidActionResult> {
   await collections().raidExclusions.updateOne(
-    { creatorId, broadcasterId },
-    { $setOnInsert: { createdAt: new Date() } },
+    { _id: `${creatorId}:${broadcasterId}` },
+    { $setOnInsert: { creatorId, broadcasterId, createdAt: new Date() } },
     { upsert: true },
   )
   return OK

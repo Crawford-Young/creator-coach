@@ -7,14 +7,14 @@ import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
 import type { FitSentences } from '@/components/raids/fit-sentence'
 import { channelName, RaidRow } from '@/components/raids/raid-row'
-import { viewersText } from '@/components/raids/raid-text'
+import { SAVED_DATA_TEXT, viewersText } from '@/components/raids/raid-text'
 import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { RaidsTabs } from '@/components/raids/raids-tabs'
 import { usePendingRaid, type QueuedRaid } from '@/components/raids/use-pending-raid'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { RaidCandidate, RaidFinder, ReadyRaidFinder } from '@/lib/raids/finder'
-import { FIT_SENTENCE_ROWS } from '@/lib/raids/limits'
+import { FIT_SENTENCE_ROWS, PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
 import {
   RAID_ERROR_MESSAGE,
   type RaidActionResult,
@@ -28,6 +28,8 @@ const UNREACHABLE_MESSAGE = 'Could not reach the server. Try again.'
 // The request may have reached Twitch before it failed.
 const UNSURE_START_MESSAGE =
   'Something went wrong. The raid may already be queued. Check your channel on Twitch before you try again.'
+const STILL_UNSURE_TEXT =
+  'The raid you tried before may still be queued, so check your channel on Twitch first.'
 const UNKNOWN_RAID_TEXT =
   "A raid is pending on Twitch. This page can't tell which channel it is for."
 
@@ -68,6 +70,16 @@ function failureText({ code }: Failure): string {
   return code === null ? UNREACHABLE_MESSAGE : RAID_ERROR_MESSAGE[code]
 }
 
+// The lint rule for pure renders takes Date.now() in a click handler for one in a render.
+function clockMs(): number {
+  return Date.now()
+}
+
+/** Whether a raid asked for at `sinceMs` can still be counting down. */
+function isInRaidWindow(sinceMs: number | null): boolean {
+  return sinceMs !== null && clockMs() - sinceMs < PENDING_RAID_WINDOW_MS
+}
+
 function loadedRaid(finder: RaidFinder): QueuedRaid | null {
   if (finder.status !== 'ready' || !finder.pendingRaid) return null
   const { toBroadcasterId, toLogin, startedAt } = finder.pendingRaid
@@ -88,7 +100,11 @@ function statusText(
   if (asking) return `Asking Twitch to raid ${channelName(asking)}.`
   if (pending) return `Raid to ${pending.name} is queued. Twitch shows a 90-second countdown.`
   if (hasUnknownRaid) return UNKNOWN_RAID_TEXT
-  if (finder.status === 'unavailable') return 'Twitch could not be read. Try a refresh.'
+  if (finder.status === 'unavailable') {
+    return finder.cause === 'saved_data'
+      ? SAVED_DATA_TEXT
+      : 'Twitch could not be read. Try a refresh.'
+  }
   if (finder.ownViewers === null) return 'Go live to raid.'
   return `You're live with ${viewersText(finder.ownViewers)}.`
 }
@@ -112,7 +128,7 @@ export interface RaidsViewProps {
 }
 
 /**
- * The `/raids` surface once the account can raid. An unread Twitch is a state
+ * The `/raids` surface once the account can raid. A list that could not be built is a state
  * of this component, not a page of its own, so a raid queued here keeps its
  * Cancel button through a refresh that fails.
  */
@@ -136,6 +152,8 @@ export function RaidsView({
 
   // A ref, because a second click can land before the state renders.
   const isAsking = useRef(false)
+  // When a start last ended without an answer: that raid may be counting down.
+  const unsureSince = useRef<number | null>(null)
 
   const { pending, hasUnknownRaid, queue, markUnknown, settle } = usePendingRaid(
     loadedRaid(finder),
@@ -171,14 +189,21 @@ export function RaidsView({
     const result = await answerTo(startRaid({ broadcasterId }))
     isAsking.current = false
     setAsking(null)
+    const isStillUnsure = isInRaidWindow(unsureSince.current)
     if (result.ok) {
+      unsureSince.current = null
       queue({ broadcasterId, name: channelName(candidate), startedAt: result.startedAt })
     } else if (result.code === null || result.code === 'failed') {
+      unsureSince.current = clockMs()
       showFailure(result, UNSURE_START_MESSAGE)
       refresh()
-    } else {
-      if (result.code === 'already_raiding') markUnknown()
+    } else if (result.code === 'already_raiding') {
+      unsureSince.current = null
+      markUnknown()
       showFailure(result, failureText(result))
+    } else {
+      const text = failureText(result)
+      showFailure(result, isStillUnsure ? `${text} ${STILL_UNSURE_TEXT}` : text)
     }
   }
 
@@ -190,6 +215,7 @@ export function RaidsView({
     if (result.ok || result.code === 'no_pending_raid') {
       leaveCancelButton()
       settle()
+      unsureSince.current = null
     }
     if (!result.ok) showFailure(result, failureText(result))
     else {

@@ -3,13 +3,13 @@ import { z } from 'zod'
 import { collections } from '@/db'
 import { env } from '@/env'
 import { isLiveStatus, RAID_SUBSCRIPTION_TYPE } from '@/lib/eventsub/helix'
+import { deriveSigningKey } from '@/lib/eventsub/key'
 import { verifyMessage, type VerifiedMessage } from '@/lib/eventsub/verify'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/report-error'
 
 const HTTP_NO_CONTENT = 204
 const HTTP_BAD_REQUEST = 400
-const HTTP_NOT_FOUND = 404
 const HTTP_SERVER_ERROR = 500
 const DUPLICATE_KEY_ERROR_CODE = 11000
 
@@ -58,6 +58,18 @@ function parseBody<T>(schema: z.ZodType<T>, body: string): T {
   return parse(schema, json)
 }
 
+/**
+ * Twitch can deliver one message more than once. MongoDB keeps _id unique with
+ * no index of ours. A refusal by any other unique index loses a new raid.
+ */
+function isSameMessage(error: unknown): boolean {
+  return (
+    error instanceof MongoServerError &&
+    error.code === DUPLICATE_KEY_ERROR_CODE &&
+    '_id' in (error.keyPattern ?? {})
+  )
+}
+
 async function logRaid(messageId: string, event: RaidEvent, now: Date): Promise<void> {
   const { platformAccounts, incomingRaids } = collections()
   const account = await platformAccounts.findOne(
@@ -71,24 +83,16 @@ async function logRaid(messageId: string, event: RaidEvent, now: Date): Promise<
   )
   if (!account) return
   try {
-    // A redelivery matches and changes nothing.
-    await incomingRaids.updateOne(
-      { messageId },
-      {
-        $setOnInsert: {
-          creatorId: account.creatorId,
-          fromBroadcasterId: event.from_broadcaster_user_id,
-          fromLogin: event.from_broadcaster_user_login,
-          viewers: event.viewers,
-          receivedAt: now,
-        },
-      },
-      { upsert: true },
-    )
+    await incomingRaids.insertOne({
+      _id: messageId,
+      creatorId: account.creatorId,
+      fromBroadcasterId: event.from_broadcaster_user_id,
+      fromLogin: event.from_broadcaster_user_login,
+      viewers: event.viewers,
+      receivedAt: now,
+    })
   } catch (error) {
-    // Two copies at once can both try to insert; the unique index lets one through.
-    const isDuplicate = error instanceof MongoServerError && error.code === DUPLICATE_KEY_ERROR_CODE
-    if (!isDuplicate) throw error
+    if (!isSameMessage(error)) throw error
   }
 }
 
@@ -120,10 +124,7 @@ async function answer({ id, type, body }: VerifiedMessage, now: Date): Promise<R
 
 /** Answers one EventSub delivery. Anyone can call this: nothing is trusted before verifyMessage. */
 export async function handleEventSubMessage(request: Request, now: Date): Promise<Response> {
-  const secret = env.EVENTSUB_SECRET
-  if (secret === undefined) return new Response(null, { status: HTTP_NOT_FOUND })
-
-  const message = await verifyMessage(request, secret, now)
+  const message = await verifyMessage(request, deriveSigningKey(env.AUTH_SECRET), now)
   if (!message.ok) return new Response(null, { status: message.status })
   try {
     return await answer(message, now)

@@ -211,6 +211,9 @@ async function fetchHelixJson(url: string, accessToken: string): Promise<unknown
   return response.json()
 }
 
+/** A failure of the token check, so its status is never read as the answer of a Helix endpoint. */
+export class TwitchValidateEndpointError extends TwitchApiError {}
+
 /** Only a 401 speaks about the token; any other failure is Twitch's, and thrown as such. */
 async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<boolean> {
   const response = await fetch(TWITCH_VALIDATE_URL, {
@@ -219,7 +222,7 @@ async function isTokenValid(accessToken: string, signal?: AbortSignal): Promise<
   })
   if (response.status === HTTP_UNAUTHORIZED) return false
   if (response.status === HTTP_TOO_MANY_REQUESTS) throw new TwitchRateLimitError()
-  if (!response.ok) throw new TwitchApiError(response.status)
+  if (!response.ok) throw new TwitchValidateEndpointError(response.status)
   return true
 }
 
@@ -274,8 +277,9 @@ export interface HelixSession {
 export interface HelixSessionOptions {
   /**
    * Bounds the whole session: past it, requests abort and a 429 is not waited
-   * out. A token refresh is left to finish, because aborting one could lose the
-   * rotated refresh token, but nothing is sent after it.
+   * out. A token refresh keeps to its own limit instead (token-refresh.ts),
+   * because aborting one early could lose the rotated refresh token, but nothing
+   * is sent after it.
    */
   readonly timeoutMs?: number
 }
@@ -433,19 +437,32 @@ async function fetchClips(
 /**
  * Two reads, because Twitch lists clips by views and stops early: all-time
  * finds the popular ones, the recent window finds new ones with few views.
- * The window names both ends: `started_at` alone covers one week.
+ * The window names both ends: `started_at` alone covers one week. One read
+ * can fail without losing the other's clips, so its error is returned.
  */
 async function fetchAllClips(
   account: PlatformAccountDoc,
   accessToken: string,
   now: Date,
-): Promise<ClipListItem[]> {
-  const allTime = await fetchClips(account, accessToken, {})
-  const recent = await fetchClips(account, accessToken, {
+): Promise<{ readonly clips: readonly ClipListItem[]; readonly errors: readonly unknown[] }> {
+  const recentWindow = {
     started_at: new Date(now.getTime() - RECENT_CLIPS_WINDOW_MS).toISOString(),
     ended_at: now.toISOString(),
-  })
-  return [...new Map([...allTime, ...recent].map((clip) => [clip.data.id, clip])).values()]
+  }
+  const clips = new Map<string, ClipListItem>()
+  const errors: unknown[] = []
+  for (const window of [{}, recentWindow]) {
+    try {
+      for (const clip of await fetchClips(account, accessToken, window)) {
+        clips.set(clip.data.id, clip)
+      }
+    } catch (error) {
+      // Only one error can be thrown later, and none if storing the clips fails too.
+      logger.warn({ creatorId: account.creatorId, err: error }, 'fetchAllClips: a read failed')
+      errors.push(error)
+    }
+  }
+  return { clips: [...clips.values()], errors }
 }
 
 async function syncChannel(account: PlatformAccountDoc): Promise<void> {
@@ -494,7 +511,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
     now,
   )
 
-  const clips = await fetchAllClips(account, accessToken, now)
+  const { clips, errors } = await fetchAllClips(account, accessToken, now)
   await upsertContentItems(
     account,
     clips.map(({ data, raw }) => ({
@@ -508,6 +525,7 @@ async function syncContent(account: PlatformAccountDoc): Promise<void> {
     })),
     now,
   )
+  if (errors.length > 0) throw errors[0]
 }
 
 /**
@@ -529,7 +547,10 @@ async function fetchViewCounts<T extends { id: string; view_count: number }>(
   for (const idsChunk of chunk(externalIds, HELIX_PAGE_SIZE)) {
     const url = buildHelixUrlMulti(path, 'id', idsChunk)
     const body = await fetchHelixJson(url, accessToken).catch((error: unknown) => {
-      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) return { data: [] }
+      if (error instanceof TwitchApiError && error.status === HTTP_NOT_FOUND) {
+        logger.warn({ creatorId: account.creatorId, path }, 'fetchViewCounts: not found')
+        return { data: [] }
+      }
       throw error
     })
     const envelope = listEnvelopeSchema.parse(body)

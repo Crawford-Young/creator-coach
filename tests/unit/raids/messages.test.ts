@@ -13,6 +13,12 @@ describe('RAID_ERROR_MESSAGE', () => {
     expect(RAID_ERROR_MESSAGE.refused).toMatch(/accept(ing)? raids/)
   })
 
+  it('says nothing was sent only when that is known', () => {
+    expect(RAID_ERROR_MESSAGE.not_sent).toMatch(/no raid request was sent/)
+    expect(RAID_ERROR_MESSAGE.not_sent).not.toMatch(/sign in|reconnect/i)
+    expect(RAID_ERROR_MESSAGE.failed).not.toMatch(/sent|sign in|reconnect/i)
+  })
+
   it('names the raid limit', () => {
     expect(RAID_ERROR_MESSAGE.rate_limited).toMatch(/10 raid requests every 10 minutes/)
   })

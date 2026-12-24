@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Collection, MongoServerError, ObjectId } from 'mongodb'
+import { Collection, ObjectId } from 'mongodb'
 
 vi.hoisted(() => {
-  process.env.EVENTSUB_SECRET = 'placeholder-eventsub-secret'
+  // TEST_AUTH_SECRET: imports are not ready this early.
+  process.env.AUTH_SECRET = 'placeholder-secret-not-production'
+  // A database of its own, where nothing builds an index.
+  process.env.MONGODB_DB = 'creator-coach-test-eventsub-route'
 })
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
@@ -66,6 +69,19 @@ describe('POST /api/eventsub/twitch: rejections write nothing', () => {
     expect(await raidsFor(account)).toEqual([])
     expect(warn.mock.calls).toEqual([['eventsub: signature mismatch']])
     expect(reportError).not.toHaveBeenCalled()
+  })
+
+  // Anyone can make Twitch itself send these, by subscribing this URL from their own Twitch app.
+  it('still logs a raid after many rejections from the same address', async () => {
+    const address = { 'x-real-ip': '192.0.2.1' }
+    const from = ({ body, headers }: SignedMessage): SignedMessage => ({
+      body,
+      headers: { ...headers, ...address },
+    })
+    const forged = from(signMessage(raidBody(account.externalId), { secret: 'another-app-secret' }))
+    for (let sent = 0; sent < 200; sent += 1) expect((await post(forged)).status).toBe(403)
+    expect((await post(from(signMessage(raidBody(account.externalId))))).status).toBe(204)
+    expect(await raidsFor(account)).toHaveLength(1)
   })
 
   it('403 for a signature of another length', async () => {
@@ -154,9 +170,8 @@ describe('POST /api/eventsub/twitch: messages', () => {
     expect((await post(message)).status).toBe(204)
     expect(await raidsFor(account)).toEqual([
       {
-        _id: expect.any(ObjectId),
+        _id: message.headers['Twitch-Eventsub-Message-Id'],
         creatorId: account.creatorId,
-        messageId: message.headers['Twitch-Eventsub-Message-Id'],
         fromBroadcasterId: '501',
         fromLogin: 'friendly',
         viewers: 12,
@@ -170,10 +185,12 @@ describe('POST /api/eventsub/twitch: messages', () => {
     expect((await post(signMessage(raidBody(account.externalId), { timestamp }))).status).toBe(204)
   })
 
-  it('keeps one row for a duplicate delivery and still answers 2XX', async () => {
+  it('keeps one row for many deliveries at once, with no index to help', async () => {
     const message = signMessage(raidBody(account.externalId))
-    const responses = await Promise.all([post(message), post(message)])
-    expect(responses.map((response) => response.status)).toEqual([204, 204])
+    const responses = await Promise.all(Array.from({ length: 20 }, () => post(message)))
+    expect(responses.map((response) => response.status)).toEqual(Array(20).fill(204))
+    const indexes = await collections().incomingRaids.indexes()
+    expect(indexes.map((index) => index.name)).toEqual(['_id_'])
     const logged = await raidsFor(account)
     expect(logged).toHaveLength(1)
     expect((await post(message)).status).toBe(204)
@@ -184,8 +201,8 @@ describe('POST /api/eventsub/twitch: messages', () => {
   it('answers 2XX and writes nothing for a broadcaster nobody here owns', async () => {
     const message = signMessage(raidBody('999999999'))
     expect((await post(message)).status).toBe(204)
-    const messageId = message.headers['Twitch-Eventsub-Message-Id']!
-    expect(await collections().incomingRaids.findOne({ messageId })).toBeNull()
+    const _id = message.headers['Twitch-Eventsub-Message-Id']!
+    expect(await collections().incomingRaids.findOne({ _id })).toBeNull()
   })
 
   it('gives the raid to the active, most recently linked Twitch account', async () => {
@@ -215,18 +232,29 @@ describe('POST /api/eventsub/twitch: messages', () => {
     expect(await raidsFor(gone)).toEqual([])
   })
 
-  it('reads a duplicate key from a racing delivery as already logged', async () => {
-    const race = new MongoServerError({ message: 'E11000 duplicate key', code: 11000 })
-    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(race)
-    expect((await post(signMessage(raidBody(account.externalId)))).status).toBe(204)
-    expect(reportError).not.toHaveBeenCalled()
-  })
-
   it('answers 500 when the write fails, so Twitch sends it again', async () => {
     const failure = new Error('write refused')
-    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(failure)
+    vi.spyOn(Collection.prototype, 'insertOne').mockRejectedValue(failure)
     expect((await post(signMessage(raidBody(account.externalId)))).status).toBe(500)
     expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+  })
+
+  it('answers 500 when another unique index refuses a new raid, and 204 for one it has', async () => {
+    const { incomingRaids } = collections()
+    await incomingRaids.deleteMany({})
+    // Rows have no messageId, so this index takes the first one only.
+    const index = await incomingRaids.createIndex({ messageId: 1 }, { unique: true })
+    try {
+      const first = signMessage(raidBody(account.externalId))
+      expect((await post(first)).status).toBe(204)
+      expect((await post(first)).status).toBe(204)
+      expect(reportError).not.toHaveBeenCalled()
+      expect((await post(signMessage(raidBody(account.externalId)))).status).toBe(500)
+      expect(reportError).toHaveBeenCalledTimes(1)
+      expect(await raidsFor(account)).toHaveLength(1)
+    } finally {
+      await incomingRaids.dropIndex(index)
+    }
   })
 
   it('answers the challenge exactly, as text/plain', async () => {
@@ -283,18 +311,5 @@ describe('POST /api/eventsub/twitch: messages', () => {
   ])('ignores %s it does not use', async (_label, type, body) => {
     expect((await post(signMessage(body, { type }))).status).toBe(204)
     expect(reportError).not.toHaveBeenCalled()
-  })
-})
-
-describe('POST /api/eventsub/twitch: switched off', () => {
-  it('answers 404 when EVENTSUB_SECRET is unset', async () => {
-    vi.stubEnv('EVENTSUB_SECRET', '')
-    vi.resetModules()
-    const { POST: post404 } = await import('@/app/api/eventsub/twitch/route')
-    const { body, headers } = signMessage(raidBody(account.externalId))
-    const request = new Request('https://coach.example/x', { method: 'POST', headers, body })
-    expect((await post404(request)).status).toBe(404)
-    expect(await raidsFor(account)).toEqual([])
-    vi.unstubAllEnvs()
   })
 })

@@ -13,6 +13,7 @@ export type RaidErrorCode =
   | 'rate_limited'
   | 'read_limited'
   | 'no_pending_raid'
+  | 'not_sent'
   | 'failed'
 
 interface RaidActionSuccess {
@@ -48,6 +49,8 @@ export const RAID_ERROR_MESSAGE: Readonly<Record<RaidErrorCode, string>> = {
     'Twitch allows 10 raid requests every 10 minutes. Wait a few minutes, then try again.',
   read_limited: 'Twitch is getting too many requests right now. Wait a minute, then try again.',
   no_pending_raid: 'There is no raid to cancel. It may have gone through already.',
+  // Twitch or our own database can be the cause.
+  not_sent: 'Something went wrong, so no raid request was sent. Wait a minute, then try again.',
   // The request may have reached Twitch before it failed, so this can't say "nothing happened".
   failed: 'Something went wrong. Check your channel on Twitch before you try again.',
 }

@@ -31,13 +31,10 @@ export const env = createEnv({
     TOKEN_ENC_KEY: z.string().min(1),
     CRON_SECRET: z.string().min(1),
     ANTHROPIC_API_KEY: z.string().min(1).optional(),
-    // Twitch allows 10 to 100 ASCII characters. Unset switches incoming raid logging off.
-    EVENTSUB_SECRET: z
-      .string()
-      .regex(/^[\x20-\x7e]{10,100}$/, 'must be 10 to 100 ASCII characters')
-      .optional(),
     // Set by Vercel itself: production, preview or development.
     VERCEL_ENV: z.string().optional(),
+    // Set by Cloud Run itself, at runtime only: the name of the service.
+    K_SERVICE: z.string().optional(),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   },
   client: {
@@ -54,8 +51,8 @@ export const env = createEnv({
     TOKEN_ENC_KEY: process.env.TOKEN_ENC_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-    EVENTSUB_SECRET: process.env.EVENTSUB_SECRET,
     VERCEL_ENV: process.env.VERCEL_ENV,
+    K_SERVICE: process.env.K_SERVICE,
     NODE_ENV: process.env.NODE_ENV,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   },

@@ -19,7 +19,6 @@ import {
   type ScheduleFacts,
 } from '@/lib/collab/score'
 import { readOwnAverage, readSightings, type SeenChannel } from '@/lib/collab/sightings'
-import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import { createHelixSession, HELIX_PAGE_SIZE, type HelixSession } from '@/lib/connectors/twitch'
 import {
   getChannelProfiles,
@@ -30,9 +29,15 @@ import {
   type StreamPlan,
 } from '@/lib/connectors/twitch-collab'
 import { plainText } from '@/lib/plain-text'
-import { FINDER_TIMEOUT_MS, needsSignIn, orNull, readExcludedIds } from '@/lib/raids/finder'
+import {
+  failedFinder,
+  FINDER_TIMEOUT_MS,
+  fromDatabase,
+  orNull,
+  readExcludedIds,
+  type UnavailableRaidFinder,
+} from '@/lib/raids/finder'
 import { truncate } from '@/lib/raids/sentences'
-import { reportError } from '@/lib/report-error'
 
 const MIN_SIGHTINGS = 2
 const MAX_SCHEDULE_CALLS = 20
@@ -90,8 +95,7 @@ export interface ReadyCollabFinder {
 
 export type CollabFinder =
   | ReadyCollabFinder
-  /** `saved_data` when our own database could not be read; otherwise Twitch. */
-  | { readonly status: 'unavailable'; readonly cause?: 'saved_data' }
+  | UnavailableRaidFinder
   /** Twitch refused the sign-in, even after a refresh. */
   | { readonly status: 'reauth' }
 
@@ -135,17 +139,6 @@ interface OwnWeek {
   readonly hours: OwnHours
   /** Null when overlap can't be worked out. */
   readonly ranges: readonly TimeRange[] | null
-}
-
-/** A read of our own database that failed, so the page doesn't blame Twitch. */
-class SavedDataError extends Error {}
-
-async function fromDatabase<T>(read: Promise<T>): Promise<T> {
-  try {
-    return await read
-  } catch (cause) {
-    throw new SavedDataError('Collab finder: saved data could not be read', { cause })
-  }
 }
 
 async function readSchedule(
@@ -356,7 +349,7 @@ async function buildFinder(
  * Channels ranked for a collab, for an account whose raid scopes the caller has
  * already checked. Never rejects: without your follows there is nothing to
  * list, and the finder is `unavailable`, or `reauth` when only a new sign-in
- * can help. It is `unavailable` too when the database can't be read.
+ * can help. It is `unavailable` too when the database fails.
  */
 export async function loadCollabTab(account: PlatformAccountDoc, now: Date): Promise<CollabTab> {
   try {
@@ -370,13 +363,8 @@ export async function loadCollabTab(account: PlatformAccountDoc, now: Date): Pro
       intros: drafts.then(({ intros }) => intros),
     }
   } catch (error) {
-    const isSavedData = error instanceof SavedDataError
-    // A refused sign-in was already reported where the refresh failed.
-    if (!(error instanceof ReauthRequiredError)) reportError(isSavedData ? error.cause : error)
-    let finder: CollabFinder = { status: needsSignIn(error) ? 'reauth' : 'unavailable' }
-    if (isSavedData) finder = { status: 'unavailable', cause: 'saved_data' }
     return {
-      finder,
+      finder: failedFinder(error),
       sentences: Promise.resolve({}),
       intros: Promise.resolve({}),
     }

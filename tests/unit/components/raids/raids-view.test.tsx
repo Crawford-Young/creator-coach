@@ -299,6 +299,16 @@ describe('RaidsView states', () => {
     expect(screen.queryByRole('list')).toBeNull()
   })
 
+  it('does not blame Twitch when your saved data could not be read', async () => {
+    await renderView({ finder: { status: 'unavailable', cause: 'saved_data' } })
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Could not load your saved data for this page. Refresh to try again.',
+    )
+    expect(screen.getByRole('status')).not.toHaveTextContent('Twitch')
+    expect(button('Refresh')).toBeInTheDocument()
+  })
+
   it('says Twitch could not be read, and offers a refresh', async () => {
     await renderView({ finder: { status: 'unavailable' } })
 
@@ -385,7 +395,7 @@ describe('RaidsView raids', () => {
     expect(button('Cancel raid')).toBeInTheDocument()
   })
 
-  it.each(['rate_limited', 'read_limited', 'refused', 'target_offline'] as const)(
+  it.each(['rate_limited', 'read_limited', 'not_sent', 'refused', 'target_offline'] as const)(
     'shows the message for %s and lets you raid again',
     async (code) => {
       startRaid.mockResolvedValue({ ok: false, code })
@@ -430,6 +440,72 @@ describe('RaidsView raids', () => {
     expect(screen.queryByText(/no session/i)).toBeNull()
     expect(refresh).toHaveBeenCalledOnce()
     expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  describe('after a start that may have been queued', () => {
+    const STILL_UNSURE =
+      'The raid you tried before may still be queued, so check your channel on Twitch first.'
+
+    async function raidAfterUnsure(
+      second: Awaited<ReturnType<RaidsViewProps['startRaid']>>,
+      waitMs = 0,
+    ): Promise<void> {
+      startRaid.mockResolvedValueOnce({ ok: false, code: 'failed' }).mockResolvedValueOnce(second)
+      await renderView()
+      await confirmRaid('Nova')
+      await screen.findByText(UNSURE)
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now + waitMs)
+      await confirmRaid('Orbit')
+      clock.mockRestore()
+    }
+
+    it.each(['not_sent', 'read_limited', 'target_offline'] as const)(
+      'keeps the warning when the next start ends in %s',
+      async (code) => {
+        await raidAfterUnsure({ ok: false, code })
+
+        expect(await screen.findByText(`${RAID_ERROR_MESSAGE[code]} ${STILL_UNSURE}`)).toBeVisible()
+      },
+    )
+
+    it('drops the warning once the raid window has passed', async () => {
+      await raidAfterUnsure({ ok: false, code: 'not_sent' }, PENDING_WINDOW_MS)
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
+
+    it.each([
+      ['the raid is canceled', OK],
+      ['Twitch has no raid to cancel', { ok: false, code: 'no_pending_raid' }],
+    ] as const)('drops the warning when %s', async (_label, answer) => {
+      startRaid
+        .mockResolvedValueOnce({ ok: false, code: 'failed' })
+        .mockResolvedValueOnce({ ok: false, code: 'not_sent' })
+      cancelRaid.mockResolvedValueOnce(answer)
+      const { update } = await renderView()
+      await confirmRaid('Nova')
+      const pendingRaid = { toBroadcasterId: '501', toLogin: 'nova_plays', startedAt: LOADED_AT }
+      await update({ finder: readyFinder({ pendingRaid }) })
+      await userEvent.click(button('Cancel raid'))
+      await waitFor(() => expect(button('Raid Orbit')).toHaveAttribute('aria-disabled', 'false'))
+      await confirmRaid('Orbit')
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
+
+    it.each([
+      ['Twitch says which raid it has', { ok: false, code: 'already_raiding' }],
+      ['the next raid is queued', QUEUED],
+    ] as const)('drops the warning when %s', async (_label, second) => {
+      await raidAfterUnsure(second)
+      await userEvent.click(await screen.findByRole('button', { name: 'Cancel raid' }))
+      startRaid.mockResolvedValueOnce({ ok: false, code: 'not_sent' })
+      await waitFor(() => expect(button('Raid Nova')).toHaveAttribute('aria-disabled', 'false'))
+      await confirmRaid('Nova')
+
+      expect(await screen.findByText(RAID_ERROR_MESSAGE.not_sent)).toBeVisible()
+    })
   })
 
   it('sends one request for a double click', async () => {

@@ -1,13 +1,16 @@
 // @vitest-environment node
-import { Collection, ObjectId } from 'mongodb'
+import { Collection, MongoServerError, ObjectId } from 'mongodb'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { collections, type ChannelSightingDoc, type PlatformAccountDoc } from '@/db'
 import { loadCollabTab, type CollabFinder, type ReadyCollabFinder } from '@/lib/collab/finder'
 import type { WeeklySlot } from '@/lib/collab/overlap'
+import { loadRaidAccess } from '@/lib/raids/access'
 import { scheduleSegment } from '../../fixtures/collab'
 import {
   seedTwitchAccount,
+  shortenRefreshTimeout,
   stubHelix,
+  UNDECIDED_REFRESHES,
   type HelixCall,
   type HelixReply,
   type HelixStub,
@@ -192,7 +195,7 @@ describe('who is suggested', () => {
   it('never suggests you or a channel you asked not to see', async () => {
     followed = [account.externalId, '501', '502']
     await collections().raidExclusions.insertOne({
-      _id: new ObjectId(),
+      _id: `${account.creatorId}:501`,
       creatorId: account.creatorId,
       broadcasterId: '501',
       createdAt: NOW,
@@ -391,12 +394,12 @@ describe('your own hours', () => {
     expect(finder.picks[0]?.schedule).toEqual({ status: 'overlap', windows: ['Tue 7–10 pm'] })
   })
 
-  it('are missing, and the list still shows, when they cannot be stored', async () => {
+  it('are still used, and the failure reported, when they cannot be stored', async () => {
     await seedPersona('Europe/London', null)
     askClaude.mockResolvedValue({ slots: evening })
     vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(new Error('no database'))
     const finder = await loadReady()
-    expect(finder.ownHours).toEqual({ status: 'missing' })
+    expect(finder.ownHours).toEqual({ status: 'persona', windows: ['Tue 7–10 pm'] })
     expect(finder.picks).toHaveLength(1)
     expect(reportError).toHaveBeenCalledOnce()
   })
@@ -484,6 +487,30 @@ describe('loadCollabTab', () => {
     expect({ sentences: await sentences, intros: await intros }).toEqual(NO_DRAFTS)
     expect(writeDrafts).not.toHaveBeenCalled()
     expect(reportError).toHaveBeenCalledOnce()
+  })
+
+  it.each(UNDECIDED_REFRESHES)(
+    'blames Twitch, not your sign-in, when a token refresh fails: %s',
+    async (how) => {
+      shortenRefreshTimeout()
+      account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+      helix.failRefresh(how)
+      expect(await load()).toEqual({ status: 'unavailable' })
+      await expect(loadRaidAccess(account.creatorId)).resolves.toMatchObject({ status: 'ready' })
+    },
+  )
+
+  it('blames your saved data when a refreshed token cannot be stored', async () => {
+    const failure = new MongoServerError({ message: 'no database' })
+    await collections().platformAccounts.updateOne(
+      { _id: account._id },
+      { $set: { tokenExpiresAt: new Date(0) } },
+    )
+    account = { ...account, tokenExpiresAt: new Date(0) }
+    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(failure)
+
+    expect(await load()).toEqual({ status: 'unavailable', cause: 'saved_data' })
+    expect(reportError).toHaveBeenCalledWith(failure)
   })
 
   it.each(['personaProfiles', 'channelSightings', 'raidExclusions'])(

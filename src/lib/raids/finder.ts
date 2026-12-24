@@ -1,3 +1,4 @@
+import { MongoError } from 'mongodb'
 import { collections, ensureTimeseries, type PlatformAccountDoc } from '@/db'
 import { ReauthRequiredError } from '@/lib/connectors/token-refresh'
 import {
@@ -73,6 +74,8 @@ export interface ReadyRaidFinder {
 
 export interface UnavailableRaidFinder {
   readonly status: 'unavailable'
+  /** `saved_data` when our own database failed; otherwise Twitch. */
+  readonly cause?: 'saved_data'
 }
 
 export type RaidFinder = ReadyRaidFinder | UnavailableRaidFinder
@@ -104,6 +107,17 @@ export async function orNull<T>(read: Promise<T>): Promise<T | null> {
     if (error instanceof ReauthRequiredError) throw error
     reportError(error)
     return null
+  }
+}
+
+/** A read of our own database that failed, so a page doesn't blame Twitch. */
+class SavedDataError extends Error {}
+
+export async function fromDatabase<T>(read: Promise<T>): Promise<T> {
+  try {
+    return await read
+  } catch (cause) {
+    throw new SavedDataError('Saved data could not be read', { cause })
   }
 }
 
@@ -242,8 +256,8 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
   const [own, followed, history, excludedIds, incomingRaids] = await Promise.all([
     canRecord ? recordOwnStream(account, session) : getOwnStream(account, session),
     getFollowedStreams(account, session),
-    readRaidHistory(creatorId, now),
-    readExcludedIds(creatorId),
+    fromDatabase(readRaidHistory(creatorId, now)),
+    fromDatabase(readExcludedIds(creatorId)),
     orNull(readIncomingRaids(creatorId, now)),
   ])
   const category = await readCategoryStreams(account, own, session)
@@ -285,12 +299,24 @@ async function buildFinder(account: PlatformAccountDoc, now: Date): Promise<Read
 }
 
 /** Twitch refused the sign-in, even after a refresh, so only a new one can help. */
-export function needsSignIn(error: unknown): boolean {
+function needsSignIn(error: unknown): boolean {
   return (
     error instanceof ReauthRequiredError ||
     error instanceof TwitchValidationError ||
     (error instanceof TwitchApiError && error.status === HTTP_UNAUTHORIZED)
   )
+}
+
+/** What a page shows when it could not be built, reported once. */
+export function failedFinder(error: unknown): UnavailableRaidFinder | RefusedRaidFinder {
+  // A token refresh reads and writes our database too, outside `fromDatabase`.
+  if (error instanceof SavedDataError || error instanceof MongoError) {
+    reportError(error instanceof SavedDataError ? error.cause : error)
+    return { status: 'unavailable', cause: 'saved_data' }
+  }
+  // Already reported where the refresh failed.
+  if (!(error instanceof ReauthRequiredError)) reportError(error)
+  return { status: needsSignIn(error) ? 'reauth' : 'unavailable' }
 }
 
 /**
@@ -306,8 +332,6 @@ export async function loadRaidFinder(
   try {
     return await buildFinder(account, now)
   } catch (error) {
-    // Already reported where the refresh failed.
-    if (!(error instanceof ReauthRequiredError)) reportError(error)
-    return { status: needsSignIn(error) ? 'reauth' : 'unavailable' }
+    return failedFinder(error)
   }
 }

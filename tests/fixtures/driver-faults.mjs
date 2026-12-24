@@ -16,16 +16,23 @@ if (fault === 'close') {
   Collection.prototype.dropIndex = async () => {
     throw new Error(MESSAGE)
   }
+} else if (fault === 'notfound') {
+  MongoClient.prototype.connect = async () => {
+    throw Object.assign(new Error(MESSAGE), { code: 'ENOTFOUND' })
+  }
 } else if (fault === 'hang') {
   Collection.prototype.createIndex = () => new Promise(() => {})
 } else if (fault === 'kill') {
   if (process.argv[1]?.endsWith('db-indexes.mjs')) process.kill(process.pid, 'SIGKILL')
 } else if (fault === 'insert-first') {
-  // Another writer gets in between the script's check and its create.
+  // Another writer gets in just before the script's create.
   Db.prototype.createCollection = async function (name, options) {
     await this.collection(name).insertOne({ seenAt: new Date() })
     return createCollection.call(this, name, options)
   }
+} else if (fault === 'crash') {
+  // Not caught by the script's own handlers, and an exit status no code has.
+  if (process.argv[1]?.endsWith('db-indexes.mjs')) process.exit(134)
 } else {
   MongoClient.prototype.connect = async function (...args) {
     const client = await connect.apply(this, args)

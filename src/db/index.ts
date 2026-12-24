@@ -7,7 +7,7 @@ import {
 } from 'mongodb'
 import { env } from '@/env'
 import { createClient } from '@/db/client'
-import { assertTimeseriesCollections, createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
+import { createIndexes, TIMESERIES_COLLECTIONS } from '@/db/indexes'
 import type { WeeklySlot } from '@/lib/collab/overlap'
 import type { PersonaProfile } from '@/lib/persona/schema'
 
@@ -57,7 +57,7 @@ export interface RaidSubscriptionState {
   id: string
   // Twitch's own word for a live one, or revoked once Twitch says so.
   status: 'enabled' | 'webhook_callback_verification_pending' | 'revoked'
-  // Tells whether the subscription was made with the current EVENTSUB_SECRET.
+  // Tells whether the subscription was made with the current signing key.
   secretFingerprint: string
 }
 
@@ -98,8 +98,9 @@ export interface ContentItemDoc {
   lastSyncAt: Date
 }
 
-// metricSnapshots is a native MongoDB time-series collection (see
-// ensureTimeseries below). Time-series collections support NO unique
+// metricSnapshots is a native MongoDB time-series collection wherever
+// ensureTimeseries (below) made it, but a plain one in production: code must be
+// correct on both kinds. Time-series collections support NO unique
 // indexes and no upserts — write-path idempotency here is a
 // query-before-insert design, owned by the ingestion tasks, not this file.
 export interface MetricSnapshotDoc {
@@ -143,9 +144,8 @@ export interface RaidLogDoc {
 
 // One raid Twitch told us about; written only by /api/eventsub/twitch.
 export interface IncomingRaidDoc {
-  _id: ObjectId
+  _id: string // Twitch's message id: a redelivery finds it taken
   creatorId: string
-  messageId: string // Twitch's message id, unique: a redelivery is a no-op
   fromBroadcasterId: string
   fromLogin: string // untrusted text
   viewers: number
@@ -154,14 +154,15 @@ export interface IncomingRaidDoc {
 
 // One "don't suggest" choice: one row per creator and channel.
 export interface RaidExclusionDoc {
-  _id: ObjectId
+  _id: string // `<creatorId>:<broadcasterId>`: one row even without our index
   creatorId: string
   broadcasterId: string
   createdAt: Date
 }
 
-// Native time-series, like metricSnapshots: no upserts, no unique indexes. One
-// row per listed raid candidate per page open; the collab finder (#41) reads it.
+// Time-series or plain, like metricSnapshots, so no upserts and no unique
+// indexes either. One row per listed raid candidate per page open; the collab
+// finder (#41) reads it.
 export interface ChannelSightingDoc {
   seenAt: Date // timeField
   meta: {
@@ -231,8 +232,8 @@ export function toCreator(doc: CreatorDoc): Creator {
   }
 }
 
-// The time-series collection comes first: a secondary index on a missing
-// metricSnapshots would auto-create it as a plain collection.
+// The time-series collections come first: a secondary index on a missing one
+// would auto-create it as a plain collection.
 export async function ensureIndexes(): Promise<void> {
   await ensureTimeseries()
   await createIndexes(getDb())
@@ -244,13 +245,13 @@ function isNamespaceExistsError(error: unknown): boolean {
   return error instanceof MongoServerError && error.code === NAMESPACE_EXISTS_ERROR_CODE
 }
 
-// Creates every native time-series collection. Idempotent AND
+// Creates every native time-series collection that is missing; an existing
+// plain one is accepted as it is. Idempotent AND
 // concurrency-safe: a listCollections pre-check would leave a
 // check-then-create window where two concurrent callers (parallel vitest
 // workers, simultaneous `just db-indexes` runs) both see "absent" and one
 // crashes — so this creates unconditionally and swallows only
-// NamespaceExists, the server's own "already created" verdict. That verdict
-// also covers a plain collection, so the types are checked last.
+// NamespaceExists, the server's own "already created" verdict.
 export async function ensureTimeseries(): Promise<void> {
   for (const { name, options } of TIMESERIES_COLLECTIONS) {
     try {
@@ -261,5 +262,4 @@ export async function ensureTimeseries(): Promise<void> {
       }
     }
   }
-  await assertTimeseriesCollections(getDb())
 }

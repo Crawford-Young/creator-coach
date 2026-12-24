@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ObjectId } from 'mongodb'
 
@@ -26,7 +25,7 @@ describe('requireCreator', () => {
     ['Streamer', 'Streamer'],
     [null, 'Creator'],
   ])('creates the missing creator of a signed-in user named %s, once', async (name, saved) => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
     mockAuth.mockResolvedValue({ user: { id: userId, name } })
 
     const creator = await requireCreator()
@@ -37,7 +36,7 @@ describe('requireCreator', () => {
   })
 
   it('returns the mapped creator when authenticated and creator doc exists', async () => {
-    const userId = randomUUID()
+    const userId = new ObjectId().toHexString()
     const createdAt = new Date()
     const doc: CreatorDoc = {
       _id: new ObjectId(),

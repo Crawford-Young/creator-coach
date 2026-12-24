@@ -1,13 +1,27 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Db, MongoClient, ObjectId, type Collection } from 'mongodb'
+import { Collection, Db, MongoClient, MongoServerError, ObjectId } from 'mongodb'
 
 vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 
-import { collections, getDb, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
+import {
+  collections,
+  getDb,
+  type PlatformAccountDoc,
+  type RaidExclusionDoc,
+  type RaidLogDoc,
+} from '@/db'
+import { loadRaidAccess } from '@/lib/raids/access'
 import { loadRaidFinder, type RaidFinder } from '@/lib/raids/finder'
 import { reportError } from '@/lib/report-error'
-import { helixStream, seedTwitchAccount, stubHelix, type HelixStub } from '../../fixtures/helix'
+import {
+  helixStream,
+  seedTwitchAccount,
+  shortenRefreshTimeout,
+  stubHelix,
+  UNDECIDED_REFRESHES,
+  type HelixStub,
+} from '../../fixtures/helix'
 
 type ReadyFinder = Extract<RaidFinder, { status: 'ready' }>
 
@@ -138,8 +152,8 @@ describe('loadRaidFinder: the pool', () => {
 
   it('leaves out channels marked "don\'t suggest", for this creator only', async () => {
     const account = await seedTwitchAccount()
-    const exclude = (creatorId: string, broadcasterId: string): object => ({
-      _id: new ObjectId(),
+    const exclude = (creatorId: string, broadcasterId: string): RaidExclusionDoc => ({
+      _id: `${creatorId}:${broadcasterId}`,
       creatorId,
       broadcasterId,
       createdAt: NOW,
@@ -147,7 +161,7 @@ describe('loadRaidFinder: the pool', () => {
     await collections().raidExclusions.insertMany([
       exclude(account.creatorId, '501'),
       exclude(new ObjectId().toHexString(), '502'),
-    ] as never)
+    ])
     serve(account, { own: {}, followed: [stream('501'), stream('502')] })
 
     const finder = await loadReady(account)
@@ -319,15 +333,19 @@ describe('loadRaidFinder: rows', () => {
       expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
     })
 
-    it('writes nothing to a plain one, and still lists the rows', async () => {
-      await fresh.createCollection('channelSightings')
+    it('writes to plain ones, and leaves them plain', async () => {
+      const names = ['metricSnapshots', 'channelSightings']
+      for (const name of names) await fresh.createCollection(name)
       const account = await seedTwitchAccount()
       serve(account, { own: {}, followed: [stream('501')] })
       expect(ids(await loadReady(account))).toEqual(['501'])
-      expect(await fresh.collection('channelSightings').countDocuments()).toBe(0)
-      expect(vi.mocked(reportError).mock.calls).toMatchObject([
-        [{ name: 'PlainTimeseriesCollectionError' }],
-      ])
+      for (const name of names) {
+        expect(await fresh.listCollections({ name }).toArray()).toMatchObject([
+          { type: 'collection' },
+        ])
+        expect(await fresh.collection(name).countDocuments()).toBe(1)
+      }
+      expect(reportError).not.toHaveBeenCalled()
     })
   })
 
@@ -408,9 +426,8 @@ describe('loadRaidFinder: raids you received', () => {
     viewers = 12,
   ): Promise<void> {
     await collections().incomingRaids.insertOne({
-      _id: new ObjectId(),
+      _id: new ObjectId().toHexString(),
       creatorId,
-      messageId: new ObjectId().toHexString(),
       fromBroadcasterId,
       fromLogin: `login${fromBroadcasterId}`,
       viewers,
@@ -462,6 +479,40 @@ describe('loadRaidFinder: failures', () => {
     expect(helix.refreshes()).toBe(1)
   })
 
+  it.each(['raidLog', 'raidExclusions'])(
+    'blames your saved data, not Twitch, when %s cannot be read',
+    async (name) => {
+      const account = await seedTwitchAccount()
+      serve(account, { own: {} })
+      const failure = new Error('no database')
+      const find = Collection.prototype.find
+      vi.spyOn(Collection.prototype, 'find').mockImplementation(function (
+        this: Collection,
+        ...args
+      ) {
+        if (this.collectionName === name) throw failure
+        return find.apply(this, args)
+      })
+      await expect(loadRaidFinder(account, NOW)).resolves.toEqual({
+        status: 'unavailable',
+        cause: 'saved_data',
+      })
+      expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+    },
+  )
+
+  it('blames your saved data when a refreshed token cannot be stored', async () => {
+    const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+    serve(account, { own: {} })
+    const failure = new MongoServerError({ message: 'no database' })
+    vi.spyOn(Collection.prototype, 'updateOne').mockRejectedValue(failure)
+    await expect(loadRaidFinder(account, NOW)).resolves.toEqual({
+      status: 'unavailable',
+      cause: 'saved_data',
+    })
+    expect(vi.mocked(reportError).mock.calls).toEqual([[failure]])
+  })
+
   it('a failed category read still lists followed channels, marked partial', async () => {
     const account = await seedTwitchAccount()
     serve(account, { own: {}, followed: [stream('501')] })
@@ -511,6 +562,19 @@ describe('loadRaidFinder: failures', () => {
     await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
     expect(reportError).toHaveBeenCalledTimes(1)
   })
+
+  it.each(UNDECIDED_REFRESHES)(
+    'is unavailable, not signed out, when a token refresh fails: %s',
+    async (how) => {
+      shortenRefreshTimeout()
+      const account = await seedTwitchAccount({ tokenExpiresAt: new Date(0) })
+      serve(account, { own: {} })
+      helix.failRefresh(how)
+      await expect(loadRaidFinder(account, NOW)).resolves.toEqual({ status: 'unavailable' })
+      expect(reportError).toHaveBeenCalledTimes(1)
+      await expect(loadRaidAccess(account.creatorId)).resolves.toMatchObject({ status: 'ready' })
+    },
+  )
 
   it('does not report a dead refresh token a second time', async () => {
     const account = await seedTwitchAccount({

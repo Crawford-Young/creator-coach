@@ -85,7 +85,8 @@ async function askForHours(
  * Your weekly hours from the persona's free text, or null when they can't be
  * told from it. The answer is stored on the persona until the text or the time
  * zone changes, "no hours" included; a failed call is not, and is tried again
- * after ten minutes, or at once when either changes. Never rejects for a Claude failure.
+ * after ten minutes, or at once when either changes. Never rejects for a Claude
+ * failure, or when the answer can't be stored.
  */
 export async function readPersonaHours(
   creatorId: string,
@@ -113,13 +114,18 @@ export async function readPersonaHours(
     return null
   }
 
-  await collections().personaProfiles.updateOne(
-    {
-      creatorId,
-      'data.constraints.weeklySchedule': weeklySchedule,
-      'data.constraints.timezone': timezone,
-    },
-    { $set: { scheduleSlots: { sourceText: weeklySchedule, timeZone, slots } } },
-  )
+  try {
+    await collections().personaProfiles.updateOne(
+      {
+        creatorId,
+        'data.constraints.weeklySchedule': weeklySchedule,
+        'data.constraints.timezone': timezone,
+      },
+      { $set: { scheduleSlots: { sourceText: weeklySchedule, timeZone, slots } } },
+    )
+  } catch (error) {
+    // The answer still serves this page; the next one asks again.
+    reportError(error)
+  }
   return slots.length > 0 ? slots : null
 }
