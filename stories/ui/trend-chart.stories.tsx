@@ -65,6 +65,37 @@ export const SingleSeries: Story = {
   },
 }
 
+const YEARS_OF_DAYS = 900
+const DAILY_GAIN = 9
+
+export const SeveralYears: Story = {
+  args: {
+    title: 'Twitch followers',
+    series: [
+      {
+        id: 'twitch',
+        label: 'Twitch followers',
+        points: points(Array.from({ length: YEARS_OF_DAYS }, (_, index) => index * DAILY_GAIN)),
+      },
+    ],
+    range: 'all',
+  },
+}
+
+export const OneReading: Story = {
+  args: {
+    title: 'Twitch followers (one day of readings)',
+    series: [
+      {
+        id: 'twitch',
+        label: 'Twitch followers',
+        points: points([null, null, null, null, null, null, 12000]),
+      },
+    ],
+    range: '7d',
+  },
+}
+
 export const Empty: Story = {
   args: {
     title: 'Followers vs subscribers',

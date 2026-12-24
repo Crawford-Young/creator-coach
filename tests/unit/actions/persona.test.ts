@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/lib/tenant', () => ({ requireCreator: vi.fn() }))
 
 import { savePersonaProfile } from '@/lib/actions/persona'
+import { PERSONA_TEXT_MAX } from '@/lib/persona/schema'
 import { requireCreator } from '@/lib/tenant'
 import { collections } from '@/db'
 
@@ -48,6 +49,21 @@ describe('savePersonaProfile', () => {
     await expect(savePersonaProfile({})).rejects.toThrow()
 
     await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(0)
+  })
+
+  it('refuses an answer over the maximum length and keeps the saved profile', async () => {
+    const creatorId = randomUUID()
+    mockRequireCreator.mockResolvedValue({ id: creatorId })
+    await savePersonaProfile(validProfile)
+
+    const tooLong = {
+      ...validProfile,
+      philosophy: { ...validProfile.philosophy, statement: 'a'.repeat(PERSONA_TEXT_MAX + 1) },
+    }
+    await expect(savePersonaProfile(tooLong)).rejects.toThrow()
+
+    const doc = await collections().personaProfiles.findOne({ creatorId })
+    expect(doc?.data).toEqual(validProfile)
   })
 
   it('upserts a document scoped to the session creator on valid input', async () => {

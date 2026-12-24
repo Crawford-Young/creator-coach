@@ -25,11 +25,12 @@ const FLAT_PAD_MIN = 1
  * it symmetrically around the value so the plotted point/line sits mid-height
  * instead of collapsing onto one edge. Pad is proportional to the value's
  * magnitude (5%) with a floor of 1, so an all-zero series still pads to a
- * non-zero domain (`FLAT_PAD_MIN` alone covers `v === 0`).
+ * non-zero domain (`FLAT_PAD_MIN` alone covers `v === 0`). Never pads a
+ * non-negative value below zero: no metric here can be negative.
  */
 function padFlatExtent(value: number): [number, number] {
   const pad = Math.max(FLAT_PAD_MIN, Math.abs(value) * FLAT_PAD_RATIO)
-  return [value - pad, value + pad]
+  return [value < 0 ? value - pad : Math.max(0, value - pad), value + pad]
 }
 
 /**

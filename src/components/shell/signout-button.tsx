@@ -19,7 +19,7 @@ async function endSession(): Promise<void> {
 }
 
 interface SignoutButtonProps {
-  readonly variant?: 'default' | 'ghost'
+  readonly variant?: 'default' | 'ghost' | 'outline'
   readonly className?: string
 }
 
