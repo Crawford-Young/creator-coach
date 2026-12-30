@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { MongoClient, ObjectId } from 'mongodb'
 import { RAID_ERROR_MESSAGE } from '@/lib/raids/messages'
 import { RAID_SCOPES } from '@/lib/raids/scopes'
@@ -53,6 +53,14 @@ async function seedRaider(
     })
   await context.addCookies([{ name: SESSION_COOKIE_NAME, value: sessionToken, url: BASE_URL }])
   return externalId
+}
+
+/**
+ * By way of the list's role, which leaves out the hidden copy that a streamed
+ * page holds for a moment before it is shown.
+ */
+function novaSentence(page: Page): Locator {
+  return page.getByRole('list', { name: 'Live channels' }).getByText('Nova suits your regulars.')
 }
 
 const raidButton = (page: Page, name: string) =>
@@ -226,7 +234,7 @@ test('fits a phone without sideways scroll, with buttons big enough to tap', asy
   await page.setViewportSize(PHONE)
   await seedRaider(context)
   await page.goto('/raids')
-  await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+  await expect(novaSentence(page)).toBeVisible()
 
   const sidewaysOverflow = (): Promise<(number | null)[]> =>
     page.evaluate(() =>
@@ -250,7 +258,7 @@ for (const theme of THEMES) {
     await seedRaider(context)
     await preferTheme(page, theme)
     await page.goto('/raids')
-    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await expect(novaSentence(page)).toBeVisible()
     await context.setOffline(true)
 
     await page.getByRole('button', { name: 'Refresh' }).click()
@@ -287,7 +295,7 @@ for (const theme of THEMES) {
     expect(shimmer).toBe('none')
     await expectNoAxeViolations(page, theme)
 
-    await expect(page.getByText('Nova suits your regulars.')).toBeVisible({ timeout: 30_000 })
+    await expect(novaSentence(page)).toBeVisible({ timeout: 30_000 })
     expect(await heading.boundingBox()).toEqual(before)
   })
 }
@@ -330,7 +338,7 @@ for (const theme of THEMES) {
     await seedRaider(context)
     await preferTheme(page, theme)
     await page.goto('/raids')
-    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await expect(novaSentence(page)).toBeVisible()
     const release = await holdActions(page)
 
     await page.getByRole('button', { name: "Don't suggest Orbit" }).click()
@@ -351,7 +359,7 @@ for (const theme of THEMES) {
     await seedRaider(context)
     await preferTheme(page, theme)
     await page.goto('/raids')
-    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await expect(novaSentence(page)).toBeVisible()
     await client.db('creator-coach-e2e').collection('sessions').deleteMany({})
 
     await page.getByRole('button', { name: "Don't suggest Orbit" }).click()
@@ -370,7 +378,7 @@ for (const theme of THEMES) {
     await preferTheme(page, theme)
 
     await page.goto('/raids')
-    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await expect(novaSentence(page)).toBeVisible()
     await expectNoAxeViolations(page, theme)
 
     await raidButton(page, 'Nova').click()
