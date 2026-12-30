@@ -279,7 +279,7 @@ for (const theme of THEMES) {
 
     await expect(page.getByRole('main').getByRole('status')).toHaveText('Asking Twitch…')
     const before = await heading.boundingBox()
-    // The library's placeholder shimmers in ::after, which reduced motion hides.
+    // The library's sheen is drawn in ::after, which reduced motion hides.
     const shimmer = await page
       .locator('main [aria-hidden] .bg-muted')
       .first()

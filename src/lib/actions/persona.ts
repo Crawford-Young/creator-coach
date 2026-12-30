@@ -10,10 +10,9 @@ import { personaInputSchema } from '@/lib/persona/schema'
 
 const DUPLICATE_KEY = 11000
 const CHANGED_MESSAGE =
-  'Your profile was changed in another tab or device. Reload to see it, then make your change again.'
-// Set-up is closed once there is a profile, so a reload leads to the dashboard.
-const ALREADY_SET_UP_MESSAGE =
-  'Your profile was already saved in another tab or device. Reload to see it, then change it in Settings.'
+  'Your profile was changed after this page was opened. Reload to see it, then make your change again.'
+// For the set-up form: once there is a profile, only Settings can change it.
+const ALREADY_SET_UP_MESSAGE = 'Your profile is already saved. To change it, open Settings.'
 const versionSchema = z.date().nullable()
 
 // Returned, not thrown: production hides the message of a thrown error.

@@ -50,7 +50,8 @@ export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): bo
 
 /**
  * The day axis of one platform. Each has its own, because one platform's
- * nightly reading can be in while another's is still missing.
+ * nightly reading can be in while another's is still missing. A platform with no
+ * readings yet follows the others, so it adds no empty day to a shared chart.
  */
 export function platformDayKeys(
   range: RangePreset,
@@ -60,7 +61,12 @@ export function platformDayKeys(
 ): string[] {
   const own = series.filter((point) => point.platform === platform)
   const presentDays = series.map((point) => point.day)
-  return rangeDayKeys(range, now, presentDays, rangeEndsYesterday(own, now))
+  return rangeDayKeys(
+    range,
+    now,
+    presentDays,
+    rangeEndsYesterday(own.length > 0 ? own : series, now),
+  )
 }
 
 /** A cumulative running total: endpoints and the growth between them. */

@@ -96,6 +96,27 @@ describe('DashboardOverview', () => {
     expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 3', 'Aug 9'])
   })
 
+  // YouTube was linked today and has nothing yet; Twitch's last reading is Aug 9.
+  it('adds no empty day to a shared chart for a platform without readings', () => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={Array.from({ length: 8 }, (_, index) => ({
+          day: `2026-08-${String(2 + index).padStart(2, '0')}`,
+          platform: 'twitch' as const,
+          metrics: { followers: 100 + index },
+        }))}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    const followers = screen.getByRole('table', { name: /followers & subscribers/i })
+    const days = within(followers).getAllByRole('rowheader')
+    expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 2', 'Aug 9'])
+  })
+
   it('surfaces the reauth banner above the cards', () => {
     render(
       <DashboardOverview

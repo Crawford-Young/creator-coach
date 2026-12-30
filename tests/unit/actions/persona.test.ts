@@ -47,12 +47,11 @@ const validProfile = {
 const CHANGED = {
   ok: false,
   message:
-    'Your profile was changed in another tab or device. Reload to see it, then make your change again.',
+    'Your profile was changed after this page was opened. Reload to see it, then make your change again.',
 }
 const ALREADY_SET_UP = {
   ok: false,
-  message:
-    'Your profile was already saved in another tab or device. Reload to see it, then change it in Settings.',
+  message: 'Your profile is already saved. To change it, open Settings.',
 }
 
 function withStatement(statement: string): typeof validProfile {

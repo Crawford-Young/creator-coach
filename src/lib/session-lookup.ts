@@ -30,7 +30,7 @@ export async function partOfLookup<T>(call: () => T | PromiseLike<T>): Promise<T
 
 /**
  * Auth.js swallows an adapter's failure and answers null, as it does when there
- * is no session. This throws for the first, so that null means signed out.
+ * is no session. This throws for the first, so an outage never reads as signed out.
  */
 export async function lookUpSession<T>(read: () => Promise<T>): Promise<T> {
   const lookup = { hasFailed: false }

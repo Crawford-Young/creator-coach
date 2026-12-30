@@ -49,7 +49,9 @@ test('an older tab never overwrites what a newer one saved', async ({ page, cont
 
   await older.getByLabel('Rest needs').fill('typed in the older tab')
   await older.getByRole('button', { name: 'Save profile' }).click()
-  await expect(older.getByText('Your profile was changed in another tab or device.')).toBeVisible()
+  await expect(
+    older.getByText('Your profile was changed after this page was opened.'),
+  ).toBeVisible()
   await expect(older.getByLabel('Rest needs')).toHaveValue('typed in the older tab')
 
   await page.reload()
