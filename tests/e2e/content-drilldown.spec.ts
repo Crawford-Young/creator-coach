@@ -194,6 +194,26 @@ test('an item last measured before the range points to a longer one', async ({ p
   ).toHaveCount(1)
 })
 
+test('the way back from an item keeps the list’s filters and sort', async ({ page, context }) => {
+  await seedCreatorLibrary(context)
+  const list = 'platform=youtube&sort=views&dir=asc'
+  await page.goto(`/content?${list}`)
+
+  await page.getByRole('link', { name: 'Patch notes video' }).click()
+  await expect(page).toHaveURL(new RegExp(`/content/[0-9a-f]{24}\\?${list}$`))
+  await page
+    .getByRole('navigation', { name: 'Date range' })
+    .getByRole('link', { name: '7 days' })
+    .click()
+  await expect(page).toHaveURL(new RegExp(`${list}&range=7d$`))
+  // A reload keeps the way back.
+  await page.reload()
+
+  await page.getByRole('link', { name: 'Back to content' }).click()
+  await expect(page).toHaveURL(`${BASE_URL}/content?${list}`)
+  await expect(page.getByRole('link', { name: 'Ranked grind VOD' })).toHaveCount(0)
+})
+
 test('a Twitch item charts views only', async ({ page, context }) => {
   await seedCreatorLibrary(context)
   await page.goto(await itemHref(page, 'Ranked grind VOD'))

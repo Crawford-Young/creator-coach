@@ -45,6 +45,23 @@ describe('ItemDetail — header', () => {
     )
   })
 
+  it('returns to the list as it was filtered and sorted, without the item’s range', () => {
+    render(
+      <ItemDetail
+        item={YOUTUBE_ITEM}
+        series={[]}
+        range="7d"
+        params={new URLSearchParams('platform=youtube&sort=views&dir=asc&range=7d')}
+        now={ITEM_NOW}
+      />,
+    )
+
+    expect(screen.getByRole('link', { name: 'Back to content' })).toHaveAttribute(
+      'href',
+      '/content?platform=youtube&sort=views&dir=asc',
+    )
+  })
+
   it('renders the thumbnail as a decorative image, filling a Twitch size template', () => {
     render(<ItemDetail item={TWITCH_ITEM} series={[]} range="30d" now={ITEM_NOW} />)
 
