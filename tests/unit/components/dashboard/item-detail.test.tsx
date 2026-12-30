@@ -187,18 +187,31 @@ describe('ItemDetail — metrics', () => {
     expect(within(chartTable('Views')).getByRole('cell', { name: '5,000' })).toBeInTheDocument()
   })
 
-  it('says there is no metric history yet when the range holds no readings', () => {
-    render(<ItemDetail item={YOUTUBE_ITEM} series={[]} range="30d" now={ITEM_NOW} />)
+  // A bounded range with nothing in it says nothing about older readings.
+  it.each(['7d', '30d', '90d'] as const)(
+    'says the %s range holds no readings and that a longer one may',
+    (range) => {
+      render(<ItemDetail item={YOUTUBE_ITEM} series={[]} range={range} now={ITEM_NOW} />)
+
+      expect(screen.getByText('No readings in this range')).toBeInTheDocument()
+      expect(screen.getByText('A longer range may have some.')).toBeInTheDocument()
+      expect(screen.queryByText('No metric history yet')).not.toBeInTheDocument()
+      expect(screen.queryByRole('table')).not.toBeInTheDocument()
+      // The picker stays, so a wider range is one click away.
+      expect(screen.getByRole('navigation', { name: 'Date range' })).toBeInTheDocument()
+    },
+  )
+
+  it('says there is no metric history yet when all time holds no readings', () => {
+    render(<ItemDetail item={YOUTUBE_ITEM} series={[]} range="all" now={ITEM_NOW} />)
 
     expect(screen.getByText('No metric history yet')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Nothing was recorded for this item in the selected range. Each nightly sync adds a reading.',
+        'Nothing has been recorded for this item yet. Each nightly sync adds a reading.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    // The picker stays, so a wider range is one click away.
-    expect(screen.getByRole('navigation', { name: 'Date range' })).toBeInTheDocument()
   })
 
   // TikTok and Instagram have no series token (P-18) and no connector; an item
@@ -213,7 +226,7 @@ describe('ItemDetail — metrics', () => {
       />,
     )
 
-    expect(screen.getByText('No metric history yet')).toBeInTheDocument()
+    expect(screen.getByText('No readings in this range')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })

@@ -197,8 +197,12 @@ export function ItemDetail({
         ) : (
           <EmptyPanel
             icon={<CalendarClock />}
-            message="No metric history yet"
-            description="Nothing was recorded for this item in the selected range. Each nightly sync adds a reading."
+            message={range === 'all' ? 'No metric history yet' : 'No readings in this range'}
+            description={
+              range === 'all'
+                ? 'Nothing has been recorded for this item yet. Each nightly sync adds a reading.'
+                : 'A longer range may have some.'
+            }
           />
         )}
       </section>
