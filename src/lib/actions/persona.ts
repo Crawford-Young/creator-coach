@@ -1,5 +1,6 @@
 'use server'
 
+import { isDeepStrictEqual } from 'node:util'
 import { MongoServerError } from 'mongodb'
 import { z } from 'zod'
 import { collections } from '@/db'
@@ -10,6 +11,9 @@ import { personaInputSchema } from '@/lib/persona/schema'
 const DUPLICATE_KEY = 11000
 const CHANGED_MESSAGE =
   'Your profile was changed in another tab or device. Reload to see it, then make your change again.'
+// Set-up is closed once there is a profile, so a reload leads to the dashboard.
+const ALREADY_SET_UP_MESSAGE =
+  'Your profile was already saved in another tab or device. Reload to see it, then change it in Settings.'
 const versionSchema = z.date().nullable()
 
 // Returned, not thrown: production hides the message of a thrown error.
@@ -69,7 +73,13 @@ export async function savePersonaProfile(
       throw error
     })
   if (!written || written.matchedCount + written.upsertedCount === 0) {
-    return { ok: false, message: CHANGED_MESSAGE }
+    // The answer to a save can get lost on its way; the same save sent again is
+    // not a change made elsewhere.
+    const stored = await collections().personaProfiles.findOne({ creatorId: creator.id })
+    if (stored && isDeepStrictEqual(stored.data, parsed)) {
+      return { ok: true, updatedAt: stored.updatedAt }
+    }
+    return { ok: false, message: version === null ? ALREADY_SET_UP_MESSAGE : CHANGED_MESSAGE }
   }
   return { ok: true, updatedAt: now }
 }

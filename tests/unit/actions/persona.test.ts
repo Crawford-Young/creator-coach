@@ -49,6 +49,11 @@ const CHANGED = {
   message:
     'Your profile was changed in another tab or device. Reload to see it, then make your change again.',
 }
+const ALREADY_SET_UP = {
+  ok: false,
+  message:
+    'Your profile was already saved in another tab or device. Reload to see it, then change it in Settings.',
+}
 
 function withStatement(statement: string): typeof validProfile {
   return { ...validProfile, philosophy: { ...validProfile.philosophy, statement } }
@@ -137,6 +142,23 @@ describe('savePersonaProfile', () => {
     await expect(collections().personaProfiles.findOne({ creatorId })).resolves.toEqual(stored)
   })
 
+  it.each([
+    ['a first save', null],
+    ['a later one', validProfile],
+  ])('accepts %s sent again after its answer was lost', async (_label, before) => {
+    const creatorId = randomUUID()
+    mockRequireCreator.mockResolvedValue({ id: creatorId, userId: USER_ID })
+    const openedAt = before && (await save(before, null))
+    const profile = withStatement('sent twice')
+    const savedAt = await save(profile, openedAt)
+
+    await expect(savePersonaProfile(profile, USER_ID, openedAt)).resolves.toEqual({
+      ok: true,
+      updatedAt: savedAt,
+    })
+    await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(1)
+  })
+
   it('refuses a first save where a profile already exists, and changes nothing', async () => {
     const creatorId = randomUUID()
     mockRequireCreator.mockResolvedValue({ id: creatorId, userId: USER_ID })
@@ -145,7 +167,7 @@ describe('savePersonaProfile', () => {
 
     await expect(
       savePersonaProfile(withStatement('from a left-open wizard'), USER_ID, null),
-    ).resolves.toEqual(CHANGED)
+    ).resolves.toEqual(ALREADY_SET_UP)
 
     await expect(collections().personaProfiles.findOne({ creatorId })).resolves.toEqual(stored)
     await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(1)
