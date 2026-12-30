@@ -16,8 +16,8 @@ updates:
       # code use APIs that the runtime floor doesn't have.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
-      # @auth/mongodb-adapter doesn't declare mongodb 8 yet, and 8 needs a newer
-      # Node than engines.node. Drop this when the adapter declares it.
+      # @auth/mongodb-adapter doesn't declare mongodb 8 yet, and 8 needs Node
+      # 22.24. Drop this when the adapter declares it and engines.node allows it.
       - dependency-name: mongodb
         update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
