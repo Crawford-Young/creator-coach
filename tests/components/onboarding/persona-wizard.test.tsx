@@ -25,8 +25,8 @@ function stubMachineTimezone(timeZone: string): void {
 
 const USER = 'user-1'
 
-const push = vi.fn()
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
+const replace = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 
 vi.mock('@/lib/ui', async () => {
   const actual = await vi.importActual<typeof import('@/lib/ui')>('@/lib/ui')
@@ -49,7 +49,7 @@ afterEach(() => {
 
 beforeEach(() => {
   sessionStorage.clear()
-  push.mockClear()
+  replace.mockClear()
   savePersonaProfileMock.mockClear()
   savePersonaProfileMock.mockResolvedValue({ ok: true })
   toastSuccess.mockClear()
@@ -217,7 +217,7 @@ describe('PersonaWizard', () => {
       USER,
     )
     expect(toastSuccess).toHaveBeenCalledWith('Persona profile saved')
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
   })
 
   it('suggests the timezone on its own chapter and keeps one that was picked', async () => {
@@ -312,7 +312,7 @@ describe('PersonaWizard', () => {
     expect(freed).toHaveFocus()
     expect(toastError).toHaveBeenCalledWith('Could not save your persona profile')
     expect(toastSuccess).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
   })
 })
 
@@ -461,7 +461,7 @@ describe('PersonaWizard draft', () => {
     await completeRhythm(user)
     await user.click(save())
 
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
   })
 
   it('drops the draft once the save succeeds, and not before', async () => {
@@ -495,7 +495,7 @@ describe('PersonaWizard draft', () => {
 
     expect(toastError).toHaveBeenCalledExactlyOnceWith('A different account')
     expect(toastSuccess).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
     expect(save()).toHaveAttribute('aria-disabled', 'false')
     expect(sessionStorage).toHaveLength(1)
   })

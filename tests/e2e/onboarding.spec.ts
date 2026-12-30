@@ -132,6 +132,8 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   const creatorId = await seedCreator(userId)
   await authenticate(context, sessionToken)
 
+  // A page to go back to, so Back after the save has somewhere to land.
+  await page.goto('/privacy')
   await page.goto('/onboarding')
 
   // Chapter 1: Identity and draw
@@ -166,6 +168,10 @@ test('full wizard walk persists a persona profile and re-gates onboarding', asyn
   const savedProfile = await findPersonaProfile(creatorId)
   expect(savedProfile).not.toBeNull()
   expect(savedProfile?.creatorId).toBe(creatorId)
+
+  // The finished wizard has left history: Back skips over it.
+  await page.goBack()
+  await expect(page).toHaveURL(`${BASE_URL}/privacy`)
 
   await page.goto('/onboarding')
   await expect(page).toHaveURL(`${BASE_URL}/`)
