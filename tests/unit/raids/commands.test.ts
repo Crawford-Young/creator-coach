@@ -473,7 +473,7 @@ describe('suggestChannelAgainFor', () => {
     expect(await excluded(otherId)).toEqual([TARGET])
   })
 
-  it('removes an older row that stands under another _id, beside the new one or alone', async () => {
+  it('removes an older row that stands under another _id', async () => {
     const creatorId = randomUUID()
     const older = { _id: new ObjectId() as unknown as string, creatorId, broadcasterId: '998' }
     await collections().raidExclusions.insertOne({ ...older, createdAt: new Date() })

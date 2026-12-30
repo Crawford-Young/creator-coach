@@ -1032,6 +1032,21 @@ describe('RaidsView undo', () => {
     )
   })
 
+  it('is offered for a newer removal after an older one failed', async () => {
+    const [first, second] = [deferred<RaidActionResult>(), deferred<RaidActionResult>()]
+    dontSuggest.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    await renderView()
+    await userEvent.click(button("Don't suggest Nova"))
+    await userEvent.click(button("Don't suggest Orbit"))
+
+    await act(async () => first.resolve({ ok: false, code: 'failed' }))
+    await act(async () => second.resolve(OK))
+
+    expect(status()).toHaveTextContent('Orbit will not be suggested again.')
+    expect(button(UNDO_ORBIT)).toBeInTheDocument()
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+
   it('does not talk over a newer message, or move focus, when it answers late', async () => {
     const answer = deferred<RaidActionResult>()
     suggestAgain.mockReturnValue(answer.promise)
@@ -1060,7 +1075,11 @@ describe('RaidsView undo', () => {
     expect(names()).toEqual(['Pixel'])
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       `Orbit could not be put back. ${RAID_ERROR_MESSAGE.failed}`,
-      { action: { label: 'Undo', onClick: expect.any(Function) } },
+      {
+        action: { label: 'Undo', onClick: expect.any(Function) },
+        duration: Infinity,
+        closeButton: true,
+      },
     )
   })
 

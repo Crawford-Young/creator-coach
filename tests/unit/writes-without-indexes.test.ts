@@ -8,7 +8,7 @@ import { checkRaidSubscriptions } from '@/lib/eventsub/subscriptions'
 import { runDailyIngest } from '@/lib/ingest/run-daily'
 import { logger } from '@/lib/logger'
 import { provisionCreator } from '@/lib/provision'
-import { excludeChannelFor } from '@/lib/raids/commands'
+import { excludeChannelFor, suggestChannelAgainFor } from '@/lib/raids/commands'
 import { reportError } from '@/lib/report-error'
 import { requireCreator } from '@/lib/tenant'
 import { Browser, fakeTwitch } from '../helpers/fake-twitch'
@@ -136,6 +136,18 @@ describe('without the indexes', () => {
     expect(await raidExclusions.find().toArray()).toMatchObject([
       { _id: `${CREATOR_ID}:501`, creatorId: CREATOR_ID, broadcasterId: '501' },
     ])
+  })
+
+  it('leaves no older row behind when "don\'t suggest" is undone', async () => {
+    const { raidExclusions } = collections()
+    const older = { _id: new ObjectId() as unknown as string, creatorId: CREATOR_ID }
+    await raidExclusions.insertOne({ ...older, broadcasterId: '501', createdAt: new Date() })
+    await excludeChannelFor(CREATOR_ID, '501')
+    await excludeChannelFor(CREATOR_ID, '502')
+
+    await suggestChannelAgainFor(CREATOR_ID, '501')
+
+    expect(await raidExclusions.find().toArray()).toMatchObject([{ broadcasterId: '502' }])
   })
 
   it('checks the raid subscriptions, and shows their rows, when no account can be synced', async () => {

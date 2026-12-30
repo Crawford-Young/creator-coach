@@ -204,6 +204,11 @@ export function RaidsView({
     setMessage(next)
   }
 
+  /** Whether nothing newer was said. A Refresh leaves no message, so none to talk over. */
+  function isLatest(progress: Message): boolean {
+    return latestMessage.current === progress || latestMessage.current === null
+  }
+
   // Whatever takes Undo away, focus must not fall back to the document.
   const undoRef = useCallback((button: HTMLButtonElement) => {
     undoButton.current = button
@@ -287,9 +292,8 @@ export function RaidsView({
     }
     unhide(broadcasterId)
     const text = `${name} is back on the list. ${failureText(result)}`
-    // This answer is older than a message that offers Undo, so that one stays.
-    if (latestMessage.current?.undo) toast.error(text)
-    else say({ isError: true, text, needsSignIn: needsSignIn(result) })
+    if (isLatest(progress)) say({ isError: true, text, needsSignIn: needsSignIn(result) })
+    else toast.error(text)
   }
 
   function unhide(broadcasterId: string): void {
@@ -313,11 +317,15 @@ export function RaidsView({
         needsSignIn: needsSignIn(result),
         undo,
       }
-      const current = latestMessage.current
-      // A Refresh leaves no message, so there is none to talk over.
-      if (current === progress || current === null) say(failed)
-      // The channel is still hidden, and nothing else on the page can bring it back.
-      else toast.error(failed.text, { action: { label: 'Undo', onClick: () => handleUndo(undo) } })
+      if (isLatest(progress)) say(failed)
+      else {
+        toast.error(failed.text, {
+          action: { label: 'Undo', onClick: () => handleUndo(undo) },
+          // Nothing else on the page can bring the channel back, so it waits to be read.
+          duration: Infinity,
+          closeButton: true,
+        })
+      }
       return
     }
 
