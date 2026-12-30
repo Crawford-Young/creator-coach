@@ -759,6 +759,21 @@ describe('RaidsView with the server out of reach', () => {
     expect(screen.getByRole('status')).toHaveTextContent(UNSURE)
     expect(screen.getByRole('status')).not.toHaveTextContent(NOT_REFRESHED)
   })
+
+  it('keeps the warning about an unanswered raid when an earlier Refresh fails late', async () => {
+    const reachable = deferred<boolean>()
+    isServerReachable.mockReturnValue(reachable.promise)
+    startRaid.mockRejectedValue(new Error('offline'))
+    await renderView()
+    await userEvent.click(button('Refresh'))
+    await confirmRaid('Nova')
+    expect(screen.getByRole('status')).toHaveTextContent(UNSURE)
+
+    await act(async () => reachable.resolve(false))
+
+    expect(screen.getByRole('status')).toHaveTextContent(UNSURE)
+    expect(screen.getByRole('status')).not.toHaveTextContent(NOT_REFRESHED)
+  })
 })
 
 describe("RaidsView don't suggest", () => {

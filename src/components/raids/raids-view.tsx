@@ -259,7 +259,10 @@ export function RaidsView({
           isBlocked={isRefreshing}
           onClick={() => {
             setMessage(null)
-            refresh(() => setMessage({ isError: true, text: NOT_REFRESHED_MESSAGE }))
+            // Anything said since is newer than this Refresh, so it stays.
+            refresh(() =>
+              setMessage((current) => current ?? { isError: true, text: NOT_REFRESHED_MESSAGE }),
+            )
           }}
         >
           <RefreshCw size={ICON_SIZE} aria-hidden />
