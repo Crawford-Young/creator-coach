@@ -48,6 +48,7 @@ describe('Collab surface accessibility', () => {
     ['an empty list', view(readyCollab({ picks: [] }))],
     ['a failed Twitch read', view({ status: 'unavailable' })],
     ['a refused sign-in', view({ status: 'reauth' })],
+    ['unread profile hours', view(readyCollab({ ownHours: { status: 'profile_unreadable' } }))],
     ['the loading state', <CollabSkeleton key="skeleton" />],
   ])('raises no violations for %s', async (_case, children) => {
     expect(await violationIds(await renderInShell(children))).toEqual([])

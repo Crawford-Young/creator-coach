@@ -404,6 +404,14 @@ describe('your own hours', () => {
     expect(reportError).toHaveBeenCalledOnce()
   })
 
+  it('are said to be unread from your profile, not missing, when Claude fails', async () => {
+    await seedPersona('Europe/London', null)
+    askClaude.mockRejectedValue(new Error('no answer'))
+    const finder = await loadReady()
+    expect(finder.ownHours).toEqual({ status: 'profile_unreadable' })
+    expect(finder.picks[0]?.schedule).toEqual({ status: 'posted' })
+  })
+
   it('are unreadable, not missing, when Twitch fails', async () => {
     await seedPersona('Europe/London', evening)
     helix.on('GET /schedule', () => ({ status: 500, body: {} }))

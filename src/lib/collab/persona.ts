@@ -11,8 +11,12 @@ const HOURS_MAX_TOKENS = 2048
 const HOURS_TIMEOUT_MS = 10_000
 const MAX_SCHEDULE_TEXT = 1000
 const HOURS_TASK = 'weekly hours'
-/** How long a failed call is not tried again, so Refresh does not wait for it each time. */
-const RETRY_AFTER_MS = 10 * 60_000
+/**
+ * How soon a failed call may be tried again. Each try is paid for and can hold
+ * the page for HOURS_TIMEOUT_MS, so Refresh must not repeat it every time; any
+ * longer and the page stays without your hours well after Claude is back.
+ */
+const RETRY_AFTER_MS = 60_000
 const MAX_REMEMBERED_FAILURES = 100
 const DAY_END = '24:00'
 const MIDNIGHT = '00:00'
@@ -81,17 +85,20 @@ async function askForHours(
   return slots.map((slot) => (slot.end === DAY_END ? { ...slot, end: MIDNIGHT } : slot))
 }
 
+/** There may be hours in the text, but the call to read them failed for now. */
+type HoursUnreadable = 'unreadable'
+
 /**
  * Your weekly hours from the persona's free text, or null when they can't be
  * told from it. The answer is stored on the persona until the text or the time
- * zone changes, "no hours" included; a failed call is not, and is tried again
- * after ten minutes, or at once when either changes. Never rejects for a Claude
+ * zone changes, "no hours" included; a failed call is not, answers 'unreadable',
+ * and is tried again after a minute, or at once when either changes. Never rejects for a Claude
  * failure, or when the answer can't be stored.
  */
 export async function readPersonaHours(
   creatorId: string,
   { profile, scheduleSlots }: CollabPersona,
-): Promise<readonly WeeklySlot[] | null> {
+): Promise<readonly WeeklySlot[] | HoursUnreadable | null> {
   const { weeklySchedule, timezone } = profile.constraints
   const timeZone = resolveTimeZone(timezone)
   if (weeklySchedule.trim() === '' || timeZone === null) return null
@@ -102,7 +109,7 @@ export async function readPersonaHours(
   if (apiKey === undefined) return null
   const sentText = truncate(weeklySchedule, MAX_SCHEDULE_TEXT)
   const failureKey = JSON.stringify([creatorId, timeZone, sentText])
-  if (Date.now() < (failedAt.get(failureKey) ?? -Infinity) + RETRY_AFTER_MS) return null
+  if (Date.now() < (failedAt.get(failureKey) ?? -Infinity) + RETRY_AFTER_MS) return 'unreadable'
   failedAt.delete(failureKey)
 
   let slots: readonly WeeklySlot[]
@@ -111,7 +118,7 @@ export async function readPersonaHours(
   } catch (error) {
     rememberFailure(failureKey)
     reportError(error)
-    return null
+    return 'unreadable'
   }
 
   try {

@@ -18,7 +18,7 @@ const NOVA_DRAFT = 'Hey Nova, squad night with us?'
 const PLAIN_NOVA = /^Hi Nova! We both stream Hades II/
 
 // The first digit of the seeded Twitch id: see helpers/stub-upstreams.mjs.
-const SCENARIO = { live: '1', claudeFails: '4', noSchedule: '5' } as const
+const SCENARIO = { live: '1', claudeFails: '4', noSchedule: '5', hoursFail: '7' } as const
 
 const client = new MongoClient('mongodb://127.0.0.1:27097')
 let accounts = 0
@@ -37,6 +37,15 @@ async function seedCollab(
   const { sessionToken, userId } = await seedSession()
   const creatorId = await seedCreator(userId)
   await seedPersona(creatorId)
+  if (scenario === 'hoursFail') {
+    await client
+      .db(DB_NAME)
+      .collection('personaProfiles')
+      .updateOne(
+        { creatorId },
+        { $set: { 'data.constraints.weeklySchedule': 'e2e: hours cannot be read' } },
+      )
+  }
   accounts += 1
   const externalId = `${SCENARIO[scenario]}${Date.now()}${accounts}`
   const db = client.db(DB_NAME)
@@ -153,6 +162,21 @@ test('reads your hours from your profile when you have no Twitch schedule', asyn
   await expect(page.getByText(/^Your hours come from your profile: /)).toBeVisible()
   await expect(row(page, 'Nova')).toContainText('Both live')
 })
+
+for (const theme of THEMES) {
+  test(`says your profile hours could not be read just now, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedCollab(context, { scenario: 'hoursFail' })
+    await preferTheme(page, theme)
+    await page.goto(COLLAB_URL)
+
+    await expect(page.getByText(/^Your hours could not be read from your profile/)).toBeVisible()
+    await expect(page.getByText('Add a Twitch schedule to see overlap.')).toHaveCount(0)
+    await expectNoAxeViolations(page, theme)
+  })
+}
 
 test('copies the draft to the clipboard and says so', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
