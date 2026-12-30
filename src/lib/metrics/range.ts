@@ -81,7 +81,8 @@ export function rangeStart(range: RangePreset, now: Date): Date | null {
   return new Date(utcMidnight(now) - (RANGE_DAYS[range] + 1) * MS_PER_DAY)
 }
 
-function toDayKey(epochMs: number): string {
+/** The UTC day, as snapshots' days are keyed. */
+export function toDayKey(epochMs: number): string {
   return new Date(epochMs).toISOString().slice(0, DAY_KEY_LENGTH)
 }
 

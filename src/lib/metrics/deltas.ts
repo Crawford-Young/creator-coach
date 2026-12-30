@@ -1,6 +1,6 @@
 import type { Platform } from '@/db'
 import type { DayMetrics } from '@/lib/metrics/query'
-import { MS_PER_DAY } from '@/lib/metrics/range'
+import { MS_PER_DAY, toDayKey } from '@/lib/metrics/range'
 
 export type MetricKind = 'point' | 'daily'
 
@@ -33,10 +33,6 @@ export type MetricKey = keyof typeof METRIC_KINDS
 // case the literal-keyed type above must NOT accept.
 const KIND_BY_KEY: Readonly<Partial<Record<string, MetricKind>>> = METRIC_KINDS
 
-function utcDayKey(epochMs: number): string {
-  return new Date(epochMs).toISOString().slice(0, 'YYYY-MM-DD'.length)
-}
-
 /**
  * True while a bounded range should end yesterday: yesterday has a running
  * total and today has none yet, as before the nightly reading. With neither,
@@ -49,7 +45,7 @@ export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): bo
         point.day === day &&
         Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point'),
     )
-  return !measured(utcDayKey(now.getTime())) && measured(utcDayKey(now.getTime() - MS_PER_DAY))
+  return !measured(toDayKey(now.getTime())) && measured(toDayKey(now.getTime() - MS_PER_DAY))
 }
 
 /** A cumulative running total: endpoints and the growth between them. */
