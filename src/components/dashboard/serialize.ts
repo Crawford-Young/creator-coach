@@ -42,6 +42,15 @@ export interface OverviewChart {
   readonly series: readonly TrendSeries[]
 }
 
+/** The days a platform is shown over. */
+export interface DayAxis {
+  readonly days: readonly string[]
+  /** The day a bounded range is compared with; no per-day amount of it counts. */
+  readonly baselineDay?: string
+}
+
+type AxisOf = (platform: Platform) => DayAxis
+
 interface MetricSpec {
   /**
    * Only a key `METRIC_KINDS` classifies. An unclassified key yields no delta
@@ -110,21 +119,16 @@ function isCardPlatform(platform: Platform): platform is CardPlatform {
 }
 
 /** A per-day amount is not drawn on the day the range is compared with. */
-function daysFor(
-  metric: MetricKey,
-  rangeDays: readonly string[],
-  baselineDay: string | undefined,
-): readonly string[] {
-  if (METRIC_KINDS[metric] !== 'daily') return rangeDays
-  return rangeDays.filter((day) => day !== baselineDay)
+function daysFor(metric: MetricKey, { days, baselineDay }: DayAxis): readonly string[] {
+  if (METRIC_KINDS[metric] !== 'daily') return days
+  return days.filter((day) => day !== baselineDay)
 }
 
 function toMetricViews(
   platform: CardPlatform,
   deltas: Readonly<Record<string, MetricDelta>>,
   series: readonly DayMetrics[],
-  rangeDays: readonly string[],
-  baselineDay: string | undefined,
+  axis: DayAxis,
 ): MetricView[] {
   // The annotation is load-bearing: without it TS widens the callback's return
   // to a union of two ARRAY types and `flatMap` then demands both match the
@@ -139,7 +143,7 @@ function toMetricViews(
     const base = {
       key: spec.key,
       label: spec.label,
-      points: toChartPoints(series, platform, spec.key, daysFor(spec.key, rangeDays, baselineDay)),
+      points: toChartPoints(series, platform, spec.key, daysFor(spec.key, axis)),
     }
     // The delta's own `kind` decides how to read it — no second lookup in
     // METRIC_KINDS, and a future variant is a compile error here.
@@ -165,22 +169,20 @@ function toMetricViews(
 export function toPlatformCards(
   accounts: readonly PlatformAccountSummary[],
   series: readonly DayMetrics[],
-  rangeDays: readonly string[],
+  axisOf: AxisOf,
   liveByPlatform: Partial<Record<Platform, LiveStatus>>,
-  baselineDay?: string,
 ): PlatformCardData[] {
-  // One pass over the series for every card, rather than one per platform.
-  const deltas = computeDeltas(series, baselineDay)
-
   return accounts.flatMap((account) => {
     if (!isCardPlatform(account.platform)) return []
     const platform = account.platform
+    const axis = axisOf(platform)
+    const deltas = computeDeltas(series, axis.baselineDay)[platform] ?? {}
     return [
       {
         platform,
         title: PLATFORM_LABEL[platform],
         handle: account.handle,
-        metrics: toMetricViews(platform, deltas[platform] ?? {}, series, rangeDays, baselineDay),
+        metrics: toMetricViews(platform, deltas, series, axis),
         live: liveByPlatform[platform] ?? null,
       },
     ]
@@ -195,8 +197,7 @@ export function toPlatformCards(
 export function toOverviewCharts(
   series: readonly DayMetrics[],
   platforms: readonly Platform[],
-  rangeDays: readonly string[],
-  baselineDay?: string,
+  axisOf: AxisOf,
 ): OverviewChart[] {
   return CHART_SPECS.flatMap((spec) => {
     const trendSeries: TrendSeries[] = spec.series
@@ -208,7 +209,7 @@ export function toOverviewCharts(
           series,
           entry.platform,
           entry.metric,
-          daysFor(entry.metric, rangeDays, baselineDay),
+          daysFor(entry.metric, axisOf(entry.platform)),
         ),
       }))
 

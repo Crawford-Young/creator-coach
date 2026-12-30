@@ -1,6 +1,6 @@
 import type { Platform } from '@/db'
 import type { DayMetrics } from '@/lib/metrics/query'
-import { MS_PER_DAY, toDayKey } from '@/lib/metrics/range'
+import { MS_PER_DAY, rangeDayKeys, toDayKey, type RangePreset } from '@/lib/metrics/range'
 
 export type MetricKind = 'point' | 'daily'
 
@@ -46,6 +46,21 @@ export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): bo
         Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point'),
     )
   return !measured(toDayKey(now.getTime())) && measured(toDayKey(now.getTime() - MS_PER_DAY))
+}
+
+/**
+ * The day axis of one platform. Each has its own, because one platform's
+ * nightly reading can be in while another's is still missing.
+ */
+export function platformDayKeys(
+  range: RangePreset,
+  now: Date,
+  series: readonly DayMetrics[],
+  platform: Platform,
+): string[] {
+  const own = series.filter((point) => point.platform === platform)
+  const presentDays = series.map((point) => point.day)
+  return rangeDayKeys(range, now, presentDays, rangeEndsYesterday(own, now))
 }
 
 /** A cumulative running total: endpoints and the growth between them. */

@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import type { Collection, Document } from 'mongodb'
 import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
-import { rangeEndsYesterday } from '@/lib/metrics/deltas'
-import { MS_PER_DAY, rangeDayKeys, rangeStart, type RangePreset } from '@/lib/metrics/range'
+import { platformDayKeys } from '@/lib/metrics/deltas'
+import { MS_PER_DAY, rangeStart, type RangePreset } from '@/lib/metrics/range'
 import { PLATFORMS } from '@/lib/vocab'
 
 export interface DayMetrics {
@@ -144,11 +144,14 @@ async function aggregateDaySeries(
   return z.array(dayMetricsSchema).parse(rows)
 }
 
-/** Drops the rows before the range's first day; see `rangeStart`. */
+/** Drops the rows before their platform's first day; see `rangeStart`. */
 function withinRange(rows: DayMetrics[], range: RangePreset, now: Date): DayMetrics[] {
   if (range === 'all') return rows
-  const [firstDay] = rangeDayKeys(range, now, [], rangeEndsYesterday(rows, now))
-  return rows.filter((row) => row.day >= firstDay)
+  const platforms = new Set(rows.map((row) => row.platform))
+  const firstDay = Object.fromEntries(
+    [...platforms].map((platform) => [platform, platformDayKeys(range, now, rows, platform)[0]]),
+  )
+  return rows.filter((row) => row.day >= firstDay[row.platform])
 }
 
 export async function queryChannelSeries(

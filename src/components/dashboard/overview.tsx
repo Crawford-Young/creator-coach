@@ -6,9 +6,9 @@ import { PlatformCard } from '@/components/dashboard/platform-card'
 import { RangePicker } from '@/components/dashboard/range-picker'
 import { ReauthBanner } from '@/components/dashboard/reauth-banner'
 import { ConnectYouTubeCard } from '@/components/dashboard/youtube-link'
-import { toOverviewCharts, toPlatformCards } from '@/components/dashboard/serialize'
-import { rangeEndsYesterday } from '@/lib/metrics/deltas'
-import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
+import { toOverviewCharts, toPlatformCards, type DayAxis } from '@/components/dashboard/serialize'
+import { platformDayKeys } from '@/lib/metrics/deltas'
+import type { RangePreset } from '@/lib/metrics/range'
 import type { DayMetrics } from '@/lib/metrics/query'
 import type { LiveStatus } from '@/lib/metrics/live'
 import type { PlatformAccountSummary } from '@/lib/platform-accounts'
@@ -66,17 +66,14 @@ export interface DashboardOverviewProps {
  */
 export function DashboardOverview(props: DashboardOverviewProps): React.JSX.Element {
   const now = new Date(props.now)
-  const rangeDays = rangeDayKeys(
-    props.range,
-    now,
-    props.series.map((point) => point.day),
-    rangeEndsYesterday(props.series, now),
-  )
-  // All time has no earlier day to compare with: every day of it is summed.
-  const baselineDay = props.range === 'all' ? undefined : rangeDays[0]
+  const axisOf = (platform: Platform): DayAxis => {
+    const days = platformDayKeys(props.range, now, props.series, platform)
+    // All time has no earlier day to compare with: every day of it is summed.
+    return props.range === 'all' ? { days } : { days, baselineDay: days[0] }
+  }
   const platforms = props.accounts.map((account) => account.platform)
-  const cards = toPlatformCards(props.accounts, props.series, rangeDays, props.live, baselineDay)
-  const charts = toOverviewCharts(props.series, platforms, rangeDays, baselineDay)
+  const cards = toPlatformCards(props.accounts, props.series, axisOf, props.live)
+  const charts = toOverviewCharts(props.series, platforms, axisOf)
   const hasYouTube = platforms.includes('youtube')
 
   return (

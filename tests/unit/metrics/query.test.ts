@@ -12,9 +12,8 @@ import {
   queryLatestItemMetrics,
   type ItemRef,
 } from '@/lib/metrics/query'
-import { toOverviewCharts, toPlatformCards } from '@/components/dashboard/serialize'
-import { rangeEndsYesterday } from '@/lib/metrics/deltas'
-import { rangeDayKeys } from '@/lib/metrics/range'
+import { toOverviewCharts, toPlatformCards, type DayAxis } from '@/components/dashboard/serialize'
+import { platformDayKeys } from '@/lib/metrics/deltas'
 import { OFFLINE, platformAccount } from '../../fixtures/dashboard'
 import { REPORTS_METRICS } from '@/lib/connectors/youtube-analytics'
 
@@ -700,17 +699,13 @@ describe('a bounded range at different times of day', () => {
       range: '7d',
       now,
     })
-    const rangeDays = rangeDayKeys(
-      '7d',
-      now,
-      series.map((point) => point.day),
-      rangeEndsYesterday(series, now),
-    )
+    const rangeDays = platformDayKeys('7d', now, series, 'youtube')
+    const axisOf = (): DayAxis => ({ days: rangeDays, baselineDay: rangeDays[0] })
     const account = platformAccount({ platform: 'youtube' })
-    const [card] = toPlatformCards([account], series, rangeDays, OFFLINE, rangeDays[0])
+    const [card] = toPlatformCards([account], series, axisOf, OFFLINE)
     const subscribers = card.metrics.find((metric) => metric.key === 'subscribers')
     const watchTime = card.metrics.find((metric) => metric.key === 'watchTimeMin')
-    const charts = toOverviewCharts(series, ['youtube'], rangeDays, rangeDays[0])
+    const charts = toOverviewCharts(series, ['youtube'], axisOf)
     const watchChart = charts.find((chart) => chart.id === 'watch-time')
 
     expect(rangeDays).toHaveLength(8)
@@ -721,6 +716,34 @@ describe('a bounded range at different times of day', () => {
     expect(watchTime?.points).toHaveLength(7)
     expect(watchChart?.series[0]?.points).toHaveLength(7)
     expect(watchTime?.value).toBe(400)
+  })
+
+  it('gives each platform its own seven days when only one has read today', async () => {
+    const now = new Date(`${TODAY}T06:01:00.000Z`)
+    const creatorId = new ObjectId().toHexString()
+    const readings = (platform: Platform, newest: number): MetricSnapshotDoc[] =>
+      Array.from({ length: 12 }, (_, index) =>
+        snapshotDoc({
+          meta: { creatorId, platform, scope: 'channel' },
+          capturedAt: new Date(`${day(newest + index)}T06:00:00.000Z`),
+          metrics: { subscribers: 1000 - index },
+        }),
+      )
+    await collections().metricSnapshots.insertMany([
+      ...readings('twitch', 0),
+      ...readings('youtube', 1),
+    ])
+
+    const series = await queryChannelSeries(creatorId, {
+      platforms: ['twitch', 'youtube'],
+      range: '7d',
+      now,
+    })
+
+    const daysOf = (platform: Platform): string[] =>
+      series.filter((point) => point.platform === platform).map((point) => point.day)
+    expect([daysOf('twitch')[0], daysOf('twitch').at(-1)]).toEqual([day(7), day(0)])
+    expect([daysOf('youtube')[0], daysOf('youtube').at(-1)]).toEqual([day(8), day(1)])
   })
 
   it('ends today when neither today nor yesterday has a reading', async () => {
