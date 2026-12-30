@@ -654,8 +654,11 @@ describe('RaidsView pending raid', () => {
     await confirmRaid('Nova')
 
     await userEvent.click(button('Cancel raid'))
-    expect(button('Cancel raid')).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(button('Cancel raid'))
+    expect(button('Canceling')).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Asking Twitch to cancel the raid to Nova.',
+    )
+    await userEvent.click(button('Canceling'))
     expect(cancelRaid).toHaveBeenCalledOnce()
 
     await act(async () => answer.resolve(OK))
@@ -664,6 +667,18 @@ describe('RaidsView pending raid', () => {
     expect(screen.queryByRole('button', { name: 'Cancel raid' })).toBeNull()
     expect(button('Raid Orbit')).toHaveAttribute('aria-disabled', 'false')
     expect(button('Refresh')).toHaveFocus()
+  })
+
+  it('says it is canceling a raid it cannot name', async () => {
+    startRaid.mockResolvedValue({ ok: false, code: 'already_raiding' })
+    cancelRaid.mockReturnValue(new Promise(() => {}))
+    await renderView()
+    await confirmRaid('Nova')
+
+    await userEvent.click(button('Cancel raid'))
+
+    expect(screen.getByRole('status')).toHaveTextContent('Asking Twitch to cancel the raid.')
+    expect(screen.getByRole('status')).not.toHaveTextContent(UNKNOWN_RAID)
   })
 
   it('stays canceled when an older page still lists the raid, until you raid them again', async () => {

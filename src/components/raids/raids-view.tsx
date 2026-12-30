@@ -97,10 +97,15 @@ function loadedRaid(finder: RaidFinder): QueuedRaid | null {
 function statusText(
   finder: RaidFinder,
   asking: RaidCandidate | null,
+  isCanceling: boolean,
   pending: QueuedRaid | null,
   hasUnknownRaid: boolean,
 ): string {
   if (asking) return `Asking Twitch to raid ${channelName(asking)}.`
+  if (isCanceling) {
+    const target = pending ? ` to ${pending.name}` : ''
+    return `Asking Twitch to cancel the raid${target}.`
+  }
   if (pending) return `Raid to ${pending.name} is queued. Twitch shows a 90-second countdown.`
   if (hasUnknownRaid) return UNKNOWN_RAID_TEXT
   if (finder.status === 'unavailable') {
@@ -264,7 +269,7 @@ export function RaidsView({
           className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 break-words"
         >
           <p id={STATUS_ID} className="min-w-0">
-            {statusText(finder, asking, pending, hasUnknownRaid)}
+            {statusText(finder, asking, isCanceling, pending, hasUnknownRaid)}
           </p>
           {message && (
             <p className="flex min-w-0 items-start gap-2">
@@ -287,7 +292,7 @@ export function RaidsView({
             isBlocked={isCanceling}
             onClick={handleCancel}
           >
-            Cancel raid
+            {isCanceling ? 'Canceling' : 'Cancel raid'}
           </BlockableButton>
         )}
       </div>

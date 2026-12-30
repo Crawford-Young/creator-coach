@@ -5,7 +5,7 @@ import { axe } from 'jest-axe'
 import AppLayout from '@/app/(app)/layout'
 import { RaidAccessPrompt } from '@/components/raids/raid-access-prompt'
 import { RaidsSkeleton } from '@/components/raids/raids-skeleton'
-import { RaidsView } from '@/components/raids/raids-view'
+import { RaidsView, type RaidsViewProps } from '@/components/raids/raids-view'
 import type { RaidFinder } from '@/lib/raids/finder'
 import { LOADED_AT, offlineFinder, readyFinder } from '../../../fixtures/raids'
 
@@ -20,7 +20,10 @@ async function violationIds(container: HTMLElement): Promise<string[]> {
   return results.violations.map((violation) => violation.id)
 }
 
-async function renderInShell(finder: RaidFinder): Promise<HTMLElement> {
+async function renderInShell(
+  finder: RaidFinder,
+  actions: Partial<Pick<RaidsViewProps, 'cancelRaid' | 'dontSuggest'>> = {},
+): Promise<HTMLElement> {
   const { container } = await act(async () =>
     render(
       <AppLayout>
@@ -31,6 +34,7 @@ async function renderInShell(finder: RaidFinder): Promise<HTMLElement> {
           startRaid={async () => ({ ok: true, startedAt: LOADED_AT })}
           cancelRaid={async () => ({ ok: true })}
           dontSuggest={async () => ({ ok: true })}
+          {...actions}
         />
       </AppLayout>,
     ),
@@ -75,6 +79,23 @@ describe('Raids surface accessibility', () => {
       </AppLayout>,
     )
 
+    expect(await violationIds(container)).toEqual([])
+  })
+
+  it('raises no violations while a cancel is on its way', async () => {
+    const container = await renderInShell(
+      readyFinder({
+        pendingRaid: {
+          toBroadcasterId: '501',
+          toLogin: 'nova_plays',
+          startedAt: new Date().toISOString(),
+        },
+      }),
+      { cancelRaid: () => new Promise(() => {}) },
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel raid' }))
+
+    expect(screen.getByRole('button', { name: 'Canceling' })).toBeInTheDocument()
     expect(await violationIds(container)).toEqual([])
   })
 
