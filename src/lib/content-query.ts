@@ -9,12 +9,17 @@ import { CONTENT_TYPES, INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS, PLATFORMS } 
 export const CONTENT_PATH = '/content'
 
 /**
- * The most items one `/content` request reads: the newest of the filtered
- * library. Sorting ranks within them, and the page says when older items were
- * left out (#82). Here, not in content-list, so the surface can name the
+ * The most items one `/content` request reads: one window of the filtered
+ * library, newest first. Sorting ranks within it, and `?page=` reaches the
+ * older windows (#82). Here, not in content-list, so the surface can name the
  * number without importing the database.
  */
 export const CONTENT_LIST_LIMIT = 500
+
+/** The last window a URL can ask for; it bounds the database skip. */
+export const MAX_CONTENT_PAGE = 1000
+
+export const contentPageSchema = z.number().int().min(1).max(MAX_CONTENT_PAGE)
 
 /**
  * The sortable columns — a whitelist, because the value arrives from the URL
@@ -48,12 +53,20 @@ export const contentTypeSchema = z.enum(CONTENT_TYPES)
 // and an "All" link stays current.
 const filterPlatformSchema = z.enum(INGESTED_PLATFORMS)
 const filterContentTypeSchema = z.enum(INGESTED_CONTENT_TYPES)
+// Digits only: Number() alone would also take '1e2', '0x10' and ' 3'.
+const pageParamSchema = z
+  .string()
+  .regex(/^[1-9]\d*$/)
+  .transform(Number)
+  .pipe(contentPageSchema)
 
 export interface ContentQuery {
   readonly platform?: Platform
   readonly type?: ContentType
   readonly sort: ContentSortColumn
   readonly dir: SortDirection
+  /** 1-based; left out on page 1. */
+  readonly page?: number
 }
 
 export const DEFAULT_CONTENT_QUERY: ContentQuery = { sort: 'publishedAt', dir: 'desc' }
@@ -64,6 +77,7 @@ export const CONTENT_PARAM = {
   type: 'type',
   sort: 'sort',
   dir: 'dir',
+  page: 'page',
 } as const
 
 export type ContentFilterKey = 'platform' | 'type'
@@ -87,11 +101,13 @@ export function parseContentQuery(params: URLSearchParams): ContentQuery {
   const dir = sortDirectionSchema.safeParse(params.get(CONTENT_PARAM.dir))
   const platform = filterPlatformSchema.safeParse(params.get(CONTENT_PARAM.platform))
   const type = filterContentTypeSchema.safeParse(params.get(CONTENT_PARAM.type))
+  const page = pageParamSchema.safeParse(params.get(CONTENT_PARAM.page))
   return {
     sort: sort.success ? sort.data : DEFAULT_CONTENT_QUERY.sort,
     dir: dir.success ? dir.data : DEFAULT_CONTENT_QUERY.dir,
     ...(platform.success && { platform: platform.data }),
     ...(type.success && { type: type.data }),
+    ...(page.success && page.data > 1 && { page: page.data }),
   }
 }
 
@@ -100,8 +116,30 @@ export function hasFilters(query: ContentQuery): boolean {
 }
 
 function toHref(next: URLSearchParams): string {
+  if (next.get(CONTENT_PARAM.page) === '1') next.delete(CONTENT_PARAM.page)
   const search = next.toString()
   return search === '' ? CONTENT_PATH : `${CONTENT_PATH}?${search}`
+}
+
+// What a trip to an item page and back keeps: the list's own params, not the
+// item page's `range`. Values travel as typed; parseContentQuery judges them.
+function listParams(current?: URLSearchParams): URLSearchParams {
+  const kept = new URLSearchParams()
+  for (const key of Object.values(CONTENT_PARAM)) {
+    const value = current?.get(key) ?? null
+    if (value !== null) kept.set(key, value)
+  }
+  return kept
+}
+
+/** An item's drill-down, carrying the list's filters, sort and page along. */
+export function itemHref(id: string, current?: URLSearchParams): string {
+  return listHref(current).replace(CONTENT_PATH, `${CONTENT_PATH}/${id}`)
+}
+
+/** Back from an item to the list as it was filtered, sorted and paged. */
+export function listHref(current?: URLSearchParams): string {
+  return toHref(listParams(current))
 }
 
 /**
@@ -121,13 +159,21 @@ export function sortHref(
   return toHref(next)
 }
 
-/** Sets one filter, or removes it when `value` is undefined, keeping the rest. */
+/** Another window of the same filtered, sorted list. */
+export function pageHref(page: number, current?: URLSearchParams): string {
+  const next = new URLSearchParams(current)
+  next.set(CONTENT_PARAM.page, String(page))
+  return toHref(next)
+}
+
+/** Sets one filter, or removes it when `value` is undefined; back to page 1. */
 export function filterHref(
   key: ContentFilterKey,
   value: string | undefined,
   current?: URLSearchParams,
 ): string {
   const next = new URLSearchParams(current)
+  next.delete(CONTENT_PARAM.page)
   if (value === undefined) {
     next.delete(CONTENT_PARAM[key])
   } else {
@@ -136,10 +182,11 @@ export function filterHref(
   return toHref(next)
 }
 
-/** Both filters gone, the sort kept — the empty state's way back to everything. */
+/** Both filters and the page gone, the sort kept — the empty state's way back to everything. */
 export function clearFiltersHref(current: URLSearchParams): string {
   const next = new URLSearchParams(current)
   next.delete(CONTENT_PARAM.platform)
   next.delete(CONTENT_PARAM.type)
+  next.delete(CONTENT_PARAM.page)
   return toHref(next)
 }

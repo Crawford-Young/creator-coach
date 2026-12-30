@@ -31,8 +31,9 @@ export function LegalPage({ current, children }: LegalPageProps): React.JSX.Elem
         <Link href={other.href} className={LINK_CLASS}>
           {other.title}
         </Link>
-        <Link href="/signin" className={LINK_CLASS}>
-          Sign in
+        {/* True signed in or out, so the page stays static. */}
+        <Link href="/" className={LINK_CLASS}>
+          Back to Creator Coach
         </Link>
       </nav>
     </main>

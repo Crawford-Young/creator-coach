@@ -24,7 +24,9 @@ describe('LegalPage', () => {
     const footer = within(screen.getByRole('navigation', { name: 'Legal' }))
     expect(footer.getByRole('link', { name: other })).toHaveAttribute('href', otherHref)
     expect(footer.queryByRole('link', { name: title })).toBeNull()
-    expect(footer.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/signin')
+    // One link that is true signed in or out: the home page sends each where they belong.
+    expect(footer.getByRole('link', { name: 'Back to Creator Coach' })).toHaveAttribute('href', '/')
+    expect(footer.queryByRole('link', { name: 'Sign in' })).toBeNull()
   })
 
   it('links the brand mark home under an accessible name', () => {

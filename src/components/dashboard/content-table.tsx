@@ -15,7 +15,7 @@ import { PlatformLabel } from '@/components/dashboard/platform-label'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import {
   CONTENT_METRIC_COLUMNS,
-  CONTENT_PATH,
+  itemHref,
   sortHref,
   type ContentMetricColumn,
   type ContentQuery,
@@ -104,7 +104,7 @@ function MetricCell({ value }: MetricCellProps): React.JSX.Element {
 export interface ContentTableProps {
   readonly rows: readonly ContentRow[]
   readonly query: ContentQuery
-  /** The request's search params, so sort links keep the active filters. */
+  /** The request's search params, so sort and item links keep the active filters. */
   readonly params?: URLSearchParams
 }
 
@@ -146,7 +146,7 @@ export function ContentTable({ rows, query, params }: ContentTableProps): React.
                       what the date and a seven-digit view count leave over. */}
                   <div className="flex min-w-[min(10rem,calc(100cqw-13rem))] flex-col gap-0.5">
                     <Link
-                      href={`${CONTENT_PATH}/${row.id}`}
+                      href={itemHref(row.id, params)}
                       className={cn(
                         'line-clamp-3 font-medium wrap-anywhere text-foreground hover:underline @2xl:line-clamp-2',
                         FILLS_CELL,

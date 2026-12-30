@@ -70,13 +70,19 @@ export function rangeHref(preset: RangePreset, current?: URLSearchParams): strin
   return `?${next.toString()}`
 }
 
-/** Inclusive lower bound for a range's `capturedAt` filter; null = unbounded. */
+/**
+ * Inclusive lower bound for a range's `capturedAt` filter; null = unbounded.
+ * The start of a UTC day, so the time of day never cuts a reading off. It is
+ * one day further back than the preset, because a range can end yesterday (see
+ * `rangeDayKeys`); the query drops that day again when it ends today.
+ */
 export function rangeStart(range: RangePreset, now: Date): Date | null {
   if (range === 'all') return null
-  return new Date(now.getTime() - RANGE_DAYS[range] * MS_PER_DAY)
+  return new Date(utcMidnight(now) - (RANGE_DAYS[range] + 1) * MS_PER_DAY)
 }
 
-function toDayKey(epochMs: number): string {
+/** The UTC day, as snapshots' days are keyed. */
+export function toDayKey(epochMs: number): string {
   return new Date(epochMs).toISOString().slice(0, DAY_KEY_LENGTH)
 }
 
@@ -84,41 +90,39 @@ function utcMidnight(date: Date): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
 }
 
-function axisStart(range: RangePreset, now: Date, presentDays: readonly string[]): number | null {
-  const bounded = rangeStart(range, now)
-  if (bounded !== null) return utcMidnight(bounded)
-  // 'all' has no arithmetic boundary — the data is the boundary. Day keys sort
-  // lexicographically because they are zero-padded ISO dates.
-  if (presentDays.length === 0) return null
-  return Date.parse(`${[...presentDays].sort()[0]}T00:00:00.000Z`)
-}
-
 /**
  * The full day axis a chart draws, ascending, one key per UTC day with no
  * gaps — `toChartPoints` turns a day the series never mentions into a null
  * point rather than dropping it.
  *
- * Derived from `rangeStart`, the same function `queryChannelSeries` filters
- * with — but sharing the arithmetic is not enough on its own, because two
- * clock reads a few awaits apart can straddle a UTC midnight and yield a
- * window and an axis that disagree by a day. Agreement comes from the CALLER
- * passing one `now` to both. The query matches `capturedAt >= now - N days`,
- * which means the boundary day itself carries rows (from that clock time
- * onward) and earns a column: a '7d' axis is 8 days wide, '30d' is 31, '90d'
- * is 91.
+ * A bounded preset of N days ends on today and starts on the day N days
+ * before, which is what today is compared with: a '7d' axis is 8 days wide,
+ * '30d' is 31, '90d' is 91. With `endsYesterday` (today's reading has not
+ * arrived yet, `rangeEndsYesterday`) both ends move back a day, so the same N
+ * days of change are shown whatever time the page is opened. A per-day amount
+ * covers the last N of these days, without the first.
  *
- * `presentDays` is consulted only for 'all', where the earliest day the series
- * actually carries is the start; an empty series there yields an empty axis.
+ * 'all' runs from the earliest of `presentDays` to today; an empty series
+ * there yields an empty axis. `now` must be the instant the series was queried
+ * with, or the two can fall either side of a UTC midnight.
  */
 export function rangeDayKeys(
   range: RangePreset,
   now: Date,
   presentDays: readonly string[],
+  endsYesterday = false,
 ): string[] {
-  const start = axisStart(range, now, presentDays)
-  if (start === null) return []
+  let end = utcMidnight(now)
+  let start: number
+  if (range === 'all') {
+    if (presentDays.length === 0) return []
+    // Day keys sort lexicographically because they are zero-padded ISO dates.
+    start = Date.parse(`${[...presentDays].sort()[0]}T00:00:00.000Z`)
+  } else {
+    if (endsYesterday) end -= MS_PER_DAY
+    start = end - RANGE_DAYS[range] * MS_PER_DAY
+  }
 
-  const end = utcMidnight(now)
   const keys: string[] = []
   for (let day = start; day <= end; day += MS_PER_DAY) {
     keys.push(toDayKey(day))

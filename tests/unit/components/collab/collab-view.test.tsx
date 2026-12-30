@@ -7,6 +7,7 @@ import { CollabView, type CollabViewProps } from '@/components/collab/collab-vie
 import { collabPick, LOADED_AT, readyCollab } from '../../../fixtures/collab'
 
 const refresh = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/reachable', () => ({ isServerReachable: async () => true }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
 
 const PLAIN_NOVA =
@@ -99,6 +100,10 @@ describe('CollabView: above the list', () => {
     [
       { status: 'unreadable' },
       'Your Twitch schedule could not be read, so overlap is not shown. Refresh to try again.',
+    ],
+    [
+      { status: 'profile_unreadable' },
+      'Your hours could not be read from your profile just now, so overlap is not shown. Refresh in a minute to try again.',
     ],
   ] as const)('says where your hours come from: %o', async (ownHours, text) => {
     await renderView({ finder: readyCollab({ ownHours }) })

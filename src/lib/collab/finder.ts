@@ -46,12 +46,14 @@ const DEFAULT_TIME_ZONE = 'UTC'
 const MAX_TIME_ZONE_TEXT = 40
 const UNKNOWN: ScheduleFacts = { status: 'unknown' }
 
-/** Where your own hours came from. `missing` and `unreadable` mean overlap is unknown. */
+/** Where your own hours came from. The last three mean overlap is unknown. */
 export type OwnHours =
   | { readonly status: 'twitch' }
   | { readonly status: 'persona'; readonly windows: readonly string[] }
   | { readonly status: 'missing' }
   | { readonly status: 'unreadable' }
+  /** Your profile's text could not be read this time. */
+  | { readonly status: 'profile_unreadable' }
 
 export type PickSchedule =
   | { readonly status: 'overlap'; readonly windows: readonly string[] }
@@ -198,6 +200,7 @@ async function readOwnWeek(
   if (posted.status === 'posted') return { hours: { status: 'twitch' }, ranges: posted.plans }
   if (posted.status === 'unreadable') return { hours: { status: 'unreadable' }, ranges: null }
   const slots = persona && (await orNull(readPersonaHours(creatorId, persona)))
+  if (slots === 'unreadable') return { hours: { status: 'profile_unreadable' }, ranges: null }
   if (!slots) return { hours: { status: 'missing' }, ranges: null }
   const ranges = slotRanges(slots, week, timeZone)
   const windows = overlapRanges(ranges, ranges, week).map((range) =>

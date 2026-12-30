@@ -92,6 +92,8 @@ export function PersonaWizard({ userId }: PersonaWizardProps): React.JSX.Element
       const result = await savePersonaProfile(
         personaProfileSchema.parse(assembleProfile(state)),
         userId,
+        // No profile yet, as far as this form knows.
+        null,
       )
       if (!result.ok) {
         setSubmitting(false)
@@ -100,7 +102,8 @@ export function PersonaWizard({ userId }: PersonaWizardProps): React.JSX.Element
       }
       clearDraft(userId)
       toast.success('Persona profile saved')
-      router.push('/')
+      // Replace, so Back never returns to the wizard with its draft cleared.
+      router.replace('/')
     } catch {
       setSubmitting(false)
       toast.error('Could not save your persona profile')

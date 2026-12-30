@@ -13,7 +13,7 @@ interface ContentPageProps {
 
 // Fetch and compose only — src/app/** is coverage-excluded, so the URL parsing
 // lives in content-query.ts and every rendering decision in ContentLibrary.
-// Invalid params degrade to the defaults (newest first, no filters).
+// Invalid params degrade to the defaults (newest first, no filters, page 1).
 export default async function ContentPage({
   searchParams,
 }: ContentPageProps): Promise<React.JSX.Element> {

@@ -12,13 +12,14 @@ import {
 // The fixture series carries no row for 2026-08-09, so every sparkline
 // assertion here also proves the day axis is projected rather than compacted.
 const RANGE_DAYS = ['2026-08-08', '2026-08-09', '2026-08-10']
+const AXIS = (): { days: string[] } => ({ days: RANGE_DAYS })
 const DAY_8 = Date.UTC(2026, 7, 8)
 const DAY_9 = Date.UTC(2026, 7, 9)
 const DAY_10 = Date.UTC(2026, 7, 10)
 
 describe('toPlatformCards', () => {
   it('builds a Twitch card from the connector’s own metric keys', () => {
-    const [card] = toPlatformCards([account()], SERIES, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account()], SERIES, AXIS, OFFLINE)
 
     expect(card.platform).toBe('twitch')
     expect(card.title).toBe('Twitch')
@@ -31,7 +32,7 @@ describe('toPlatformCards', () => {
   })
 
   it('reports a point metric as its latest value plus the range delta', () => {
-    const [card] = toPlatformCards([account()], SERIES, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account()], SERIES, AXIS, OFFLINE)
     const followers = card.metrics.find((metric) => metric.key === 'followers')
 
     expect(followers?.value).toBe(1120)
@@ -42,7 +43,7 @@ describe('toPlatformCards', () => {
   // cumulative lifetime total and the delta is GROWTH over the range — never a
   // sum of per-day views. A regression to sum semantics would read 182000.
   it('reports YouTube views as a cumulative total with a growth delta, never a sum', () => {
-    const [card] = toPlatformCards([account({ platform: 'youtube' })], SERIES, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account({ platform: 'youtube' })], SERIES, AXIS, OFFLINE)
     const views = card.metrics.find((metric) => metric.key === 'views')
 
     expect(views?.value).toBe(92000)
@@ -53,7 +54,7 @@ describe('toPlatformCards', () => {
   // so its value IS the range sum and it carries no delta to render an arrow
   // against.
   it('reports watch time as the range sum with no delta', () => {
-    const [card] = toPlatformCards([account({ platform: 'youtube' })], SERIES, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account({ platform: 'youtube' })], SERIES, AXIS, OFFLINE)
     const watchTime = card.metrics.find((metric) => metric.key === 'watchTimeMin')
 
     expect(watchTime?.value).toBe(270)
@@ -62,7 +63,7 @@ describe('toPlatformCards', () => {
   })
 
   it('projects sparkline points onto the full day axis, gaps included', () => {
-    const [card] = toPlatformCards([account()], SERIES, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account()], SERIES, AXIS, OFFLINE)
     const followers = card.metrics.find((metric) => metric.key === 'followers')
 
     expect(followers?.points).toEqual([
@@ -77,7 +78,7 @@ describe('toPlatformCards', () => {
       { day: '2026-08-10', platform: 'twitch', metrics: { followers: 1120 } },
     ]
 
-    const [card] = toPlatformCards([account()], thin, RANGE_DAYS, OFFLINE)
+    const [card] = toPlatformCards([account()], thin, AXIS, OFFLINE)
 
     expect(card.metrics.map((metric) => metric.key)).toEqual(['followers'])
   })
@@ -90,7 +91,7 @@ describe('toPlatformCards', () => {
     const cards = toPlatformCards(
       [account(), account({ platform: 'youtube', handle: 'nightowl-yt' })],
       SERIES,
-      RANGE_DAYS,
+      AXIS,
       live,
     )
 
@@ -102,7 +103,7 @@ describe('toPlatformCards', () => {
     const cards = toPlatformCards(
       [account({ platform: 'tiktok' }), account({ platform: 'youtube' })],
       SERIES,
-      RANGE_DAYS,
+      AXIS,
       OFFLINE,
     )
 
@@ -112,7 +113,7 @@ describe('toPlatformCards', () => {
 
 describe('toOverviewCharts', () => {
   it('builds the audience overlay plus the two YouTube-only charts', () => {
-    const charts = toOverviewCharts(SERIES, ['twitch', 'youtube'], RANGE_DAYS)
+    const charts = toOverviewCharts(SERIES, ['twitch', 'youtube'], AXIS)
 
     expect(charts.map((chart) => chart.title)).toEqual([
       'Followers & subscribers',
@@ -122,7 +123,7 @@ describe('toOverviewCharts', () => {
   })
 
   it('overlays Twitch followers and YouTube subscribers on the audience chart', () => {
-    const [audience] = toOverviewCharts(SERIES, ['twitch', 'youtube'], RANGE_DAYS)
+    const [audience] = toOverviewCharts(SERIES, ['twitch', 'youtube'], AXIS)
 
     expect(audience.series.map((entry) => [entry.id, entry.label])).toEqual([
       ['twitch', 'Twitch followers'],
@@ -139,13 +140,13 @@ describe('toOverviewCharts', () => {
   // single-series by construction — and must not exist at all for a creator who
   // only linked Twitch, rather than rendering two permanently empty panels.
   it('drops charts whose only platform is not linked', () => {
-    const charts = toOverviewCharts(SERIES, ['twitch'], RANGE_DAYS)
+    const charts = toOverviewCharts(SERIES, ['twitch'], AXIS)
 
     expect(charts.map((chart) => chart.id)).toEqual(['audience'])
     expect(charts[0].series.map((entry) => entry.id)).toEqual(['twitch'])
   })
 
   it('returns no charts when nothing is linked', () => {
-    expect(toOverviewCharts(SERIES, [], RANGE_DAYS)).toEqual([])
+    expect(toOverviewCharts(SERIES, [], AXIS)).toEqual([])
   })
 })

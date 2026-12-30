@@ -42,6 +42,21 @@ describe('ContentTable', () => {
     )
   })
 
+  it('passes the list’s filters and sort on to the item page', () => {
+    render(
+      <ContentTable
+        rows={[YOUTUBE_VIDEO]}
+        query={DEFAULT_CONTENT_QUERY}
+        params={new URLSearchParams('platform=youtube&sort=views&dir=asc')}
+      />,
+    )
+
+    expect(screen.getByRole('link', { name: 'Patch notes explained' })).toHaveAttribute(
+      'href',
+      `/content/${YOUTUBE_VIDEO.id}?platform=youtube&sort=views&dir=asc`,
+    )
+  })
+
   it('gives an untitled item a fallback title instead of a blank link', () => {
     render(<ContentTable rows={[UNTITLED_CLIP]} query={DEFAULT_CONTENT_QUERY} />)
 

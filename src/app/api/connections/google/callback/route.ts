@@ -7,6 +7,8 @@ import {
   DifferentChannelError,
   handleGoogleCallback,
   GOOGLE_STATE_COOKIE,
+  LINK_FAILED_PATH,
+  LINK_OUR_SIDE,
   ScopeDeniedError,
   StateMismatchError,
 } from '@/lib/connections/google-link'
@@ -21,19 +23,15 @@ const PERSON_CAN_FIX = [
   StateMismatchError,
 ] as const
 
-const OUR_SIDE = 'our_side'
-
 function linkErrorCode(error: unknown): string {
   if (error instanceof DifferentChannelError) return 'different_channel'
   if (error instanceof ChannelTakenError) return 'channel_taken'
-  return PERSON_CAN_FIX.some((known) => error instanceof known) ? '1' : OUR_SIDE
+  return PERSON_CAN_FIX.some((known) => error instanceof known) ? '1' : LINK_OUR_SIDE
 }
 
 // The path `start` sets the cookie on; a delete without it leaves the cookie in place.
 const STATE_COOKIE_PATH = '/api/connections/google'
 const LINKED_PATH = '/settings'
-// One of the fixed values above follows: nothing Google sends back is repeated in the URL.
-const FAILED_PATH = '/settings?googleLinkError='
 
 /** Back to the page that shows the link, with the one-use state cookie gone. */
 function finish(request: NextRequest, path: string): NextResponse {
@@ -51,7 +49,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       // The dashboard asks for a sign-in; an error body here would be a dead end.
       return NextResponse.redirect(new URL('/', request.url))
     }
-    throw error
+    reportError(error)
+    return finish(request, `${LINK_FAILED_PATH}${LINK_OUR_SIDE}`)
   }
 
   const code = request.nextUrl.searchParams.get('code') ?? ''
@@ -62,12 +61,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     await handleGoogleCallback({ code, state, stateCookie, creatorId })
   } catch (error) {
     const errorCode = linkErrorCode(error)
-    if (errorCode === OUR_SIDE) reportError(error)
+    if (errorCode === LINK_OUR_SIDE) reportError(error)
     logger.warn(
       { creatorId, reason: error instanceof Error ? error.name : 'unknown' },
       'google callback link failed',
     )
-    return finish(request, `${FAILED_PATH}${errorCode}`)
+    return finish(request, `${LINK_FAILED_PATH}${errorCode}`)
   }
   return finish(request, LINKED_PATH)
 }

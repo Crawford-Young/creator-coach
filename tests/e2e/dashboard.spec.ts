@@ -61,12 +61,12 @@ async function seedDashboard(
   }))
 }
 
-// Followers by age in days. A window's oldest reading is N or N-1 days old
-// depending on the time of day, so each step holds across both ages.
+// Followers by age in days. A window's oldest reading is N days old at any
+// time of day, so each step ends just short of a preset.
 const FOLLOWER_STEPS = [
-  { maxAge: 5, followers: 4000 },
-  { maxAge: 28, followers: 3900 },
-  { maxAge: 88, followers: 3500 },
+  { maxAge: 6, followers: 4000 },
+  { maxAge: 29, followers: 3900 },
+  { maxAge: 89, followers: 3500 },
   { maxAge: 100, followers: 3000 },
 ]
 const EARLIEST_FOLLOWERS = 1000
@@ -284,7 +284,7 @@ test('every range preset rewrites the URL and the data on screen', async ({ page
   const trend = page.getByTestId('metric-trend-followers')
   const rows = page.getByRole('table', { name: AUDIENCE_CHART }).locator('tbody tr')
 
-  // A day axis includes its boundary day: 7 days is 8 rows.
+  // A day axis includes the day it is compared with: 7 days is 8 rows.
   await expect(picker.getByRole('link', { name: '90 days' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -307,6 +307,25 @@ test('every range preset rewrites the URL and the data on screen', async ({ page
     await expect(trend).toHaveText(preset.delta)
     await expect(rows).toHaveCount(preset.days())
   }
+})
+
+test('watch time is summed over the range’s days, not the one before them', async ({
+  page,
+  context,
+}) => {
+  const creatorId = await seedSignedInCreator(context)
+  await seedPlatformAccount(creatorId, 'youtube', 'E2E YouTube')
+  await seedChannelDays(creatorId, 'youtube', SEEDED_DAYS, () => ({
+    subscribers: 800,
+    watchTimeMin: 100,
+  }))
+
+  await page.goto('/?range=7d')
+
+  await expect(
+    page.getByRole('main').locator('p.text-xl').filter({ hasText: /^700$/ }),
+  ).toBeVisible()
+  await expect(page.getByRole('table', { name: /^Watch time/ }).locator('tbody tr')).toHaveCount(7)
 })
 
 test('every expired link raises a banner with its own reconnect action', async ({

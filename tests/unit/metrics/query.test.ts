@@ -12,6 +12,9 @@ import {
   queryLatestItemMetrics,
   type ItemRef,
 } from '@/lib/metrics/query'
+import { toOverviewCharts, toPlatformCards, type DayAxis } from '@/components/dashboard/serialize'
+import { platformDayKeys } from '@/lib/metrics/deltas'
+import { OFFLINE, platformAccount } from '../../fixtures/dashboard'
 import { REPORTS_METRICS } from '@/lib/connectors/youtube-analytics'
 
 const MS_PER_DAY = 86400000
@@ -655,5 +658,127 @@ describe('queryLatestItemMetrics — query plan on a long history (#73)', () => 
     for (const entry of latest) {
       expect(entry.metrics).toEqual({ views: HISTORY_DAYS - 1 })
     }
+  })
+})
+
+// "Last 7 days" compares the newest nightly reading with the one seven days
+// before it, whatever time the page is opened.
+describe('a bounded range at different times of day', () => {
+  const TODAY = '2026-08-20'
+  const TIMES = ['00:00', '05:59', '06:01', '23:59'] as const
+  const day = (age: number): string =>
+    new Date(Date.parse(`${TODAY}T00:00:00.000Z`) - age * MS_PER_DAY).toISOString().slice(0, 10)
+
+  /** 06:00 readings up to `now`, and midnight analytics rows settled three days back. */
+  async function seed(now: Date): Promise<string> {
+    const creatorId = new ObjectId().toHexString()
+    const meta = { creatorId, platform: 'youtube' as const, scope: 'channel' as const }
+    const rows: MetricSnapshotDoc[] = []
+    for (let age = 0; age <= 12; age += 1) {
+      const capturedAt = new Date(`${day(age)}T06:00:00.000Z`)
+      if (capturedAt <= now) {
+        rows.push({ capturedAt, meta, metrics: { subscribers: 1000 - age * 5 } })
+      }
+      // Today's sync settles day -3; before it runs, the newest is day -4.
+      if (age >= (now.getUTCHours() < 6 ? 4 : 3)) {
+        rows.push({
+          capturedAt: new Date(`${day(age)}T00:00:00.000Z`),
+          meta,
+          metrics: { watchTimeMin: 100 },
+        })
+      }
+    }
+    await collections().metricSnapshots.insertMany(rows)
+    return creatorId
+  }
+
+  it.each(TIMES)('at %s UTC, 7d covers seven days of change and of watch time', async (time) => {
+    const now = new Date(`${TODAY}T${time}:00.000Z`)
+    const series = await queryChannelSeries(await seed(now), {
+      platforms: ['youtube'],
+      range: '7d',
+      now,
+    })
+    const rangeDays = platformDayKeys('7d', now, series, 'youtube')
+    const axisOf = (): DayAxis => ({ days: rangeDays, baselineDay: rangeDays[0] })
+    const account = platformAccount({ platform: 'youtube' })
+    const [card] = toPlatformCards([account], series, axisOf, OFFLINE)
+    const subscribers = card.metrics.find((metric) => metric.key === 'subscribers')
+    const watchTime = card.metrics.find((metric) => metric.key === 'watchTimeMin')
+    const charts = toOverviewCharts(series, ['youtube'], axisOf)
+    const watchChart = charts.find((chart) => chart.id === 'watch-time')
+
+    expect(rangeDays).toHaveLength(8)
+    expect(subscribers?.delta).toBe(35)
+    // Every column of the level chart has its reading; none is cut off.
+    expect(subscribers?.points.every((point) => point.v !== null)).toBe(true)
+    // Seven days are summed, the newest three of them not yet settled.
+    expect(watchTime?.points).toHaveLength(7)
+    expect(watchChart?.series[0]?.points).toHaveLength(7)
+    expect(watchTime?.value).toBe(400)
+  })
+
+  it('gives each platform its own seven days when only one has read today', async () => {
+    const now = new Date(`${TODAY}T06:01:00.000Z`)
+    const creatorId = new ObjectId().toHexString()
+    const readings = (platform: Platform, newest: number): MetricSnapshotDoc[] =>
+      Array.from({ length: 12 }, (_, index) =>
+        snapshotDoc({
+          meta: { creatorId, platform, scope: 'channel' },
+          capturedAt: new Date(`${day(newest + index)}T06:00:00.000Z`),
+          metrics: { subscribers: 1000 - index },
+        }),
+      )
+    await collections().metricSnapshots.insertMany([
+      ...readings('twitch', 0),
+      ...readings('youtube', 1),
+    ])
+
+    const series = await queryChannelSeries(creatorId, {
+      platforms: ['twitch', 'youtube'],
+      range: '7d',
+      now,
+    })
+
+    const daysOf = (platform: Platform): string[] =>
+      series.filter((point) => point.platform === platform).map((point) => point.day)
+    expect([daysOf('twitch')[0], daysOf('twitch').at(-1)]).toEqual([day(7), day(0)])
+    expect([daysOf('youtube')[0], daysOf('youtube').at(-1)]).toEqual([day(8), day(1)])
+  })
+
+  it('ends today when neither today nor yesterday has a reading', async () => {
+    const now = new Date(`${TODAY}T05:00:00.000Z`)
+    const creatorId = new ObjectId().toHexString()
+    await collections().metricSnapshots.insertMany(
+      [8, 7].map((age) =>
+        snapshotDoc({
+          meta: { creatorId, platform: 'twitch', scope: 'channel' },
+          capturedAt: new Date(`${day(age)}T06:00:00.000Z`),
+          metrics: { followers: 1 },
+        }),
+      ),
+    )
+
+    const series = await queryChannelSeries(creatorId, { platforms: ['twitch'], range: '7d', now })
+
+    expect(series.map((point) => point.day)).toEqual([day(7)])
+  })
+
+  it.each(TIMES)('at %s UTC, an item’s 7d starts seven days before its newest', async (time) => {
+    const now = new Date(`${TODAY}T${time}:00.000Z`)
+    const creatorId = new ObjectId().toHexString()
+    const rows = Array.from({ length: 13 }, (_, age) =>
+      itemSnapshot(creatorId, 'youtube', 'vid', new Date(`${day(age)}T06:00:00.000Z`), {
+        views: 100 - age,
+      }),
+    ).filter((row) => row.capturedAt <= now)
+    await collections().metricSnapshots.insertMany(rows)
+
+    const series = await queryItemSeries(creatorId, 'youtube', 'vid', '7d', now)
+
+    const newest = time < '06:00' ? 1 : 0
+    expect(series).toHaveLength(8)
+    expect(series[0]?.day).toBe(day(newest + 7))
+    expect(series.at(-1)?.day).toBe(day(newest))
   })
 })

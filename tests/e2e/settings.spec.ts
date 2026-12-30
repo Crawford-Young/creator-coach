@@ -37,6 +37,49 @@ test('an edited persona is still there after a reload', async ({ page }) => {
   await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
 })
 
+// The second is a phone on its side: too wide for sonner's phone layout, not for the navigation.
+for (const viewport of [PHONE, { width: 667, height: 375 }]) {
+  test(`a message leaves the bottom navigation in reach at ${viewport.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/settings')
+    await page.getByLabel('Archetype').fill('The Mentor')
+    await page.getByRole('button', { name: 'Save profile' }).click()
+
+    const message = page.locator('[data-sonner-toast]', { hasText: 'Persona profile saved' })
+    await expect(message).toBeVisible()
+    // It slides in from below, so its first position is not its last.
+    await expect(message).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+    const nav = await page.getByRole('navigation', { name: 'Bottom navigation' }).boundingBox()
+    const box = await message.boundingBox()
+    if (!nav || !box) throw new Error('the message or the navigation is not on screen')
+    expect(box.y + box.height).toBeLessThanOrEqual(nav.y)
+  })
+}
+
+test('an older tab never overwrites what a newer one saved', async ({ page, context }) => {
+  const older = await context.newPage()
+  await older.goto('/settings')
+  await expect(older.getByRole('button', { name: 'Save profile' })).toBeEnabled()
+  await page.goto('/settings')
+
+  await page.getByLabel('Main draw').fill('saved first')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByText('Persona profile saved')).toBeVisible()
+
+  await older.getByLabel('Rest needs').fill('typed in the older tab')
+  await older.getByRole('button', { name: 'Save profile' }).click()
+  await expect(
+    older.getByText('Your profile was changed after this page was opened.'),
+  ).toBeVisible()
+  await expect(older.getByLabel('Rest needs')).toHaveValue('typed in the older tab')
+
+  await page.reload()
+  await expect(page.getByLabel('Main draw')).toHaveValue('saved first')
+  await expect(page.getByLabel('Rest needs')).not.toHaveValue('typed in the older tab')
+})
+
 test('an expired link says so without breaking the page', async ({ page }) => {
   // React reports markup the browser had to repair as an uncaught error.
   const errors: string[] = []

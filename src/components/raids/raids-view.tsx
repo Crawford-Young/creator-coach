@@ -1,8 +1,9 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Radio, RefreshCw, TriangleAlert } from 'lucide-react'
+import { toast } from 'sonner'
 import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
 import type { FitSentences } from '@/components/raids/fit-sentence'
@@ -12,6 +13,10 @@ import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { RaidsTabs } from '@/components/raids/raids-tabs'
 import { usePendingRaid, type QueuedRaid } from '@/components/raids/use-pending-raid'
+import {
+  NOT_REFRESHED_MESSAGE,
+  useReachableRefresh,
+} from '@/components/raids/use-reachable-refresh'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { RaidCandidate, RaidFinder, ReadyRaidFinder } from '@/lib/raids/finder'
 import { FIT_SENTENCE_ROWS, PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
@@ -52,10 +57,18 @@ interface Failure {
   readonly code: RaidErrorCode | null
 }
 
+interface HiddenChannel {
+  readonly broadcasterId: string
+  readonly name: string
+}
+
 interface Message {
   readonly needsSignIn?: boolean
   readonly isError: boolean
   readonly text: string
+  /** The channel an Undo button beside this message puts back. */
+  readonly undo?: HiddenChannel
+  readonly isUndoing?: boolean
 }
 
 async function answerTo<Result>(action: Promise<Result>): Promise<Result | Failure> {
@@ -68,6 +81,10 @@ async function answerTo<Result>(action: Promise<Result>): Promise<Result | Failu
 
 function failureText({ code }: Failure): string {
   return code === null ? UNREACHABLE_MESSAGE : RAID_ERROR_MESSAGE[code]
+}
+
+function needsSignIn({ code }: Failure): boolean {
+  return code === 'reauth' || code === 'signed_out'
 }
 
 // The lint rule for pure renders takes Date.now() in a click handler for one in a render.
@@ -94,10 +111,15 @@ function loadedRaid(finder: RaidFinder): QueuedRaid | null {
 function statusText(
   finder: RaidFinder,
   asking: RaidCandidate | null,
+  isCanceling: boolean,
   pending: QueuedRaid | null,
   hasUnknownRaid: boolean,
 ): string {
   if (asking) return `Asking Twitch to raid ${channelName(asking)}.`
+  if (isCanceling) {
+    const target = pending ? ` to ${pending.name}` : ''
+    return `Asking Twitch to cancel the raid${target}.`
+  }
   if (pending) return `Raid to ${pending.name} is queued. Twitch shows a 90-second countdown.`
   if (hasUnknownRaid) return UNKNOWN_RAID_TEXT
   if (finder.status === 'unavailable') {
@@ -125,6 +147,7 @@ export interface RaidsViewProps {
   readonly startRaid: (input: ChannelInput) => Promise<RaidStartResult>
   readonly cancelRaid: () => Promise<RaidActionResult>
   readonly dontSuggest: (input: ChannelInput) => Promise<RaidActionResult>
+  readonly suggestAgain: (input: ChannelInput) => Promise<RaidActionResult>
 }
 
 /**
@@ -139,9 +162,9 @@ export function RaidsView({
   startRaid,
   cancelRaid,
   dontSuggest,
+  suggestAgain,
 }: RaidsViewProps): React.JSX.Element {
-  const router = useRouter()
-  const [isRefreshing, startRefresh] = useTransition()
+  const { isRefreshing, refresh } = useReachableRefresh()
   const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set())
   const [message, setMessage] = useState<Message | null>(null)
   const [asking, setAsking] = useState<RaidCandidate | null>(null)
@@ -149,6 +172,8 @@ export function RaidsView({
   const refreshButton = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const dontSuggestButtons = useRef(new Map<string, HTMLButtonElement>())
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const restoringIds = useRef(new Set<string>())
 
   // A ref, because a second click can land before the state renders.
   const isAsking = useRef(false)
@@ -165,18 +190,41 @@ export function RaidsView({
   const candidates = isReady ? finder.candidates : []
   const visible = candidates.filter((candidate) => !hiddenIds.has(candidate.broadcasterId))
   const isBlocked = !isReady || finder.ownViewers === null || asking !== null || hasRaid
+  const offeredUndo = message?.undo
+
+  // The page as it is when an answer arrives, not as it was when it was asked for.
+  const latest = useRef({ candidates, isRefreshing })
+  useLayoutEffect(() => {
+    latest.current = { candidates, isRefreshing }
+  })
+  const latestMessage = useRef<Message | null>(null)
+
+  function say(next: Message | null): void {
+    latestMessage.current = next
+    setMessage(next)
+  }
+
+  /** Whether nothing newer was said. A Refresh leaves no message, so none to talk over. */
+  function isLatest(progress: Message): boolean {
+    return latestMessage.current === progress || latestMessage.current === null
+  }
+
+  // Whatever takes Undo away, focus must not fall back to the document.
+  const undoRef = useCallback((button: HTMLButtonElement) => {
+    undoButton.current = button
+    return () => {
+      if (document.activeElement === button) refreshButton.current?.focus()
+    }
+  }, [])
 
   // Focus would fall back to the document when the button goes away.
   function leaveCancelButton(): void {
     if (document.activeElement === cancelButton.current) refreshButton.current?.focus()
   }
 
-  function refresh(): void {
-    startRefresh(() => router.refresh())
-  }
-
-  function showFailure({ code }: Failure, text: string): void {
-    setMessage({ isError: true, text, needsSignIn: code === 'reauth' })
+  function showFailure(failure: Failure, text: string): void {
+    const { code } = failure
+    say({ isError: true, text, needsSignIn: needsSignIn(failure) })
     if (code && OUTDATED_PAGE_CODES.has(code)) refresh()
   }
 
@@ -184,7 +232,7 @@ export function RaidsView({
     if (isAsking.current) return
     isAsking.current = true
     const { broadcasterId } = candidate
-    setMessage(null)
+    say(null)
     setAsking(candidate)
     const result = await answerTo(startRaid({ broadcasterId }))
     isAsking.current = false
@@ -208,7 +256,7 @@ export function RaidsView({
   }
 
   async function handleCancel(): Promise<void> {
-    setMessage(null)
+    say(null)
     setIsCanceling(true)
     const result = await answerTo(cancelRaid())
     setIsCanceling(false)
@@ -220,7 +268,7 @@ export function RaidsView({
     if (!result.ok) showFailure(result, failureText(result))
     else {
       const text = pending ? `Raid to ${pending.name} canceled.` : 'Raid canceled.'
-      setMessage({ isError: false, text })
+      say({ isError: false, text })
     }
   }
 
@@ -231,12 +279,70 @@ export function RaidsView({
     const nextButton = neighbor && dontSuggestButtons.current.get(neighbor.broadcasterId)
     ;(nextButton ?? refreshButton.current)?.focus()
     setHiddenIds((ids) => new Set(ids).add(broadcasterId))
-    setMessage({ isError: false, text: `${name} will not be suggested again.` })
+    const progress: Message = { isError: false, text: `Removing ${name} from your suggestions…` }
+    say(progress)
 
     const result = await answerTo(dontSuggest({ broadcasterId }))
-    if (result.ok) return
+    const undo: HiddenChannel = { broadcasterId, name }
+    if (result.ok) {
+      const done = { isError: false, text: `${name} will not be suggested again.`, undo }
+      // Anything said since is newer than this answer, so it stays.
+      if (latestMessage.current === progress) say(done)
+      return
+    }
+    unhide(broadcasterId)
+    const text = `${name} is back on the list. ${failureText(result)}`
+    if (isLatest(progress)) say({ isError: true, text, needsSignIn: needsSignIn(result) })
+    else toast.error(text)
+  }
+
+  function unhide(broadcasterId: string): void {
     setHiddenIds((ids) => new Set([...ids].filter((id) => id !== broadcasterId)))
-    showFailure(result, `${name} is back on the list. ${failureText(result)}`)
+  }
+
+  async function handleUndo(undo: HiddenChannel): Promise<void> {
+    const { broadcasterId, name } = undo
+    if (restoringIds.current.has(broadcasterId)) return
+    restoringIds.current.add(broadcasterId)
+    const text = `Putting ${name} back…`
+    const progress: Message = { isError: false, text, undo, isUndoing: true }
+    say(progress)
+
+    const result = await answerTo(suggestAgain({ broadcasterId }))
+    restoringIds.current.delete(broadcasterId)
+    if (!result.ok) {
+      const failed: Message = {
+        isError: true,
+        text: `${name} could not be put back. ${failureText(result)}`,
+        needsSignIn: needsSignIn(result),
+        undo,
+      }
+      if (isLatest(progress)) say(failed)
+      else {
+        toast.error(failed.text, {
+          action: { label: 'Undo', onClick: () => handleUndo(undo) },
+          // Nothing else on the page can bring the channel back, so it waits to be read.
+          duration: Infinity,
+          closeButton: true,
+        })
+      }
+      return
+    }
+
+    const hadFocus = document.activeElement === undoButton.current
+    const done = { isError: false, text: `${name} can be suggested again.` }
+    // The row's button has to exist before it can take focus.
+    flushSync(() => {
+      unhide(broadcasterId)
+      if (latestMessage.current === progress) say(done)
+    })
+    if (hadFocus) {
+      const target = dontSuggestButtons.current.get(broadcasterId) ?? refreshButton.current
+      target?.focus()
+    }
+    // A list built while the channel was hidden does not have it, and one on its way may not.
+    const isListed = latest.current.candidates.some((row) => row.broadcasterId === broadcasterId)
+    if (!isListed || latest.current.isRefreshing) refresh()
   }
 
   return (
@@ -248,8 +354,11 @@ export function RaidsView({
           variant="outline"
           isBlocked={isRefreshing}
           onClick={() => {
-            setMessage(null)
-            refresh()
+            say(null)
+            // Anything said since is newer than this Refresh, so it stays.
+            refresh(() => {
+              if (!latestMessage.current) say({ isError: true, text: NOT_REFRESHED_MESSAGE })
+            })
           }}
         >
           <RefreshCw size={ICON_SIZE} aria-hidden />
@@ -266,7 +375,7 @@ export function RaidsView({
           className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 break-words"
         >
           <p id={STATUS_ID} className="min-w-0">
-            {statusText(finder, asking, pending, hasUnknownRaid)}
+            {statusText(finder, asking, isCanceling, pending, hasUnknownRaid)}
           </p>
           {message && (
             <p className="flex min-w-0 items-start gap-2">
@@ -281,6 +390,17 @@ export function RaidsView({
             </p>
           )}
         </div>
+        {offeredUndo && (
+          <BlockableButton
+            ref={undoRef}
+            variant="outline"
+            isBlocked={message.isUndoing ?? false}
+            aria-label={`Undo: suggest ${offeredUndo.name} again`}
+            onClick={() => handleUndo(offeredUndo)}
+          >
+            Undo
+          </BlockableButton>
+        )}
         {message?.needsSignIn && <RaidSigninButton />}
         {hasRaid && (
           <BlockableButton
@@ -289,7 +409,7 @@ export function RaidsView({
             isBlocked={isCanceling}
             onClick={handleCancel}
           >
-            Cancel raid
+            {isCanceling ? 'Canceling' : 'Cancel raid'}
           </BlockableButton>
         )}
       </div>

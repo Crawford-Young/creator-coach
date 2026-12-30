@@ -7,8 +7,11 @@ vi.mock('@/lib/tenant', () => ({
   UnauthorizedError: class extends Error {},
 }))
 
+vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
+
 import { GET } from '@/app/api/connections/google/start/route'
 import { GOOGLE_STATE_COOKIE } from '@/lib/connections/google-link'
+import { reportError } from '@/lib/report-error'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 
 const request = new NextRequest('http://localhost:3000/api/connections/google/start')
@@ -28,8 +31,14 @@ describe('google start', () => {
     expect(response.cookies.get(GOOGLE_STATE_COOKIE)).toBeUndefined()
   })
 
-  it('does not hide any other failure', async () => {
-    vi.mocked(requireCreator).mockRejectedValueOnce(new Error('database down'))
-    await expect(GET(request)).rejects.toThrow('database down')
+  it('reports any other failure and says on settings that it was ours', async () => {
+    const down = new Error('database down')
+    vi.mocked(requireCreator).mockRejectedValueOnce(down)
+    const response = await GET(request)
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/settings?googleLinkError=our_side',
+    )
+    expect(response.cookies.get(GOOGLE_STATE_COOKIE)).toBeUndefined()
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(down)
   })
 })

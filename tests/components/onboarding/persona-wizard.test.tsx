@@ -11,7 +11,7 @@ import { savePersonaProfile } from '@/lib/actions/persona'
 import { toast } from '@/lib/ui'
 
 vi.mock('@/lib/actions/persona', () => ({
-  savePersonaProfile: vi.fn().mockResolvedValue({ ok: true }),
+  savePersonaProfile: vi.fn(),
 }))
 
 function stubMachineTimezone(timeZone: string): void {
@@ -25,8 +25,9 @@ function stubMachineTimezone(timeZone: string): void {
 
 const USER = 'user-1'
 
-const push = vi.fn()
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
+const SAVED = { ok: true, updatedAt: new Date() } as const
+const replace = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 
 vi.mock('@/lib/ui', async () => {
   const actual = await vi.importActual<typeof import('@/lib/ui')>('@/lib/ui')
@@ -49,9 +50,9 @@ afterEach(() => {
 
 beforeEach(() => {
   sessionStorage.clear()
-  push.mockClear()
+  replace.mockClear()
   savePersonaProfileMock.mockClear()
-  savePersonaProfileMock.mockResolvedValue({ ok: true })
+  savePersonaProfileMock.mockResolvedValue(SAVED)
   toastSuccess.mockClear()
   toastError.mockClear()
 })
@@ -215,9 +216,10 @@ describe('PersonaWizard', () => {
         },
       },
       USER,
+      null,
     )
     expect(toastSuccess).toHaveBeenCalledWith('Persona profile saved')
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
   })
 
   it('suggests the timezone on its own chapter and keeps one that was picked', async () => {
@@ -312,7 +314,7 @@ describe('PersonaWizard', () => {
     expect(freed).toHaveFocus()
     expect(toastError).toHaveBeenCalledWith('Could not save your persona profile')
     expect(toastSuccess).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
   })
 })
 
@@ -461,14 +463,14 @@ describe('PersonaWizard draft', () => {
     await completeRhythm(user)
     await user.click(save())
 
-    expect(push).toHaveBeenCalledWith('/')
+    expect(replace).toHaveBeenCalledWith('/')
   })
 
   it('drops the draft once the save succeeds, and not before', async () => {
     let finish: () => void = () => undefined
     savePersonaProfileMock.mockReturnValueOnce(
       new Promise((resolve) => {
-        finish = () => resolve({ ok: true })
+        finish = () => resolve(SAVED)
       }),
     )
     const user = userEvent.setup()
@@ -495,7 +497,7 @@ describe('PersonaWizard draft', () => {
 
     expect(toastError).toHaveBeenCalledExactlyOnceWith('A different account')
     expect(toastSuccess).not.toHaveBeenCalled()
-    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
     expect(save()).toHaveAttribute('aria-disabled', 'false')
     expect(sessionStorage).toHaveLength(1)
   })

@@ -5,7 +5,7 @@ import { getCsrfToken, signOut } from 'next-auth/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OnboardingPage from '@/app/onboarding/page'
 
-vi.mock('next/navigation', () => ({ redirect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('next/navigation', () => ({ redirect: vi.fn(), useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ getCsrfToken: vi.fn(), signOut: vi.fn() }))
 vi.mock('@/lib/auth', () => ({
   auth: vi.fn(() => Promise.resolve({ user: { id: 'u1', name: 'Aria' } })),

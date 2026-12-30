@@ -8,9 +8,10 @@ import { toChartPoints } from '@/components/ui/chart/segment'
 import { hasSeriesColor } from '@/components/ui/chart/series-color'
 import { TrendChart, type TrendSeries } from '@/components/ui/chart/trend-chart'
 import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
-import { CONTENT_PATH } from '@/lib/content-query'
+import { listHref } from '@/lib/content-query'
 import { DATE_FORMAT } from '@/lib/format'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
+import { rangeEndsYesterday } from '@/lib/metrics/deltas'
 import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
 import type { ContentDetail } from '@/lib/metrics/content-item'
 import type { DayMetrics } from '@/lib/metrics/query'
@@ -87,7 +88,7 @@ export interface ItemDetailProps {
   readonly item: ContentDetail
   readonly series: readonly DayMetrics[]
   readonly range: RangePreset
-  /** The request's search params, so the range picker preserves its siblings. */
+  /** The request's search params: the range picker and the way back keep them. */
   readonly params?: URLSearchParams
   /** The request's instant; the page owns the clock, as on the Overview. */
   readonly now: number
@@ -110,6 +111,7 @@ export function ItemDetail({
     range,
     new Date(now),
     series.map((point) => point.day),
+    rangeEndsYesterday(series, new Date(now)),
   )
   const charts = toItemCharts(item, series, rangeDays)
   const hasReadings = charts.some((chart) => chart.series.points.some((point) => point.v !== null))
@@ -119,7 +121,7 @@ export function ItemDetail({
       <div>
         {/* Pulled left so the arrow, not the button's padding, lines up with the page. */}
         <Button asChild size="sm" variant="ghost" className="-ml-3">
-          <Link href={CONTENT_PATH}>
+          <Link href={listHref(params)}>
             <ArrowLeft aria-hidden="true" size={ICON_SIZE} />
             Back to content
           </Link>
@@ -195,8 +197,12 @@ export function ItemDetail({
         ) : (
           <EmptyPanel
             icon={<CalendarClock />}
-            message="No metric history yet"
-            description="Nothing was recorded for this item in the selected range. Each nightly sync adds a reading."
+            message={range === 'all' ? 'No metric history yet' : 'No readings in this range'}
+            description={
+              range === 'all'
+                ? 'Nothing has been recorded for this item yet. Each nightly sync adds a reading.'
+                : 'A longer range may have some.'
+            }
           />
         )}
       </section>

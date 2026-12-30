@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { DashboardOverview } from '@/components/dashboard/overview'
+import type { DayMetrics } from '@/lib/metrics/query'
 import {
   OFFLINE,
   OVERVIEW_NOW,
@@ -62,6 +63,82 @@ describe('DashboardOverview', () => {
     expect(
       screen.getByRole('heading', { name: 'Watch time (minutes per day)' }),
     ).toBeInTheDocument()
+  })
+
+  // Twitch read today and YouTube's nightly reading is still missing.
+  it('compares seven days on both cards when only one platform has read today', () => {
+    const readings = (platform: 'twitch' | 'youtube', newestDay: number): DayMetrics[] =>
+      Array.from({ length: 8 }, (_, index) => ({
+        day: `2026-08-${String(newestDay - 7 + index).padStart(2, '0')}`,
+        platform,
+        metrics: { subscribers: 100 + index, watchTimeMin: 10 + index },
+      }))
+
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={[...readings('youtube', 9), ...readings('twitch', 10)]}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    const platforms = within(screen.getByRole('region', { name: 'Platforms' }))
+    expect(
+      platforms.getAllByTestId('metric-trend-subscribers').map((trend) => trend.textContent),
+    ).toEqual(['+7 in range', '+7 in range'])
+    // Seven days of watch time, without the day they are compared with.
+    expect(platforms.getByText('98')).toBeInTheDocument()
+    const watchTime = screen.getByRole('table', { name: /watch time/i })
+    const days = within(watchTime).getAllByRole('rowheader')
+    expect(days).toHaveLength(7)
+    expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 3', 'Aug 9'])
+  })
+
+  // YouTube was linked today and has nothing yet; Twitch's last reading is Aug 9.
+  it('adds no empty day to a shared chart for a platform without readings', () => {
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={Array.from({ length: 8 }, (_, index) => ({
+          day: `2026-08-${String(2 + index).padStart(2, '0')}`,
+          platform: 'twitch' as const,
+          metrics: { followers: 100 + index },
+        }))}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    const followers = screen.getByRole('table', { name: /followers & subscribers/i })
+    const days = within(followers).getAllByRole('rowheader')
+    expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 2', 'Aug 9'])
+  })
+
+  // Linking YouTube fills in its past watch time; its first nightly reading is still to come.
+  it('adds no empty day for a platform that only has its past daily values', () => {
+    const series = Array.from({ length: 8 }, (_, index): DayMetrics[] => {
+      const day = `2026-08-${String(2 + index).padStart(2, '0')}`
+      return [
+        { day, platform: 'twitch', metrics: { followers: 100 + index } },
+        { day, platform: 'youtube', metrics: { watchTimeMin: 14 } },
+      ]
+    }).flat()
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    const followers = screen.getByRole('table', { name: /followers & subscribers/i })
+    const days = within(followers).getAllByRole('rowheader')
+    expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 2', 'Aug 9'])
   })
 
   it('surfaces the reauth banner above the cards', () => {

@@ -1,5 +1,6 @@
 import type { Platform } from '@/db'
 import type { DayMetrics } from '@/lib/metrics/query'
+import { MS_PER_DAY, rangeDayKeys, toDayKey, type RangePreset } from '@/lib/metrics/range'
 
 export type MetricKind = 'point' | 'daily'
 
@@ -31,6 +32,43 @@ export type MetricKey = keyof typeof METRIC_KINDS
 // plain strings off a snapshot document, which is exactly the untrusted-key
 // case the literal-keyed type above must NOT accept.
 const KIND_BY_KEY: Readonly<Partial<Record<string, MetricKind>>> = METRIC_KINDS
+
+/** Only the nightly reading writes these; linking YouTube fills in daily values alone. */
+function hasRunningTotal(point: DayMetrics): boolean {
+  return Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point')
+}
+
+/**
+ * True while a bounded range should end yesterday: yesterday has a running
+ * total and today has none yet, as before the nightly reading. With neither,
+ * the sync is not merely pending and the range ends today.
+ */
+export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): boolean {
+  const measured = (day: string): boolean =>
+    series.some((point) => point.day === day && hasRunningTotal(point))
+  return !measured(toDayKey(now.getTime())) && measured(toDayKey(now.getTime() - MS_PER_DAY))
+}
+
+/**
+ * The day axis of one platform. Each has its own, because one platform's
+ * nightly reading can be in while another's is still missing. A platform with no
+ * nightly reading yet follows the others, so it adds no empty day to a shared chart.
+ */
+export function platformDayKeys(
+  range: RangePreset,
+  now: Date,
+  series: readonly DayMetrics[],
+  platform: Platform,
+): string[] {
+  const own = series.filter((point) => point.platform === platform && hasRunningTotal(point))
+  const presentDays = series.map((point) => point.day)
+  return rangeDayKeys(
+    range,
+    now,
+    presentDays,
+    rangeEndsYesterday(own.length > 0 ? own : series, now),
+  )
+}
 
 /** A cumulative running total: endpoints and the growth between them. */
 export interface PointDelta {
@@ -69,7 +107,8 @@ export type MetricDelta = PointDelta | DailyTotal
  * Daily metrics (watchTimeMin/subscribersGained) are per-day values, not
  * running totals — a first-minus-last delta would be meaningless for them,
  * so they report `{ kind: 'daily', total }`, the SUM across every day the
- * metric appears.
+ * metric appears. `baselineDay` is left out of that sum: a bounded range of N
+ * days also holds the day it is compared with, which is not one of the N.
  *
  * A key absent from `METRIC_KINDS` yields NO entry at all — a platform whose
  * series carries only unclassified keys still appears, mapped to an empty
@@ -77,6 +116,7 @@ export type MetricDelta = PointDelta | DailyTotal
  */
 export function computeDeltas(
   series: readonly DayMetrics[],
+  baselineDay?: string,
 ): Partial<Record<Platform, Record<string, MetricDelta>>> {
   const result: Partial<Record<Platform, Record<string, MetricDelta>>> = {}
 
@@ -84,7 +124,7 @@ export function computeDeltas(
     const platformMetrics = (result[point.platform] ??= {})
     for (const [metric, value] of Object.entries(point.metrics)) {
       const kind = KIND_BY_KEY[metric]
-      if (kind === undefined) {
+      if (kind === undefined || (kind === 'daily' && point.day === baselineDay)) {
         continue
       }
       const existing = platformMetrics[metric]

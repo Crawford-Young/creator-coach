@@ -3,6 +3,7 @@ import {
   seedContentItem,
   seedCreator,
   seedItemDays,
+  seedItemReading,
   seedPersona,
   seedPlatformAccount,
   seedSession,
@@ -13,6 +14,8 @@ import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 3
+// Older than the drill-down's default 30 days.
+const OLD_READING_AGE_DAYS = 200
 // First navigation pays the dev-mode compile of the drill-down module graph.
 const FILE_TIMEOUT_MS = 60_000
 const OK_STATUS = 200
@@ -164,6 +167,51 @@ test('an item title keeps a readable width beside the sidebar', async ({ page, c
     const heading = await page.getByRole('heading', { level: 1 }).boundingBox()
     expect(heading?.width, `at ${width}`).toBeGreaterThanOrEqual(atLeast)
   }
+})
+
+test('an item last measured before the range points to a longer one', async ({ page, context }) => {
+  const { sessionToken, userId } = await seedSession()
+  const creatorId = await seedCreator(userId)
+  await seedPersona(creatorId)
+  const externalId = await seedContentItem(creatorId, {
+    platform: 'youtube',
+    type: 'video',
+    title: 'Old video',
+    publishedAt: new Date('2025-01-10T18:00:00.000Z'),
+  })
+  await seedItemReading(creatorId, 'youtube', externalId, OLD_READING_AGE_DAYS, { views: 77 })
+  await authenticate(context, sessionToken)
+
+  await page.goto(await itemHref(page, 'Old video'))
+  await expect(page.getByText('No readings in this range')).toBeVisible()
+
+  await page
+    .getByRole('navigation', { name: 'Date range' })
+    .getByRole('link', { name: 'All time' })
+    .click()
+  await expect(
+    page.getByRole('table', { name: 'Views' }).getByRole('cell', { name: '77' }),
+  ).toHaveCount(1)
+})
+
+test('the way back from an item keeps the list’s filters and sort', async ({ page, context }) => {
+  await seedCreatorLibrary(context)
+  const list = 'platform=youtube&sort=views&dir=asc'
+  await page.goto(`/content?${list}`)
+
+  await page.getByRole('link', { name: 'Patch notes video' }).click()
+  await expect(page).toHaveURL(new RegExp(`/content/[0-9a-f]{24}\\?${list}$`))
+  await page
+    .getByRole('navigation', { name: 'Date range' })
+    .getByRole('link', { name: '7 days' })
+    .click()
+  await expect(page).toHaveURL(new RegExp(`${list}&range=7d$`))
+  // A reload keeps the way back.
+  await page.reload()
+
+  await page.getByRole('link', { name: 'Back to content' }).click()
+  await expect(page).toHaveURL(`${BASE_URL}/content?${list}`)
+  await expect(page.getByRole('link', { name: 'Ranked grind VOD' })).toHaveCount(0)
 })
 
 test('a Twitch item charts views only', async ({ page, context }) => {

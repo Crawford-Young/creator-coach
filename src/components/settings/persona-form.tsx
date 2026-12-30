@@ -24,17 +24,22 @@ const ALL_FIELDS = CHAPTERS.flatMap(chapterFields)
 
 export interface PersonaFormProps {
   readonly profile: PersonaProfile
+  /** The version of `profile`; the save is refused once another has replaced it. */
+  readonly updatedAt: Date
   /** Whose answers these are; the save is refused for any other account. */
   readonly userId: string
 }
 
 /** The saved persona, every chapter at once: editing needs no walkthrough. */
-export function PersonaForm({ profile, userId }: PersonaFormProps): React.JSX.Element {
+export function PersonaForm({ profile, updatedAt, userId }: PersonaFormProps): React.JSX.Element {
   const router = useRouter()
   const idPrefix = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const [state, setState] = useState<PersonaFormState>(() => toFormState(profile))
   const [saved, setSaved] = useState(state)
+  // State, not the prop: it belongs to the answers on screen, which new props
+  // do not replace.
+  const [openedAt, setOpenedAt] = useState(updatedAt)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const hydrated = useHydrated()
@@ -66,12 +71,14 @@ export function PersonaForm({ profile, userId }: PersonaFormProps): React.JSX.El
       const result = await savePersonaProfile(
         personaProfileSchema.parse(assembleProfile(state)),
         userId,
+        openedAt,
       )
       if (!result.ok) {
         toast.error(result.message)
         return
       }
       setSaved(state)
+      setOpenedAt(result.updatedAt)
       toast.success('Persona profile saved')
       // Drops the client cache, so coming back shows the saved answers.
       router.refresh()
