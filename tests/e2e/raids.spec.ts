@@ -63,6 +63,20 @@ async function confirmRaid(page: Page, name: string): Promise<void> {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Queue raid' }).click()
 }
 
+/** Keeps every server action waiting until the returned function is called. */
+async function holdActions(page: Page): Promise<() => void> {
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(
+    (url) => url.pathname === '/raids',
+    async (route) => {
+      if (route.request().method() === 'POST') await held
+      await route.continue()
+    },
+  )
+  return release
+}
+
 test.describe.configure({ mode: 'serial', timeout: FILE_TIMEOUT_MS })
 
 test.beforeEach(async () => {
@@ -278,6 +292,30 @@ test('sends a signed-out visitor to sign in with a real redirect', async ({ requ
   expect(response.status()).toBe(307)
   expect(response.headers().location).toBe('/signin')
 })
+
+for (const theme of THEMES) {
+  test(`says it is canceling while the answer is on its way, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedRaider(context)
+    await preferTheme(page, theme)
+    await page.goto('/raids')
+    await confirmRaid(page, 'Nova')
+    await expect(page.getByRole('main').getByRole('status')).toHaveText(QUEUED_NOVA)
+    const release = await holdActions(page)
+
+    await page.getByRole('button', { name: 'Cancel raid' }).click()
+
+    await expect(page.getByRole('main').getByRole('status')).toHaveText(
+      'Asking Twitch to cancel the raid to Nova.',
+    )
+    await expect(page.getByRole('button', { name: 'Canceling' })).toBeDisabled()
+    await expectNoAxeViolations(page, theme)
+    release()
+    await expect(page.getByText('Raid to Nova canceled.')).toBeVisible()
+  })
+}
 
 for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
