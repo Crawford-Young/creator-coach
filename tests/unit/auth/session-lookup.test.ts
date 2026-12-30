@@ -163,8 +163,6 @@ describe('whoever asks for the session', () => {
     ['/onboarding', OnboardingPage],
     ['saving a profile', () => savePersonaProfile({}, 'u1', null)],
     ['a raid action', cancelRaid],
-    ['connecting YouTube', () => googleStart(new NextRequest('http://localhost:3000/start'))],
-    ['the return from Google', () => googleCallback(new NextRequest('http://localhost:3000/cb'))],
   ]
 
   it.each(readers)('%s fails when it could not be looked up', async (_label, read) => {
@@ -172,6 +170,19 @@ describe('whoever asks for the session', () => {
     breakSession('findOne', token)
 
     await expect(as(token, read)).rejects.toThrow(LOOKUP_FAILED)
+  })
+
+  it.each([
+    ['connecting YouTube', googleStart],
+    ['the return from Google', googleCallback],
+  ])('%s leads back to settings when it could not be looked up', async (_label, route) => {
+    const token = await storeSession()
+    breakSession('findOne', token)
+
+    const response = await as(token, () => route(new NextRequest('http://localhost:3000/link')))
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/settings?googleLinkError=our_side',
+    )
   })
 
   it('still sends someone signed out to sign in', async () => {

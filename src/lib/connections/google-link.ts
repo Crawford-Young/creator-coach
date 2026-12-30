@@ -31,6 +31,11 @@ function googleCallbackRedirectUri(): string {
   return `${env.NEXT_PUBLIC_APP_URL}/api/connections/google/callback`
 }
 
+/** Settings says why the link failed. A fixed code follows: nothing Google sends is repeated. */
+export const LINK_FAILED_PATH = '/settings?googleLinkError='
+/** The code for a failure that trying again with Google cannot fix. */
+export const LINK_OUR_SIDE = 'our_side'
+
 export class StateMismatchError extends Error {
   constructor(message = 'OAuth state mismatch') {
     super(message)

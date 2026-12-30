@@ -79,4 +79,15 @@ describe('google callback failures', () => {
     expect(response.headers.get('location')).toBe('http://localhost:3000/')
     expect(handleGoogleCallback).not.toHaveBeenCalled()
   })
+
+  it('says it was our side, and reports it, when nobody could be looked up', async () => {
+    const down = new Error('database down')
+    vi.mocked(requireCreator).mockRejectedValueOnce(down)
+    const response = await GET(new NextRequest(CALLBACK_URL))
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/settings?googleLinkError=our_side',
+    )
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(down)
+    expect(handleGoogleCallback).not.toHaveBeenCalled()
+  })
 })
