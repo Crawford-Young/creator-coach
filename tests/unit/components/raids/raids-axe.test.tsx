@@ -99,6 +99,16 @@ describe('Raids surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
+  it('raises no violations while a channel is being removed', async () => {
+    const container = await renderInShell(readyFinder(), {
+      dontSuggest: () => new Promise(() => {}),
+    })
+    await userEvent.click(screen.getByRole('button', { name: "Don't suggest Nova" }))
+
+    expect(screen.getByText('Removing Nova from your suggestions…')).toBeInTheDocument()
+    expect(await violationIds(container)).toEqual([])
+  })
+
   it('raises no violations with the confirm dialog open', async () => {
     await renderInShell(readyFinder())
     await userEvent.click(screen.getByRole('button', { name: 'Raid Nova' }))

@@ -782,6 +782,36 @@ describe("RaidsView don't suggest", () => {
     expect(screen.getByRole('status')).toHaveTextContent('Pixel will not be suggested again.')
   })
 
+  it('says it is removing them until the server agrees', async () => {
+    const answer = deferred<RaidActionResult>()
+    dontSuggest.mockReturnValue(answer.promise)
+    await renderView()
+
+    await userEvent.click(button("Don't suggest Orbit"))
+
+    expect(screen.getByRole('status')).toHaveTextContent('Removing Orbit from your suggestions…')
+    expect(screen.queryByText(/will not be suggested again/)).toBeNull()
+
+    await act(async () => answer.resolve(OK))
+
+    expect(screen.getByRole('status')).toHaveTextContent('Orbit will not be suggested again.')
+    expect(screen.queryByText(/^Removing/)).toBeNull()
+  })
+
+  it('does not talk over a newer message when the server agrees late', async () => {
+    const answer = deferred<RaidActionResult>()
+    dontSuggest.mockReturnValueOnce(answer.promise)
+    startRaid.mockResolvedValue({ ok: false, code: 'target_offline' })
+    await renderView()
+
+    await userEvent.click(button("Don't suggest Orbit"))
+    await confirmRaid('Nova')
+    await act(async () => answer.resolve(OK))
+
+    expect(screen.getByRole('status')).toHaveTextContent(RAID_ERROR_MESSAGE.target_offline)
+    expect(screen.queryByText(/will not be suggested again/)).toBeNull()
+  })
+
   it('moves focus to Refresh when no row is left, and says the list is used up', async () => {
     await renderView({ finder: readyFinder({ candidates: [NOVA], poolSize: 140 }) })
 
