@@ -318,6 +318,27 @@ for (const theme of THEMES) {
 }
 
 for (const theme of THEMES) {
+  test(`claims a channel is gone only once it is saved, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedRaider(context)
+    await preferTheme(page, theme)
+    await page.goto('/raids')
+    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    const release = await holdActions(page)
+
+    await page.getByRole('button', { name: "Don't suggest Orbit" }).click()
+
+    await expect(page.getByText('Removing Orbit from your suggestions…')).toBeVisible()
+    await expect(page.getByText('Orbit will not be suggested again.')).toHaveCount(0)
+    await expectNoAxeViolations(page, theme)
+    release()
+    await expect(page.getByText('Orbit will not be suggested again.')).toBeVisible()
+  })
+}
+
+for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedRaider(context)
     await preferTheme(page, theme)

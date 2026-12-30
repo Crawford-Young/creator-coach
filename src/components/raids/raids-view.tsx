@@ -234,10 +234,16 @@ export function RaidsView({
     const nextButton = neighbor && dontSuggestButtons.current.get(neighbor.broadcasterId)
     ;(nextButton ?? refreshButton.current)?.focus()
     setHiddenIds((ids) => new Set(ids).add(broadcasterId))
-    setMessage({ isError: false, text: `${name} will not be suggested again.` })
+    const progress: Message = { isError: false, text: `Removing ${name} from your suggestions…` }
+    setMessage(progress)
 
     const result = await answerTo(dontSuggest({ broadcasterId }))
-    if (result.ok) return
+    if (result.ok) {
+      const done = { isError: false, text: `${name} will not be suggested again.` }
+      // Anything said since is newer than this answer, so it stays.
+      setMessage((current) => (current === progress ? done : current))
+      return
+    }
     setHiddenIds((ids) => new Set([...ids].filter((id) => id !== broadcasterId)))
     showFailure(result, `${name} is back on the list. ${failureText(result)}`)
   }
