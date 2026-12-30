@@ -16,7 +16,7 @@ const MIN_TAP_PX = 44
 const QUEUED_NOVA = 'Raid to Nova is queued. Twitch shows a 90-second countdown.'
 
 // The first digit of the seeded Twitch id: see helpers/stub-upstreams.mjs.
-const SCENARIO = { live: '1', offline: '2', rateLimited: '3', claudeFails: '4' } as const
+const SCENARIO = { live: '1', offline: '2', rateLimited: '3', claudeFails: '4', slow: '6' } as const
 
 const client = new MongoClient('mongodb://127.0.0.1:27097')
 let accounts = 0
@@ -249,6 +249,35 @@ for (const theme of THEMES) {
     await expectNoAxeViolations(page, theme)
   })
 }
+
+for (const theme of THEMES) {
+  test(`says it is asking Twitch while the list loads, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedRaider(context, { scenario: 'slow' })
+    await preferTheme(page, theme)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/')
+    const heading = page.getByRole('heading', { level: 1, name: 'Raids & collabs' })
+
+    await page.getByRole('link', { name: 'Raids & collabs' }).click()
+
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('Asking Twitch…')
+    const before = await heading.boundingBox()
+    await expect(page.locator('main .animate-pulse').first()).toHaveCSS('animation-name', 'none')
+    await expectNoAxeViolations(page, theme)
+
+    await expect(page.getByText('Nova suits your regulars.')).toBeVisible({ timeout: 30_000 })
+    expect(await heading.boundingBox()).toEqual(before)
+  })
+}
+
+test('sends a signed-out visitor to sign in with a real redirect', async ({ request }) => {
+  const response = await request.get('/raids', { maxRedirects: 0 })
+  expect(response.status()).toBe(307)
+  expect(response.headers().location).toBe('/signin')
+})
 
 for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
