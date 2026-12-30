@@ -3,9 +3,11 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   CONTENT_PATH,
+  MAX_CONTENT_PAGE,
   clearFiltersHref,
   itemHref,
   listHref,
+  pageHref,
   DEFAULT_CONTENT_QUERY,
   filterHref,
   hasFilters,
@@ -60,6 +62,81 @@ describe('parseContentQuery', () => {
       dir: 'desc',
       type: 'clip',
     })
+  })
+})
+
+describe('parseContentQuery page', () => {
+  it('reads a positive whole page number up to the bound', () => {
+    expect(parseContentQuery(params('page=2')).page).toBe(2)
+    expect(parseContentQuery(params(`page=${MAX_CONTENT_PAGE}`)).page).toBe(MAX_CONTENT_PAGE)
+  })
+
+  // Page 1 is the default, so the query leaves it out like an unset filter.
+  it.each([
+    '',
+    '1',
+    '0',
+    '-2',
+    '2.5',
+    '1e2',
+    '0x10',
+    ' 3',
+    '02',
+    'two',
+    String(MAX_CONTENT_PAGE + 1),
+    '9'.repeat(400),
+  ])('reads %j as page 1', (value) => {
+    const query = parseContentQuery(new URLSearchParams({ page: value }))
+
+    expect(query).toEqual(DEFAULT_CONTENT_QUERY)
+  })
+})
+
+describe('pageHref', () => {
+  it('sets the page, keeping the filters and sort', () => {
+    expect(pageHref(3, params('type=vod&sort=views&dir=asc&page=2'))).toBe(
+      `${CONTENT_PATH}?type=vod&sort=views&dir=asc&page=3`,
+    )
+  })
+
+  it('leaves page 1 out', () => {
+    expect(pageHref(1, params('type=vod&page=2'))).toBe(`${CONTENT_PATH}?type=vod`)
+    expect(pageHref(1)).toBe(CONTENT_PATH)
+  })
+})
+
+describe('the page across the other links', () => {
+  it('goes back to page 1 when a filter changes or is cleared', () => {
+    const current = params('platform=twitch&sort=views&page=3')
+
+    expect(filterHref('type', 'vod', current)).toBe(
+      `${CONTENT_PATH}?platform=twitch&sort=views&type=vod`,
+    )
+    expect(filterHref('platform', undefined, current)).toBe(`${CONTENT_PATH}?sort=views`)
+    expect(clearFiltersHref(current)).toBe(`${CONTENT_PATH}?sort=views`)
+  })
+
+  it('keeps the page when the sort changes', () => {
+    expect(sortHref('views', DEFAULT_CONTENT_QUERY, params('page=3'))).toBe(
+      `${CONTENT_PATH}?page=3&sort=views&dir=desc`,
+    )
+  })
+
+  it('never writes page=1', () => {
+    const current = params('page=1')
+
+    expect(sortHref('views', DEFAULT_CONTENT_QUERY, current)).toBe(
+      `${CONTENT_PATH}?sort=views&dir=desc`,
+    )
+    expect(listHref(current)).toBe(CONTENT_PATH)
+    expect(itemHref('64b000000000000000000001', current)).toBe('/content/64b000000000000000000001')
+  })
+
+  it('carries the page to an item and back', () => {
+    const ID = '64b000000000000000000001'
+
+    expect(itemHref(ID, params('page=2'))).toBe(`/content/${ID}?page=2`)
+    expect(listHref(params('page=2&range=7d'))).toBe(`${CONTENT_PATH}?page=2`)
   })
 })
 

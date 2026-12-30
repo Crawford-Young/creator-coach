@@ -5,7 +5,7 @@ import { FindCursor, ObjectId } from 'mongodb'
 import { ZodError } from 'zod'
 import { collections, type ContentItemDoc, type MetricSnapshotDoc, type Platform } from '@/db'
 import { listContent } from '@/lib/metrics/content-list'
-import { CONTENT_LIST_LIMIT } from '@/lib/content-query'
+import { CONTENT_LIST_LIMIT, MAX_CONTENT_PAGE } from '@/lib/content-query'
 
 const NEWEST_FIRST = { sort: 'publishedAt', dir: 'desc' } as const
 
@@ -435,6 +435,76 @@ describe('listContent', () => {
         rows: [expect.objectContaining({ id: old._id.toHexString() })],
         truncated: false,
       })
+    })
+
+    it('reads the next window for page 2, sorted within it, with its metrics', async () => {
+      const creatorId = newCreatorId()
+      const docs = await insertMany(creatorId, CONTENT_LIST_LIMIT + 2)
+      const [oldest, second, newest] = [docs[0], docs[1], docs.at(-1)]
+      if (oldest === undefined || second === undefined || newest === undefined) {
+        throw new Error('seed failed')
+      }
+      await insertItemSnapshot(creatorId, 'twitch', oldest.externalId, '2026-08-05T12:00:00Z', {
+        views: 9,
+      })
+      await insertItemSnapshot(creatorId, 'twitch', newest.externalId, '2026-08-05T12:00:00Z', {
+        views: 1_000_000,
+      })
+
+      const { rows, truncated } = await listContent(creatorId, {
+        sort: 'views',
+        dir: 'desc',
+        page: 2,
+      })
+
+      expect(rows.map((row) => row.id)).toEqual([
+        oldest._id.toHexString(),
+        second._id.toHexString(),
+      ])
+      expect(rows[0]?.metrics).toEqual({ views: 9 })
+      expect(truncated).toBe(false)
+    })
+
+    it('flags older items past a later page too', async () => {
+      const creatorId = newCreatorId()
+      await insertMany(creatorId, CONTENT_LIST_LIMIT * 2 + 1)
+
+      const { rows, truncated } = await listContent(creatorId, { ...NEWEST_FIRST, page: 2 })
+
+      expect(rows).toHaveLength(CONTENT_LIST_LIMIT)
+      expect(truncated).toBe(true)
+    })
+
+    it('is empty past the end', async () => {
+      const creatorId = newCreatorId()
+      await insertMany(creatorId, 1)
+
+      expect(await listContent(creatorId, { ...NEWEST_FIRST, page: 2 })).toEqual({
+        rows: [],
+        truncated: false,
+      })
+    })
+
+    it('neither repeats nor drops items sharing a publish time across pages', async () => {
+      const creatorId = newCreatorId()
+      const sharedInstant = new Date('2026-08-01T12:00:00.000Z')
+      const docs = await insertMany(creatorId, CONTENT_LIST_LIMIT + 3)
+      await collections().contentItems.updateMany(
+        { creatorId },
+        { $set: { publishedAt: sharedInstant } },
+      )
+
+      const first = await listContent(creatorId, NEWEST_FIRST)
+      const next = await listContent(creatorId, { ...NEWEST_FIRST, page: 2 })
+
+      const ids = [...first.rows, ...next.rows].map((row) => row.id)
+      expect(ids).toEqual(docs.map((doc) => doc._id.toHexString()).reverse())
+    })
+
+    it.each([0, -1, 1.5, MAX_CONTENT_PAGE + 1])('rejects page %d', async (page) => {
+      await expect(listContent(newCreatorId(), { ...NEWEST_FIRST, page })).rejects.toBeInstanceOf(
+        ZodError,
+      )
     })
   })
 })

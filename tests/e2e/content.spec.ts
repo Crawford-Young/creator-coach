@@ -1,5 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import {
+  seedClips,
   seedContentItem,
   seedCreator,
   seedItemDays,
@@ -13,6 +14,8 @@ import { THEMES, expectNoAxeViolations, preferTheme } from './helpers/axe'
 const SESSION_COOKIE_NAME = 'authjs.session-token'
 const BASE_URL = 'http://localhost:3000'
 const SEEDED_DAYS = 3
+// CONTENT_LIST_LIMIT is 500: three clips are left for the second page.
+const PAGED_CLIPS = 503
 // First navigation pays the dev-mode compile of the content module graph.
 const FILE_TIMEOUT_MS = 60_000
 
@@ -213,6 +216,47 @@ test('the whole title cell opens the item, and a whole column head sorts', async
 })
 
 for (const theme of THEMES) {
+  test(`older items are a page away, and an item leads back there, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    const { sessionToken, userId } = await seedSession()
+    const creatorId = await seedCreator(userId)
+    await seedPersona(creatorId)
+    await seedClips(creatorId, PAGED_CLIPS)
+    await authenticate(context, sessionToken)
+    await preferTheme(page, theme)
+    await page.setViewportSize({ width: 390, height: 800 })
+    const main = page.getByRole('main')
+    const sideways = (): Promise<number> => main.evaluate((el) => el.scrollWidth - el.clientWidth)
+
+    await page.goto('/content')
+    await expect(
+      page.getByText('Showing the 500 most recently published items. Sorting ranks only these.'),
+    ).toBeVisible()
+    expect(await sideways()).toBe(0)
+
+    const pages = page.getByRole('navigation', { name: 'Content pages' })
+    await pages.getByRole('link', { name: 'Older items' }).click()
+    await expect(page).toHaveURL(/\/content\?page=2$/)
+    const notice = page.getByText(
+      'Showing items 501 to 503, newest first. Sorting ranks only these.',
+    )
+    // The new page starts at its top, not where the old one was scrolled to.
+    await expect(notice).toBeInViewport()
+    expect(await bodyTitles(page)).toEqual(['Clip 3', 'Clip 2', 'Clip 1'])
+    await expect(pages.getByRole('link', { name: 'Newer items' })).toBeVisible()
+    await expect(pages.getByRole('link', { name: 'Older items' })).toHaveCount(0)
+    expect(await sideways()).toBe(0)
+    await expectNoAxeViolations(page, theme)
+
+    await page.getByRole('link', { name: 'Clip 2', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Clip 2')
+    await page.getByRole('link', { name: 'Back to content' }).click()
+    await expect(page).toHaveURL(/\/content\?page=2$/)
+    await expect(notice).toBeVisible()
+  })
+
   test(`content page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedLibrary(context)
     await preferTheme(page, theme)

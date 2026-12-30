@@ -36,6 +36,30 @@ describe('Content surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
+  it('raises no violations with both page links', async () => {
+    const { container } = render(
+      <AppLayout>
+        <ContentLibrary
+          rows={CONTENT_ROWS}
+          query={{ ...DEFAULT_CONTENT_QUERY, page: 2 }}
+          truncated
+        />
+      </AppLayout>,
+    )
+
+    expect(await violationIds(container)).toEqual([])
+  })
+
+  it('raises no violations past the last page', async () => {
+    const { container } = render(
+      <AppLayout>
+        <ContentLibrary rows={[]} query={{ ...DEFAULT_CONTENT_QUERY, page: 9 }} />
+      </AppLayout>,
+    )
+
+    expect(await violationIds(container)).toEqual([])
+  })
+
   it('raises no violations for the empty library', async () => {
     const { container } = render(
       <AppLayout>

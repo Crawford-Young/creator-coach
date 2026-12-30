@@ -128,6 +128,8 @@ export async function findYouTubeAccount(creatorId: string): Promise<StoredAccou
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const MIDDAY_OFFSET_MS = 12 * 60 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+const FIRST_CLIP_MS = Date.UTC(2026, 0, 1)
 
 // Placeholder only: the dashboard read path never decrypts tokens, and
 // un-prefixed values pass through token-crypto as legacy plaintext.
@@ -199,6 +201,27 @@ export async function seedContentItem(creatorId: string, item: SeedContentItem):
     lastSyncAt: now,
   })
   return externalId
+}
+
+/** Many clips in one write, one minute apart: "Clip 1" is the oldest. */
+export async function seedClips(creatorId: string, count: number): Promise<void> {
+  const database = await db()
+  const now = new Date()
+  await database.collection('contentItems').insertMany(
+    Array.from({ length: count }, (_, index) => ({
+      _id: new ObjectId(),
+      creatorId,
+      platform: 'twitch',
+      type: 'clip',
+      externalId: `twitch-item-${randomUUID()}`,
+      title: `Clip ${index + 1}`,
+      publishedAt: new Date(FIRST_CLIP_MS + index * MINUTE_MS),
+      url: 'https://example.com/clip',
+      raw: {},
+      firstSeenAt: now,
+      lastSyncAt: now,
+    })),
+  )
 }
 
 // One item-scope snapshot per UTC day, ending today — the shape the daily

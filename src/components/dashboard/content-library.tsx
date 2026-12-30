@@ -5,12 +5,15 @@ import { ContentTable } from '@/components/dashboard/content-table'
 import { CONTENT_TYPE_LABEL } from '@/lib/content-labels'
 import {
   CONTENT_LIST_LIMIT,
+  MAX_CONTENT_PAGE,
   clearFiltersHref,
   filterHref,
   hasFilters,
+  pageHref,
   type ContentFilterKey,
   type ContentQuery,
 } from '@/lib/content-query'
+import { NUMBER_FORMAT } from '@/lib/format'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
 import { INGESTED_CONTENT_TYPES, INGESTED_PLATFORMS } from '@/lib/vocab'
 import type { ContentRow } from '@/lib/metrics/content-list'
@@ -74,15 +77,75 @@ function FilterNav({ label, filter, options, active, params }: FilterNavProps): 
   )
 }
 
-// With both filters set there is nothing left to narrow by, so nothing is offered.
-function truncatedNotice({ platform, type }: ContentQuery): string {
-  const shown = `Showing the ${CONTENT_LIST_LIMIT} most recently published`
-  if (platform !== undefined && type !== undefined) {
-    return `${shown} matches. Sorting ranks only these.`
+function windowNotice(page: number, count: number): string {
+  const before = (page - 1) * CONTENT_LIST_LIMIT
+  const shown =
+    page === 1
+      ? `Showing the ${NUMBER_FORMAT.format(CONTENT_LIST_LIMIT)} most recently published items.`
+      : `Showing items ${NUMBER_FORMAT.format(before + 1)} to ${NUMBER_FORMAT.format(before + count)}, newest first.`
+  return `${shown} Sorting ranks only these.`
+}
+
+interface PageNavProps {
+  readonly page: number
+  readonly hasOlder: boolean
+  readonly params?: URLSearchParams
+}
+
+function PageNav({ page, hasOlder, params }: PageNavProps): React.JSX.Element {
+  return (
+    <nav aria-label="Content pages" className="flex flex-wrap justify-between gap-2">
+      {page > 1 && (
+        <Button asChild size="sm" variant="outline">
+          <Link href={pageHref(page - 1, params)}>Newer items</Link>
+        </Button>
+      )}
+      {hasOlder && (
+        <Button asChild size="sm" variant="outline" className="ml-auto">
+          <Link href={pageHref(page + 1, params)}>Older items</Link>
+        </Button>
+      )}
+    </nav>
+  )
+}
+
+interface EmptyLibraryProps {
+  readonly query: ContentQuery
+  readonly params?: URLSearchParams
+}
+
+// Past the end comes first: it says nothing about the library or the filters.
+function EmptyLibrary({ query, params }: EmptyLibraryProps): React.JSX.Element {
+  if (query.page !== undefined) {
+    return (
+      <EmptyPanel
+        icon={<ListVideo />}
+        message="There are no items this far back"
+        action={
+          <Button asChild variant="outline">
+            <Link href={pageHref(1, params)}>Go to the newest items</Link>
+          </Button>
+        }
+      />
+    )
   }
-  const narrower =
-    platform !== undefined ? 'type' : type !== undefined ? 'platform' : 'platform or type'
-  return `${shown} items. Sorting ranks only these; filter by ${narrower} to reach older ones.`
+  const filtered = hasFilters(query)
+  return (
+    <EmptyPanel
+      icon={<ListVideo />}
+      message={filtered ? 'Nothing matches these filters' : 'No content synced yet'}
+      description={
+        filtered ? undefined : 'Your videos, VODs and clips appear here after the nightly sync.'
+      }
+      action={
+        filtered && (
+          <Button asChild variant="outline">
+            <Link href={clearFiltersHref(params ?? new URLSearchParams())}>Clear filters</Link>
+          </Button>
+        )
+      }
+    />
+  )
 }
 
 export interface ContentLibraryProps {
@@ -90,13 +153,13 @@ export interface ContentLibraryProps {
   readonly query: ContentQuery
   /** The request's search params, so every link keeps its siblings. */
   readonly params?: URLSearchParams
-  /** `listContent` left older items out of `rows`. */
+  /** The filtered library holds items older than `rows`. */
   readonly truncated?: boolean
 }
 
 /**
- * The `/content` surface: heading, platform and type filters, then the table —
- * or an empty state that says whether the library or the filter is empty.
+ * The `/content` surface: heading, platform and type filters, then the table and
+ * its page links — or an empty state that says what holds nothing.
  * Purely presentational; the page has already run the query.
  */
 export function ContentLibrary({
@@ -105,7 +168,9 @@ export function ContentLibrary({
   params,
   truncated = false,
 }: ContentLibraryProps): React.JSX.Element {
-  const filtered = hasFilters(query)
+  const page = query.page ?? 1
+  const hasOlder = truncated && page < MAX_CONTENT_PAGE
+  const windowed = rows.length > 0 && (page > 1 || truncated)
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <header className="flex flex-col gap-2">
@@ -126,27 +191,18 @@ export function ContentLibrary({
             params={params}
           />
         </div>
-        {truncated && <p className="text-sm text-muted-foreground">{truncatedNotice(query)}</p>}
+        {windowed && (
+          <p className="text-sm text-muted-foreground">{windowNotice(page, rows.length)}</p>
+        )}
       </header>
 
       {rows.length > 0 ? (
         <ContentTable rows={rows} query={query} params={params} />
       ) : (
-        <EmptyPanel
-          icon={<ListVideo />}
-          message={filtered ? 'Nothing matches these filters' : 'No content synced yet'}
-          description={
-            filtered ? undefined : 'Your videos, VODs and clips appear here after the nightly sync.'
-          }
-          action={
-            filtered && (
-              <Button asChild variant="outline">
-                <Link href={clearFiltersHref(params ?? new URLSearchParams())}>Clear filters</Link>
-              </Button>
-            )
-          }
-        />
+        <EmptyLibrary query={query} params={params} />
       )}
+
+      {windowed && <PageNav page={page} hasOlder={hasOlder} params={params} />}
     </div>
   )
 }

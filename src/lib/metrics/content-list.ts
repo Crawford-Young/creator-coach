@@ -4,6 +4,7 @@ import { contentTitle } from '@/lib/content-labels'
 import { queryLatestItemMetrics } from '@/lib/metrics/query'
 import {
   CONTENT_LIST_LIMIT,
+  contentPageSchema,
   contentSortSchema,
   contentTypeSchema,
   platformSchema,
@@ -32,6 +33,8 @@ export interface ListContentOptions {
   /** Re-validated against the column whitelist — never trusted as a field name. */
   readonly sort: string
   readonly dir: SortDirection
+  /** 1-based window of the filtered library, newest first. */
+  readonly page?: number
 }
 
 const listContentOptionsSchema = z.object({
@@ -39,6 +42,7 @@ const listContentOptionsSchema = z.object({
   type: contentTypeSchema.optional(),
   sort: contentSortSchema,
   dir: sortDirectionSchema,
+  page: contentPageSchema.default(1),
 })
 
 type Comparator = (a: ContentRow, b: ContentRow) => number
@@ -97,13 +101,13 @@ function compareBy(sort: ContentSortColumn, dir: SortDirection): Comparator {
 
 export interface ContentList {
   readonly rows: readonly ContentRow[]
-  /** True when the filtered library holds more than `CONTENT_LIST_LIMIT` items. */
+  /** True when the filtered library holds items older than this window. */
   readonly truncated: boolean
 }
 
 /**
- * The newest `CONTENT_LIST_LIMIT` items of the creator's filtered library,
- * each with its latest metrics, sorted. Two creator-scoped reads merged in
+ * One window of `CONTENT_LIST_LIMIT` items of the creator's filtered library,
+ * counted from the newest, each with its latest metrics, sorted. Two creator-scoped reads merged in
  * memory rather than a $lookup: the items are a plain find that the
  * `contentItems (creatorId, publishedAt, _id)` index can serve newest first
  * without a sort (under a selective platform filter the planner may pick the
@@ -116,7 +120,7 @@ export async function listContent(
   creatorId: string,
   options: ListContentOptions,
 ): Promise<ContentList> {
-  const { platform, type, sort, dir } = listContentOptionsSchema.parse(options)
+  const { platform, type, sort, dir, page } = listContentOptionsSchema.parse(options)
   const { contentItems } = collections()
 
   // One past the bound, so the read itself tells whether older items exist.
@@ -133,6 +137,7 @@ export async function listContent(
     // `_id` makes the order total, so items sharing a publish time cannot
     // swap in and out of the bounded window between reads.
     .sort({ publishedAt: -1, _id: -1 })
+    .skip((page - 1) * CONTENT_LIST_LIMIT)
     .limit(CONTENT_LIST_LIMIT + 1)
     .toArray()
   const docs = fetched.slice(0, CONTENT_LIST_LIMIT)

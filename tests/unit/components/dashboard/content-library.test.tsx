@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { ContentLibrary } from '@/components/dashboard/content-library'
-import { CONTENT_LIST_LIMIT, DEFAULT_CONTENT_QUERY, parseContentQuery } from '@/lib/content-query'
+import {
+  CONTENT_LIST_LIMIT,
+  DEFAULT_CONTENT_QUERY,
+  MAX_CONTENT_PAGE,
+  parseContentQuery,
+} from '@/lib/content-query'
 import { CONTENT_ROWS } from '../../../fixtures/content'
 
 describe('ContentLibrary', () => {
@@ -116,44 +121,117 @@ describe('ContentLibrary', () => {
     })
   })
 
-  // listContent reads at most CONTENT_LIST_LIMIT items (#82); when it had to
-  // leave older ones out, the surface says so rather than posing as complete.
+  // listContent reads one window of CONTENT_LIST_LIMIT items (#82); when the
+  // library needs more, the surface says which one rather than posing as complete.
   describe('bounded list', () => {
-    it('says only the newest items are shown when the list was truncated', () => {
-      render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} truncated />)
+    const ranked = 'Sorting ranks only these.'
 
-      expect(
-        screen.getByText(
-          `Showing the ${CONTENT_LIST_LIMIT} most recently published items. Sorting ranks only these; filter by platform or type to reach older ones.`,
-        ),
-      ).toBeInTheDocument()
-    })
+    function pager(): HTMLElement | null {
+      return screen.queryByRole('navigation', { name: 'Content pages' })
+    }
 
-    // Offering the filter that is already on would be advice that changes nothing.
-    it.each([
-      ['platform', { platform: 'youtube' }, 'items. Sorting ranks only these; filter by type to'],
-      ['type', { type: 'clip' }, 'items. Sorting ranks only these; filter by platform to'],
-      ['platform and type', { platform: 'twitch', type: 'clip' }, 'matches. Sorting ranks only'],
-    ] as const)('suggests only filters still open when %s is set', (_set, filters, text) => {
+    function renderPage(page: number, truncated: boolean, search = ''): void {
+      const params = new URLSearchParams(search)
+      if (page > 1) params.set('page', String(page))
       render(
         <ContentLibrary
           rows={CONTENT_ROWS}
-          query={{ ...DEFAULT_CONTENT_QUERY, ...filters }}
-          truncated
+          query={parseContentQuery(params)}
+          params={params}
+          truncated={truncated}
         />,
       )
+    }
 
+    it.each(['', 'platform=youtube', 'type=clip', 'platform=twitch&type=clip'])(
+      'says only the newest items are shown on page 1 (%j)',
+      (search) => {
+        renderPage(1, true, search)
+
+        expect(
+          screen.getByText(
+            `Showing the ${CONTENT_LIST_LIMIT} most recently published items. ${ranked}`,
+          ),
+        ).toBeInTheDocument()
+      },
+    )
+
+    it('says which items a later page shows', () => {
+      renderPage(3, true)
+
+      const last = (2 * CONTENT_LIST_LIMIT + CONTENT_ROWS.length).toLocaleString('en-US')
       expect(
-        screen.getByText(`Showing the ${CONTENT_LIST_LIMIT} most recently published ${text}`, {
-          exact: false,
-        }),
+        screen.getByText(`Showing items 1,001 to ${last}, newest first. ${ranked}`),
       ).toBeInTheDocument()
     })
 
-    it('says nothing about a bound when the whole library is listed', () => {
-      render(<ContentLibrary rows={CONTENT_ROWS} query={DEFAULT_CONTENT_QUERY} />)
+    it('links only to older items from page 1, keeping filters and sort', () => {
+      renderPage(1, true, 'type=clip&sort=views&dir=asc')
 
-      expect(screen.queryByText(/most recently published items/)).not.toBeInTheDocument()
+      const links = within(pager() as HTMLElement).getAllByRole('link')
+      expect(links.map((link) => link.textContent)).toEqual(['Older items'])
+      expect(links[0]).toHaveAttribute('href', '/content?type=clip&sort=views&dir=asc&page=2')
+    })
+
+    it('links both ways from a middle page, leaving page 1 out of the link', () => {
+      renderPage(2, true)
+
+      expect(screen.getByRole('link', { name: 'Newer items' })).toHaveAttribute('href', '/content')
+      expect(screen.getByRole('link', { name: 'Older items' })).toHaveAttribute(
+        'href',
+        '/content?page=3',
+      )
+    })
+
+    it('links only to newer items from the last page', () => {
+      renderPage(3, false)
+
+      expect(screen.getByRole('link', { name: 'Newer items' })).toHaveAttribute(
+        'href',
+        '/content?page=2',
+      )
+      expect(screen.queryByRole('link', { name: 'Older items' })).not.toBeInTheDocument()
+    })
+
+    it('offers no older page past the last one the URL accepts', () => {
+      renderPage(MAX_CONTENT_PAGE, true)
+
+      expect(screen.queryByRole('link', { name: 'Older items' })).not.toBeInTheDocument()
+    })
+
+    it('says nothing about a bound when the whole library is listed', () => {
+      renderPage(1, false)
+
+      expect(screen.queryByText(ranked, { exact: false })).not.toBeInTheDocument()
+      expect(pager()).not.toBeInTheDocument()
+    })
+
+    it.each(['page=4&sort=views&dir=asc', 'page=4&type=clip&sort=views&dir=asc'])(
+      'says a page past the end holds nothing and links to the newest (%j)',
+      (search) => {
+        const params = new URLSearchParams(search)
+        render(<ContentLibrary rows={[]} query={parseContentQuery(params)} params={params} />)
+
+        expect(screen.getByText('There are no items this far back')).toBeInTheDocument()
+        expect(screen.queryByText(/no content synced yet/i)).not.toBeInTheDocument()
+        expect(screen.queryByText(/nothing matches/i)).not.toBeInTheDocument()
+        expect(screen.queryByText(ranked, { exact: false })).not.toBeInTheDocument()
+        expect(pager()).not.toBeInTheDocument()
+        params.delete('page')
+        expect(screen.getByRole('link', { name: 'Go to the newest items' })).toHaveAttribute(
+          'href',
+          `/content?${params.toString()}`,
+        )
+      },
+    )
+
+    it('links to the newest items from a past-end page rendered without params', () => {
+      render(<ContentLibrary rows={[]} query={{ ...DEFAULT_CONTENT_QUERY, page: 2 }} />)
+
+      expect(screen.getByRole('link', { name: 'Go to the newest items' })).toHaveAttribute(
+        'href',
+        '/content',
+      )
     })
   })
 })
