@@ -53,7 +53,7 @@ describe('/signin with a real session', () => {
     expect(page).not.toContain(aria.email)
   })
 
-  it('shows the signed-out page when the session cannot be read', async () => {
+  it('fails, instead of showing the signed-out page, when the session cannot be read', async () => {
     fakeTwitch(newPerson('Aria'))
     const browser = new Browser()
     await browser.signIn()
@@ -66,11 +66,13 @@ describe('/signin with a real session', () => {
       throw new MongoServerSelectionError('no server', {} as never)
     })
 
-    const page = await signinPageFor(browser, 'Configuration')
-
+    await expect(signinPageFor(browser, 'Configuration')).rejects.toThrow(
+      'The session could not be looked up',
+    )
+    // Without a cookie there is nothing to look up, so a failed sign-in still says so.
+    const page = await signinPageFor(new Browser(), 'Configuration')
     expect(page).toContain('Continue with Twitch')
     expect(page).toContain('Sign-in failed on our side')
-    expect(page).not.toContain('signed in as')
   })
 })
 
