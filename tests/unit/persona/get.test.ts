@@ -41,7 +41,7 @@ describe('getPersonaProfile', () => {
 
     const result = await getPersonaProfile()
 
-    expect(result).toEqual(personaProfileSchema.parse(validProfile))
+    expect(result).toEqual({ profile: personaProfileSchema.parse(validProfile), updatedAt: now })
   })
 
   it('propagates a requireCreator failure', async () => {

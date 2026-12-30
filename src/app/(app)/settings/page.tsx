@@ -18,17 +18,18 @@ export default async function SettingsPage({
   searchParams,
 }: SettingsPageProps): Promise<React.JSX.Element> {
   const creator = await requireDashboardCreator()
-  const [params, accounts, profile] = await Promise.all([
+  const [params, accounts, persona] = await Promise.all([
     searchParams,
     listPlatformAccounts(creator.id),
     getPersonaProfile(),
   ])
-  if (!profile) redirect('/onboarding')
+  if (!persona) redirect('/onboarding')
 
   return (
     <Settings
       accounts={accounts}
-      profile={profile}
+      profile={persona.profile}
+      updatedAt={persona.updatedAt}
       userId={creator.userId}
       youtubeLinkError={toSearchParams(params).get(LINK_ERROR_PARAM) ?? undefined}
     />

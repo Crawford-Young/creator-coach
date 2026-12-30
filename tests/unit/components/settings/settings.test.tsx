@@ -26,6 +26,9 @@ vi.mock('@/lib/ui', async () => ({
 }))
 
 const USER = 'user-1'
+const OPENED_AT = new Date('2026-01-01T00:00:00.000Z')
+const SAVED_AT = new Date('2026-01-02T00:00:00.000Z')
+const SAVED = { ok: true, updatedAt: SAVED_AT } as const
 
 const PROFILE: PersonaProfile = {
   identity: { mainDraw: 'Honest tutorials', archetype: 'The Mentor' },
@@ -56,7 +59,15 @@ const PROFILE: PersonaProfile = {
 }
 
 function renderSettings(): ReturnType<typeof userEvent.setup> {
-  render(<Settings accounts={[]} profile={PROFILE} userId={USER} youtubeLinkError={undefined} />)
+  render(
+    <Settings
+      accounts={[]}
+      profile={PROFILE}
+      updatedAt={OPENED_AT}
+      userId={USER}
+      youtubeLinkError={undefined}
+    />,
+  )
   return userEvent.setup()
 }
 
@@ -64,7 +75,7 @@ const save = (): HTMLElement => screen.getByRole('button', { name: 'Save profile
 
 beforeEach(() => {
   vi.clearAllMocks()
-  savePersonaProfile.mockResolvedValue({ ok: true })
+  savePersonaProfile.mockResolvedValue(SAVED)
 })
 
 afterEach(() => {
@@ -75,7 +86,13 @@ describe('Settings', () => {
   it('takes no persona edits until it can keep them', () => {
     const container = document.body.appendChild(document.createElement('div'))
     container.innerHTML = renderToString(
-      <Settings accounts={[]} profile={PROFILE} userId={USER} youtubeLinkError={undefined} />,
+      <Settings
+        accounts={[]}
+        profile={PROFILE}
+        updatedAt={OPENED_AT}
+        userId={USER}
+        youtubeLinkError={undefined}
+      />,
     )
 
     expect(within(container).getByLabelText('Main draw')).toBeDisabled()
@@ -120,10 +137,36 @@ describe('Settings', () => {
         identity: { ...PROFILE.identity, archetype: 'The Guide' },
       },
       USER,
+      OPENED_AT,
     )
     expect(refresh).toHaveBeenCalledOnce()
     expect(save()).toHaveFocus()
     expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+
+  it('saves twice in a row, the second time on top of the first', async () => {
+    const user = renderSettings()
+
+    await user.type(screen.getByLabelText('Archetype'), ' II')
+    await user.click(save())
+    await waitFor(() => expect(save()).toHaveAttribute('aria-disabled', 'false'))
+    await user.type(screen.getByLabelText('Archetype'), 'I')
+    await user.click(save())
+
+    expect(savePersonaProfile).toHaveBeenLastCalledWith(expect.anything(), USER, SAVED_AT)
+  })
+
+  it('keeps the version it was opened with after a refusal', async () => {
+    savePersonaProfile.mockResolvedValueOnce({ ok: false, message: 'Changed elsewhere' })
+    const user = renderSettings()
+
+    await user.type(screen.getByLabelText('Archetype'), ' II')
+    await user.click(save())
+    await waitFor(() => expect(save()).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(save())
+
+    expect(screen.getByLabelText('Archetype')).toHaveValue('The Mentor II')
+    expect(savePersonaProfile).toHaveBeenLastCalledWith(expect.anything(), USER, OPENED_AT)
   })
 
   it('stops at the first empty answer, whichever chapter it is in', async () => {
@@ -173,7 +216,13 @@ describe('Settings', () => {
 
   it('starts over with the answers of the account that is signed in now', () => {
     const settings = (userId: string, profile: PersonaProfile): React.JSX.Element => (
-      <Settings accounts={[]} profile={profile} userId={userId} youtubeLinkError={undefined} />
+      <Settings
+        accounts={[]}
+        profile={profile}
+        updatedAt={OPENED_AT}
+        userId={userId}
+        youtubeLinkError={undefined}
+      />
     )
     const { rerender } = render(settings(USER, PROFILE))
 
@@ -185,7 +234,7 @@ describe('Settings', () => {
   })
 
   it('holds the form still while a save runs', async () => {
-    let finish: (result: { ok: true }) => void = () => undefined
+    let finish: (result: typeof SAVED) => void = () => undefined
     savePersonaProfile.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
     const user = renderSettings()
     const archetype = screen.getByLabelText('Archetype')
@@ -199,7 +248,7 @@ describe('Settings', () => {
     expect(archetype).toHaveValue('The Mentor II')
     expect(savePersonaProfile).toHaveBeenCalledOnce()
 
-    finish({ ok: true })
+    finish(SAVED)
     await waitFor(() => expect(save()).toHaveAttribute('aria-disabled', 'false'))
     await user.type(archetype, 'I')
     expect(archetype).toHaveValue('The Mentor III')
