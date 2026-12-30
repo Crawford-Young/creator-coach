@@ -1,7 +1,6 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRef, useState } from 'react'
 import { Radio, RefreshCw, TriangleAlert } from 'lucide-react'
 import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
@@ -12,6 +11,10 @@ import { RaidSigninButton } from '@/components/raids/raid-signin-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { RaidsTabs } from '@/components/raids/raids-tabs'
 import { usePendingRaid, type QueuedRaid } from '@/components/raids/use-pending-raid'
+import {
+  NOT_REFRESHED_MESSAGE,
+  useReachableRefresh,
+} from '@/components/raids/use-reachable-refresh'
 import { NUMBER_FORMAT } from '@/lib/format'
 import type { RaidCandidate, RaidFinder, ReadyRaidFinder } from '@/lib/raids/finder'
 import { FIT_SENTENCE_ROWS, PENDING_RAID_WINDOW_MS } from '@/lib/raids/limits'
@@ -140,8 +143,7 @@ export function RaidsView({
   cancelRaid,
   dontSuggest,
 }: RaidsViewProps): React.JSX.Element {
-  const router = useRouter()
-  const [isRefreshing, startRefresh] = useTransition()
+  const { isRefreshing, refresh } = useReachableRefresh()
   const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set())
   const [message, setMessage] = useState<Message | null>(null)
   const [asking, setAsking] = useState<RaidCandidate | null>(null)
@@ -169,10 +171,6 @@ export function RaidsView({
   // Focus would fall back to the document when the button goes away.
   function leaveCancelButton(): void {
     if (document.activeElement === cancelButton.current) refreshButton.current?.focus()
-  }
-
-  function refresh(): void {
-    startRefresh(() => router.refresh())
   }
 
   function showFailure({ code }: Failure, text: string): void {
@@ -249,7 +247,7 @@ export function RaidsView({
           isBlocked={isRefreshing}
           onClick={() => {
             setMessage(null)
-            refresh()
+            refresh(() => setMessage({ isError: true, text: NOT_REFRESHED_MESSAGE }))
           }}
         >
           <RefreshCw size={ICON_SIZE} aria-hidden />

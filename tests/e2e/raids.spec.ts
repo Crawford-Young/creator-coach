@@ -229,6 +229,28 @@ test('fits a phone without sideways scroll, with buttons big enough to tap', asy
 })
 
 for (const theme of THEMES) {
+  test(`offline, keeps the page and says why nothing happened, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedRaider(context)
+    await preferTheme(page, theme)
+    await page.goto('/raids')
+    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await context.setOffline(true)
+
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await expect(page.getByText(/was not refreshed/)).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+
+    await confirmRaid(page, 'Nova')
+    await expect(page.getByText(/The raid may already be queued/)).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Raids & collabs' })).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+}
+
+for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedRaider(context)
     await preferTheme(page, theme)
