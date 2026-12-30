@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CollabFrame } from '@/components/collab/collab-frame'
 
@@ -22,7 +22,7 @@ describe('CollabFrame refresh', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
 
-    expect(refresh).toHaveBeenCalledOnce()
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
     expect(screen.queryByText(NOT_REFRESHED)).toBeNull()
   })
 
@@ -33,11 +33,11 @@ describe('CollabFrame refresh', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
 
     expect(refresh).not.toHaveBeenCalled()
-    expect(screen.getByText(NOT_REFRESHED)).toHaveAttribute('aria-live', 'polite')
+    expect(await screen.findByText(NOT_REFRESHED)).toHaveAttribute('aria-live', 'polite')
     expect(screen.getByText('list')).toBeInTheDocument()
 
     isServerReachable.mockResolvedValue(true)
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
     expect(screen.queryByText(NOT_REFRESHED)).toBeNull()
   })
 })
