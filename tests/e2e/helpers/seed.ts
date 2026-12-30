@@ -221,6 +221,22 @@ export async function seedItemDays(
   await database.collection('metricSnapshots').insertMany(docs)
 }
 
+/** One item-scope snapshot taken `ageDays` days ago. */
+export async function seedItemReading(
+  creatorId: string,
+  platform: 'twitch' | 'youtube',
+  itemExternalId: string,
+  ageDays: number,
+  metrics: Record<string, number>,
+): Promise<void> {
+  const database = await db()
+  await database.collection('metricSnapshots').insertOne({
+    capturedAt: new Date(Date.now() - ageDays * DAY_MS),
+    meta: { creatorId, platform, scope: 'item', itemExternalId },
+    metrics,
+  })
+}
+
 const SEEDED_COLLECTIONS = [
   'users',
   'sessions',
