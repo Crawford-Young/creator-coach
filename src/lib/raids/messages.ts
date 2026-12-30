@@ -1,6 +1,7 @@
 // Client components import this module: keep it free of server imports.
 
 export type RaidErrorCode =
+  | 'signed_out'
   | 'no_twitch'
   | 'reauth'
   | 'missing_scopes'
@@ -36,6 +37,7 @@ interface RaidQueued extends RaidActionSuccess {
 export type RaidStartResult = RaidQueued | RaidActionFailure
 
 export const RAID_ERROR_MESSAGE: Readonly<Record<RaidErrorCode, string>> = {
+  signed_out: "You're signed out. Sign in again, then try again.",
   no_twitch: 'Connect your Twitch account to raid.',
   reauth: 'Your Twitch sign-in has expired. Sign in again to raid.',
   missing_scopes: 'Sign in again to turn on raids.',

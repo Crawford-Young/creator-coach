@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/tenant', () => ({ requireCreator: vi.fn() }))
+vi.mock('@/lib/tenant', () => ({
+  requireCreator: vi.fn(),
+  UnauthorizedError: class UnauthorizedError extends Error {},
+}))
 vi.mock('@/lib/raids/commands', () => ({
   startRaidFor: vi.fn(async () => ({ ok: true, startedAt: '2026-08-08T12:00:00.000Z' })),
   cancelRaidFor: vi.fn(async () => ({ ok: true })),
@@ -10,7 +13,7 @@ vi.mock('@/lib/raids/commands', () => ({
 
 import { cancelRaid, dontSuggestChannel, startRaid } from '@/lib/actions/raids'
 import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
-import { requireCreator } from '@/lib/tenant'
+import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 
 const commands = [startRaidFor, cancelRaidFor, excludeChannelFor]
 
@@ -45,7 +48,16 @@ describe('raid actions', () => {
     for (const command of commands) expect(command).not.toHaveBeenCalled()
   })
 
-  it('do nothing without a session', async () => {
+  it('say the caller is signed out, and run nothing', async () => {
+    vi.mocked(requireCreator).mockRejectedValue(new UnauthorizedError())
+    const signedOut = { ok: false, code: 'signed_out' }
+    await expect(startRaid({ broadcasterId: '501' })).resolves.toEqual(signedOut)
+    await expect(cancelRaid()).resolves.toEqual(signedOut)
+    await expect(dontSuggestChannel({ broadcasterId: '501' })).resolves.toEqual(signedOut)
+    for (const command of commands) expect(command).not.toHaveBeenCalled()
+  })
+
+  it('do nothing when the session cannot be checked', async () => {
     vi.mocked(requireCreator).mockRejectedValue(new Error('Not authenticated'))
     await expect(startRaid({ broadcasterId: '501' })).rejects.toThrow('Not authenticated')
     await expect(cancelRaid()).rejects.toThrow('Not authenticated')

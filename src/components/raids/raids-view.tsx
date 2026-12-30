@@ -179,7 +179,8 @@ export function RaidsView({
   }
 
   function showFailure({ code }: Failure, text: string): void {
-    setMessage({ isError: true, text, needsSignIn: code === 'reauth' })
+    const needsSignIn = code === 'reauth' || code === 'signed_out'
+    setMessage({ isError: true, text, needsSignIn })
     if (code && OUTDATED_PAGE_CODES.has(code)) refresh()
   }
 

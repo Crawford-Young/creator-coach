@@ -339,6 +339,27 @@ for (const theme of THEMES) {
 }
 
 for (const theme of THEMES) {
+  test(`says you are signed out when the session ended elsewhere, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedRaider(context)
+    await preferTheme(page, theme)
+    await page.goto('/raids')
+    await expect(page.getByText('Nova suits your regulars.')).toBeVisible()
+    await client.db('creator-coach-e2e').collection('sessions').deleteMany({})
+
+    await page.getByRole('button', { name: "Don't suggest Orbit" }).click()
+
+    await expect(
+      page.getByText(`Orbit is back on the list. ${RAID_ERROR_MESSAGE.signed_out}`),
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Continue with Twitch' })).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+}
+
+for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedRaider(context)
     await preferTheme(page, theme)

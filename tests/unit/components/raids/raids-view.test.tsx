@@ -843,6 +843,19 @@ describe("RaidsView don't suggest", () => {
     expect(rowNames().map((name) => name.replace(/ \(.*/, ''))).toEqual(['Nova', 'Orbit', 'Pixel'])
   })
 
+  it('offers the way back in, and no refresh, when the session has ended', async () => {
+    dontSuggest.mockResolvedValue({ ok: false, code: 'signed_out' })
+    await renderView()
+
+    await userEvent.click(button("Don't suggest Orbit"))
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `Orbit is back on the list. ${RAID_ERROR_MESSAGE.signed_out}`,
+    )
+    expect(button('Continue with Twitch')).toBeInTheDocument()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
   it('keeps the sentences on the ranked top five when a row above goes', async () => {
     const candidates = Array.from({ length: 6 }, (_, index) =>
       raidCandidate({
