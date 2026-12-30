@@ -2,11 +2,14 @@
 import { randomUUID } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('@/lib/tenant', () => ({ requireCreator: vi.fn() }))
+vi.mock('@/lib/tenant', () => ({
+  requireCreator: vi.fn(),
+  UnauthorizedError: class UnauthorizedError extends Error {},
+}))
 
 import { savePersonaProfile } from '@/lib/actions/persona'
 import { PERSONA_TEXT_MAX } from '@/lib/persona/schema'
-import { requireCreator } from '@/lib/tenant'
+import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import { collections } from '@/db'
 
 const mockRequireCreator = requireCreator as unknown as ReturnType<typeof vi.fn>
@@ -124,12 +127,23 @@ describe('savePersonaProfile', () => {
     await expect(collections().personaProfiles.countDocuments({ creatorId })).resolves.toBe(0)
   })
 
-  it('propagates a requireCreator failure and does not insert a document', async () => {
-    const authError = new Error('Not authenticated')
-    mockRequireCreator.mockRejectedValueOnce(authError)
+  it('says how to get back in when the session has ended', async () => {
+    mockRequireCreator.mockRejectedValueOnce(new UnauthorizedError())
     const before = await collections().personaProfiles.countDocuments()
 
-    await expect(savePersonaProfile(validProfile, USER_ID)).rejects.toThrow('Not authenticated')
+    await expect(savePersonaProfile(validProfile, USER_ID)).resolves.toEqual({
+      ok: false,
+      message: "You're signed out. Sign in again in another tab, then save.",
+    })
+
+    await expect(collections().personaProfiles.countDocuments()).resolves.toBe(before)
+  })
+
+  it('propagates any other requireCreator failure and does not insert a document', async () => {
+    mockRequireCreator.mockRejectedValueOnce(new Error('database down'))
+    const before = await collections().personaProfiles.countDocuments()
+
+    await expect(savePersonaProfile(validProfile, USER_ID)).rejects.toThrow('database down')
 
     const after = await collections().personaProfiles.countDocuments()
     expect(after).toBe(before)

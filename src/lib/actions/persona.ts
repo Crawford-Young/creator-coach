@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import { collections } from '@/db'
 import { assertWritable } from '@/db/writable'
-import { requireCreator } from '@/lib/tenant'
+import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 import { personaInputSchema } from '@/lib/persona/schema'
 
 // Returned, not thrown: production hides the message of a thrown error.
@@ -18,7 +18,14 @@ export async function savePersonaProfile(
   input: unknown,
   formUserId: unknown,
 ): Promise<SavePersonaResult> {
-  const creator = await requireCreator()
+  const creator = await requireCreator().catch((error: unknown) => {
+    if (error instanceof UnauthorizedError) return null
+    throw error
+  })
+  // The session cookie is shared by the tabs, so signing in elsewhere is enough.
+  if (!creator) {
+    return { ok: false, message: "You're signed out. Sign in again in another tab, then save." }
+  }
   if (z.string().parse(formUserId) !== creator.userId) {
     return {
       ok: false,
