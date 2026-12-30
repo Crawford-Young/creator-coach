@@ -151,24 +151,24 @@ describe('readPersonaHours', () => {
   ])('trusts none of an answer with an impossible time (%o)', async (bad) => {
     const creatorId = await seedPersona()
     claude.reply = () => claudeMessage({ slots: [SLOT, bad] })
-    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBeNull()
+    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBe('unreadable')
     expect(reportError).toHaveBeenCalledOnce()
     // Not kept as "no hours in this text", which would never be asked again.
     const row = await collections().personaProfiles.findOne({ creatorId })
     expect(row?.scheduleSlots).toBeUndefined()
   })
 
-  it('reports a failed call and asks again, but not before ten minutes', async () => {
+  it('reports a failed call and asks again, but not within a minute', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const creatorId = await seedPersona()
     const other = await seedPersona()
     claude.reply = () => Response.json({}, { status: 500 })
-    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBeNull()
+    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBe('unreadable')
     expect(reportError).toHaveBeenCalledOnce()
 
     claude.reply = () => claudeMessage({ slots: [SLOT] })
-    vi.advanceTimersByTime(10 * MINUTE_MS - 1)
-    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBeNull()
+    vi.advanceTimersByTime(MINUTE_MS - 1)
+    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBe('unreadable')
     expect(claude.sent).toHaveLength(1)
     expect(await readPersonaHours(other, await loadPersona(other))).toEqual([SLOT])
 
@@ -182,7 +182,7 @@ describe('readPersonaHours', () => {
   ])('asks again at once when %s changes after a failed call', async (path, value) => {
     const creatorId = await seedPersona()
     claude.reply = () => Response.json({}, { status: 500 })
-    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBeNull()
+    expect(await readPersonaHours(creatorId, await loadPersona(creatorId))).toBe('unreadable')
 
     claude.reply = () => claudeMessage({ slots: [SLOT] })
     await collections().personaProfiles.updateOne({ creatorId }, { $set: { [path]: value } })

@@ -34,6 +34,8 @@ export function ownHoursText({ ownHours }: ReadyCollabFinder): string {
       return `Your hours come from your profile: ${ownHours.windows.join(', ')}.`
     case 'missing':
       return 'Add a Twitch schedule to see overlap.'
+    case 'profile_unreadable':
+      return 'Your hours could not be read from your profile just now, so overlap is not shown. Refresh in a minute to try again.'
     default:
       return 'Your Twitch schedule could not be read, so overlap is not shown. Refresh to try again.'
   }

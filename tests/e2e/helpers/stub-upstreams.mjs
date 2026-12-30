@@ -3,10 +3,13 @@
 // seeded access token carries (`e2e-<id>`); its first digit picks the scenario:
 //   1 live   2 offline   3 live, Twitch refuses raids with 429   4 live, Claude fails
 //   5 live, no Twitch schedule of your own   6 live, Twitch takes a few seconds
+//   7 live, no Twitch schedule of your own, and Claude fails on your profile's hours
 const OFFLINE = '2'
 const RATE_LIMITED = '3'
 const CLAUDE_FAILS = '4'
 const NO_OWN_SCHEDULE = '5'
+const HOURS_FAIL = '7'
+const HOURS_FAIL_NOTE = 'e2e: hours cannot be read'
 const SLOW = '6'
 const SLOW_MS = 2000
 
@@ -93,7 +96,9 @@ function segments(startHour, endHour) {
 
 function schedule(params, ownId) {
   const hours = {
-    ...(!ownId.startsWith(NO_OWN_SCHEDULE) && { [ownId]: [18, 22] }),
+    ...(![NO_OWN_SCHEDULE, HOURS_FAIL].some((digit) => ownId.startsWith(digit)) && {
+      [ownId]: [18, 22],
+    }),
     [`${ownId}1`]: [19, 23],
     [`${ownId}3`]: [8, 10],
   }[params.get('broadcaster_id')]
@@ -161,6 +166,7 @@ async function claude(request) {
   const body = await request.json()
   const question = JSON.parse(body.messages[0].content)
   if (
+    question.weeklySchedule?.includes(HOURS_FAIL_NOTE) ||
     question.channels?.some(({ id }) => id.replace(STREAM_ID_PREFIX, '').startsWith(CLAUDE_FAILS))
   ) {
     return Response.json({ type: 'error', error: { type: 'api_error' } }, { status: 500 })
