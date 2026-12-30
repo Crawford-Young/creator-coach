@@ -207,6 +207,25 @@ test('fits a phone without sideways scroll, with targets big enough to tap', asy
 })
 
 for (const theme of THEMES) {
+  test(`offline, Refresh keeps the collab tab and says why, in the ${theme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await seedCollab(context)
+    await preferTheme(page, theme)
+    await page.goto(COLLAB_URL)
+    await expect(page.getByText('Nova would get on with your regulars.')).toBeVisible()
+    await context.setOffline(true)
+
+    await page.getByRole('button', { name: 'Refresh' }).click()
+
+    await expect(page.getByText(/was not refreshed/)).toBeVisible()
+    await expect(row(page, 'Nova')).toBeVisible()
+    await expectNoAxeViolations(page, theme)
+  })
+}
+
+for (const theme of THEMES) {
   test(`collab tab has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedCollab(context)
     await preferTheme(page, theme)

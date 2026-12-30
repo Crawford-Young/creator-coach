@@ -7,6 +7,7 @@ import { CollabView, type CollabViewProps } from '@/components/collab/collab-vie
 import { collabPick, LOADED_AT, readyCollab } from '../../../fixtures/collab'
 
 const refresh = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/reachable', () => ({ isServerReachable: async () => true }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
 
 const PLAIN_NOVA =

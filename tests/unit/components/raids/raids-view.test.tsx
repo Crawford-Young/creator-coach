@@ -20,6 +20,8 @@ import {
 
 const refresh = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
+const isServerReachable = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
+vi.mock('@/lib/reachable', () => ({ isServerReachable }))
 
 const OK: RaidActionResult = { ok: true }
 const UNREACHABLE = 'Could not reach the server. Try again.'
@@ -92,6 +94,7 @@ async function confirmRaid(name: string): Promise<void> {
 
 beforeEach(() => {
   refresh.mockReset()
+  isServerReachable.mockReset().mockResolvedValue(true)
   startRaid.mockReset().mockResolvedValue(QUEUED)
   cancelRaid.mockReset().mockResolvedValue(OK)
   dontSuggest.mockReset().mockResolvedValue(OK)
@@ -706,6 +709,40 @@ describe('RaidsView pending raid', () => {
 
     expect(await screen.findByText(RAID_ERROR_MESSAGE.no_pending_raid)).toBeInTheDocument()
     expect(screen.queryByText(QUEUED_NOVA)).toBeNull()
+  })
+})
+
+describe('RaidsView with the server out of reach', () => {
+  const NOT_REFRESHED =
+    'Could not reach the server, so this page was not refreshed. Check your connection, then try again.'
+
+  beforeEach(() => {
+    isServerReachable.mockResolvedValue(false)
+  })
+
+  it('does not refresh, says why and keeps the list', async () => {
+    await renderView()
+
+    await userEvent.click(button('Refresh'))
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent(NOT_REFRESHED)
+    expect(await screen.findByRole('button', { name: 'Refresh' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    )
+    expect(button('Raid Nova')).toBeInTheDocument()
+  })
+
+  it('keeps the warning about an unanswered raid instead of refreshing', async () => {
+    startRaid.mockRejectedValue(new Error('offline'))
+    await renderView()
+
+    await confirmRaid('Nova')
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent(UNSURE)
+    expect(screen.getByRole('status')).not.toHaveTextContent(NOT_REFRESHED)
   })
 })
 

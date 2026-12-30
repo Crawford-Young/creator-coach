@@ -1,11 +1,14 @@
 'use client'
 
-import { useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { BlockableButton } from '@/components/raids/blockable-button'
 import { RAIDS_FRAME, RaidsHeading } from '@/components/raids/raids-heading'
 import { RaidsTabs } from '@/components/raids/raids-tabs'
+import {
+  NOT_REFRESHED_MESSAGE,
+  useReachableRefresh,
+} from '@/components/raids/use-reachable-refresh'
 
 const ICON_SIZE = 16
 
@@ -15,8 +18,8 @@ export function CollabFrame({
 }: {
   readonly children: React.ReactNode
 }): React.JSX.Element {
-  const router = useRouter()
-  const [isRefreshing, startRefresh] = useTransition()
+  const { isRefreshing, refresh } = useReachableRefresh()
+  const [isUnreachable, setIsUnreachable] = useState(false)
   return (
     <div className={RAIDS_FRAME}>
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -24,13 +27,20 @@ export function CollabFrame({
         <BlockableButton
           variant="outline"
           isBlocked={isRefreshing}
-          onClick={() => startRefresh(() => router.refresh())}
+          onClick={() => {
+            setIsUnreachable(false)
+            refresh(() => setIsUnreachable(true))
+          }}
         >
           <RefreshCw size={ICON_SIZE} aria-hidden />
           {isRefreshing ? 'Refreshing' : 'Refresh'}
         </BlockableButton>
       </header>
       <RaidsTabs active="collab" />
+      {/* Always there, so the message is announced; takes no room while empty. */}
+      <p aria-live="polite" className="text-sm text-foreground empty:sr-only">
+        {isUnreachable && NOT_REFRESHED_MESSAGE}
+      </p>
       {children}
     </div>
   )
