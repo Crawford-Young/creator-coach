@@ -13,9 +13,8 @@ import {
   rangeStart,
 } from '@/lib/metrics/range'
 
-// Fixed instant, mid-afternoon UTC — a range boundary lands at the same
-// wall-clock time N days back, so the boundary DAY is partially covered and
-// still belongs on the axis.
+// Fixed instant, mid-afternoon UTC. A range is whole UTC days, so the time of
+// day does not move its boundaries.
 const NOW = new Date('2026-08-11T13:45:00.000Z')
 
 describe('MS_PER_DAY', () => {
@@ -29,11 +28,13 @@ describe('rangeStart', () => {
     expect(rangeStart('all', NOW)).toBeNull()
   })
 
+  // One day further back than the preset: the range ends yesterday until
+  // today's reading arrives.
   it.each([
-    ['7d' as const, '2026-08-04T13:45:00.000Z'],
-    ['30d' as const, '2026-07-12T13:45:00.000Z'],
-    ['90d' as const, '2026-05-13T13:45:00.000Z'],
-  ])('subtracts the preset day count for %s', (range, expected) => {
+    ['7d' as const, '2026-08-03T00:00:00.000Z'],
+    ['30d' as const, '2026-07-11T00:00:00.000Z'],
+    ['90d' as const, '2026-05-12T00:00:00.000Z'],
+  ])('reaches back to the start of the earliest day %s can need', (range, expected) => {
     expect(rangeStart(range, NOW)?.toISOString()).toBe(expected)
   })
 })
@@ -115,9 +116,8 @@ describe('rangeHref', () => {
 })
 
 describe('rangeDayKeys', () => {
-  // The axis has to agree with queryChannelSeries BY CONSTRUCTION: the query
-  // matches capturedAt >= rangeStart, so the boundary day itself carries rows
-  // and must have a column. That makes a 7-day range 8 day keys wide.
+  // The day N days before the last one is what it is compared with, so it has
+  // a column too: a 7-day range is 8 day keys wide.
   it.each([
     ['7d' as const, 8, '2026-08-04'],
     ['30d' as const, 31, '2026-07-12'],
@@ -143,6 +143,14 @@ describe('rangeDayKeys', () => {
       '2026-08-10',
       '2026-08-11',
     ])
+  })
+
+  it('ends a bounded axis yesterday when asked to', () => {
+    const keys = rangeDayKeys('7d', NOW, [], true)
+
+    expect(keys).toHaveLength(8)
+    expect(keys[0]).toBe('2026-08-03')
+    expect(keys.at(-1)).toBe('2026-08-10')
   })
 
   it('starts the all-time axis at the earliest day the series actually carries', () => {

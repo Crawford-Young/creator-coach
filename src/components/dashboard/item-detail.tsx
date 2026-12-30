@@ -11,6 +11,7 @@ import { CONTENT_TYPE_LABEL, contentTitle } from '@/lib/content-labels'
 import { CONTENT_PATH } from '@/lib/content-query'
 import { DATE_FORMAT } from '@/lib/format'
 import { PLATFORM_LABEL } from '@/lib/platform-labels'
+import { rangeEndsYesterday } from '@/lib/metrics/deltas'
 import { rangeDayKeys, type RangePreset } from '@/lib/metrics/range'
 import type { ContentDetail } from '@/lib/metrics/content-item'
 import type { DayMetrics } from '@/lib/metrics/query'
@@ -110,6 +111,7 @@ export function ItemDetail({
     range,
     new Date(now),
     series.map((point) => point.day),
+    rangeEndsYesterday(series, new Date(now)),
   )
   const charts = toItemCharts(item, series, rangeDays)
   const hasReadings = charts.some((chart) => chart.series.points.some((point) => point.v !== null))

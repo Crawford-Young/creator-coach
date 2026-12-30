@@ -1,5 +1,6 @@
 import type { Platform } from '@/db'
 import type { DayMetrics } from '@/lib/metrics/query'
+import { MS_PER_DAY } from '@/lib/metrics/range'
 
 export type MetricKind = 'point' | 'daily'
 
@@ -31,6 +32,25 @@ export type MetricKey = keyof typeof METRIC_KINDS
 // plain strings off a snapshot document, which is exactly the untrusted-key
 // case the literal-keyed type above must NOT accept.
 const KIND_BY_KEY: Readonly<Partial<Record<string, MetricKind>>> = METRIC_KINDS
+
+function utcDayKey(epochMs: number): string {
+  return new Date(epochMs).toISOString().slice(0, 'YYYY-MM-DD'.length)
+}
+
+/**
+ * True while a bounded range should end yesterday: yesterday has a running
+ * total and today has none yet, as before the nightly reading. With neither,
+ * the sync is not merely pending and the range ends today.
+ */
+export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): boolean {
+  const measured = (day: string): boolean =>
+    series.some(
+      (point) =>
+        point.day === day &&
+        Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point'),
+    )
+  return !measured(utcDayKey(now.getTime())) && measured(utcDayKey(now.getTime() - MS_PER_DAY))
+}
 
 /** A cumulative running total: endpoints and the growth between them. */
 export interface PointDelta {
@@ -69,7 +89,8 @@ export type MetricDelta = PointDelta | DailyTotal
  * Daily metrics (watchTimeMin/subscribersGained) are per-day values, not
  * running totals — a first-minus-last delta would be meaningless for them,
  * so they report `{ kind: 'daily', total }`, the SUM across every day the
- * metric appears.
+ * metric appears. `baselineDay` is left out of that sum: a bounded range of N
+ * days also holds the day it is compared with, which is not one of the N.
  *
  * A key absent from `METRIC_KINDS` yields NO entry at all — a platform whose
  * series carries only unclassified keys still appears, mapped to an empty
@@ -77,6 +98,7 @@ export type MetricDelta = PointDelta | DailyTotal
  */
 export function computeDeltas(
   series: readonly DayMetrics[],
+  baselineDay?: string,
 ): Partial<Record<Platform, Record<string, MetricDelta>>> {
   const result: Partial<Record<Platform, Record<string, MetricDelta>>> = {}
 
@@ -84,7 +106,7 @@ export function computeDeltas(
     const platformMetrics = (result[point.platform] ??= {})
     for (const [metric, value] of Object.entries(point.metrics)) {
       const kind = KIND_BY_KEY[metric]
-      if (kind === undefined) {
+      if (kind === undefined || (kind === 'daily' && point.day === baselineDay)) {
         continue
       }
       const existing = platformMetrics[metric]
