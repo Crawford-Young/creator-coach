@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CONTENT_PATH,
   clearFiltersHref,
+  itemHref,
+  listHref,
   DEFAULT_CONTENT_QUERY,
   filterHref,
   hasFilters,
@@ -115,6 +117,33 @@ describe('clearFiltersHref', () => {
     expect(clearFiltersHref(params('platform=twitch&type=clip&sort=views&dir=asc'))).toBe(
       `${CONTENT_PATH}?sort=views&dir=asc`,
     )
+  })
+})
+
+describe('the way to an item and back', () => {
+  const list = 'platform=youtube&type=video&sort=views&dir=asc'
+  const ID = '64b000000000000000000001'
+
+  it('carries the list’s filters and sort to the item page', () => {
+    expect(itemHref(ID, params(list))).toBe(`/content/${ID}?${list}`)
+  })
+
+  it('carries them back, leaving the item page’s own params behind', () => {
+    expect(listHref(params(`${list}&range=7d`))).toBe(`/content?${list}`)
+  })
+
+  it('adds no query when there is nothing to carry', () => {
+    expect(itemHref(ID)).toBe(`/content/${ID}`)
+    expect(itemHref(ID, params('range=7d&utm=x'))).toBe(`/content/${ID}`)
+    expect(listHref()).toBe('/content')
+  })
+
+  // A junk value travels as typed, where parseContentQuery ignores it; it can
+  // only ever be a value in a query string on these two paths.
+  it('keeps junk values encoded inside the query', () => {
+    const junk = new URLSearchParams({ sort: '../x?y#z', platform: '' })
+
+    expect(listHref(junk)).toBe('/content?platform=&sort=..%2Fx%3Fy%23z')
   })
 })
 

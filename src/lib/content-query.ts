@@ -104,6 +104,29 @@ function toHref(next: URLSearchParams): string {
   return search === '' ? CONTENT_PATH : `${CONTENT_PATH}?${search}`
 }
 
+// What a trip to an item page and back keeps: the list's own params, not the
+// item page's `range`. Values travel as typed; parseContentQuery judges them.
+function listParams(current?: URLSearchParams): URLSearchParams {
+  const kept = new URLSearchParams()
+  for (const key of Object.values(CONTENT_PARAM)) {
+    const value = current?.get(key) ?? null
+    if (value !== null) kept.set(key, value)
+  }
+  return kept
+}
+
+/** An item's drill-down, carrying the list's filters and sort along. */
+export function itemHref(id: string, current?: URLSearchParams): string {
+  const search = listParams(current).toString()
+  const path = `${CONTENT_PATH}/${id}`
+  return search === '' ? path : `${path}?${search}`
+}
+
+/** Back from an item to the list as it was filtered and sorted. */
+export function listHref(current?: URLSearchParams): string {
+  return toHref(listParams(current))
+}
+
 /**
  * The header link for `column`: flips the direction when it is already the
  * active sort, otherwise starts it in its natural direction. Every other param
