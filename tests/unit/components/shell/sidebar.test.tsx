@@ -127,6 +127,8 @@ describe('AppSidebar', () => {
     render(<AppSidebar />)
 
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    // Radix ignores focus that follows a pointer press: a key press makes it keyboard focus.
+    await user.keyboard('{Shift}')
     act(() => screen.getByRole('link', { name: /content/i }).focus())
     expect(await screen.findByRole('tooltip')).toBeInTheDocument()
 
