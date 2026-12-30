@@ -4,6 +4,7 @@ import type { Adapter, AdapterSession, AdapterUser } from 'next-auth/adapters'
 import { collections, getDb, type Platform } from '@/db'
 import { hasUniqueIndex } from '@/db/writable'
 import { logStepFailure, type AuthStep } from '@/lib/auth-log'
+import { partOfLookup } from '@/lib/session-lookup'
 
 /** Runs one adapter call; a failure is logged under its step, then goes on to Auth.js. */
 async function logged<T>(step: AuthStep, call: () => T | PromiseLike<T>): Promise<T> {
@@ -243,7 +244,11 @@ export function signInAdapter(base: Required<Adapter>): Adapter {
         Object.assign(newUser, owner)
       }),
     createSession: (session) => logged('create-session', () => base.createSession(session)),
-    getSessionAndUser: (token) => logged('load-session', () => base.getSessionAndUser(token)),
+    getSessionAndUser: (token) =>
+      partOfLookup(() => logged('load-session', () => base.getSessionAndUser(token))),
+    // Auth.js logs this one. deleteSession is not part of a lookup: there, it only
+    // removes a session that has expired.
+    updateSession: (session) => partOfLookup(() => base.updateSession(session)),
     // The type also allows a promise of nothing; this adapter answers with the session or null.
     deleteSession: (token) =>
       logged('end-session', () => base.deleteSession(token) as Promise<AdapterSession | null>),

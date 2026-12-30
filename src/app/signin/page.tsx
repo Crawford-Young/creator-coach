@@ -34,7 +34,6 @@ export default async function SigninPage({
   searchParams,
 }: SigninPageProps): Promise<React.JSX.Element> {
   const { error } = await searchParams
-  // Null when signed out, and when the session cannot be read.
   const user = (await auth())?.user
   const name = user?.name?.trim()
   const message = user ? signedInMessage(error, name) : signinErrorMessage(error)

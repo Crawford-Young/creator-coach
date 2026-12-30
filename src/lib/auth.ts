@@ -1,4 +1,4 @@
-import NextAuth, { type NextAuthConfig } from 'next-auth'
+import NextAuth, { type NextAuthConfig, type Session } from 'next-auth'
 import Twitch from 'next-auth/providers/twitch'
 import type { Adapter } from 'next-auth/adapters'
 import { MongoDBAdapter } from '@auth/mongodb-adapter'
@@ -7,6 +7,7 @@ import { env } from '@/env'
 import { showRefusal, signInAdapter } from '@/lib/auth-adapter'
 import { logAuthError, logStepFailure } from '@/lib/auth-log'
 import { provisionCreator } from '@/lib/provision'
+import { lookUpSession } from '@/lib/session-lookup'
 import { syncTwitchAccount } from '@/lib/connections/twitch-sync'
 import { RAID_SCOPES } from '@/lib/raids/scopes'
 
@@ -66,4 +67,11 @@ export const authConfig: NextAuthConfig = {
   },
 }
 
-export const { handlers, auth, signIn, signOut } = NextAuth(authConfig)
+const nextAuth = NextAuth(authConfig)
+
+export const { handlers, signIn, signOut } = nextAuth
+
+/** The session, or null when there is none. Throws when it could not be looked up. */
+export function auth(): Promise<Session | null> {
+  return lookUpSession(() => nextAuth.auth())
+}
