@@ -1,7 +1,12 @@
 'use server'
 
 import { z } from 'zod'
-import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
+import {
+  cancelRaidFor,
+  excludeChannelFor,
+  startRaidFor,
+  suggestChannelAgainFor,
+} from '@/lib/raids/commands'
 import type { RaidActionFailure, RaidActionResult, RaidStartResult } from '@/lib/raids/messages'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 
@@ -44,5 +49,11 @@ export async function cancelRaid(): Promise<RaidActionResult> {
 export async function dontSuggestChannel(input: ChannelInput): Promise<RaidActionResult> {
   return asCreator((creatorId) =>
     excludeChannelFor(creatorId, channelInputSchema.parse(input).broadcasterId),
+  )
+}
+
+export async function suggestChannelAgain(input: ChannelInput): Promise<RaidActionResult> {
+  return asCreator((creatorId) =>
+    suggestChannelAgainFor(creatorId, channelInputSchema.parse(input).broadcasterId),
   )
 }

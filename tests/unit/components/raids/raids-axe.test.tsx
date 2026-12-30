@@ -34,6 +34,7 @@ async function renderInShell(
           startRaid={async () => ({ ok: true, startedAt: LOADED_AT })}
           cancelRaid={async () => ({ ok: true })}
           dontSuggest={async () => ({ ok: true })}
+          suggestAgain={async () => ({ ok: true })}
           {...actions}
         />
       </AppLayout>,
@@ -106,6 +107,14 @@ describe('Raids surface accessibility', () => {
     await userEvent.click(screen.getByRole('button', { name: "Don't suggest Nova" }))
 
     expect(screen.getByText('Removing Nova from your suggestions…')).toBeInTheDocument()
+    expect(await violationIds(container)).toEqual([])
+  })
+
+  it('raises no violations while Undo shows', async () => {
+    const container = await renderInShell(readyFinder())
+    await userEvent.click(screen.getByRole('button', { name: "Don't suggest Nova" }))
+
+    expect(screen.getByRole('button', { name: 'Undo: suggest Nova again' })).toBeInTheDocument()
     expect(await violationIds(container)).toEqual([])
   })
 

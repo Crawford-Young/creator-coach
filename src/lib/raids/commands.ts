@@ -217,3 +217,12 @@ export async function excludeChannelFor(
   )
   return OK
 }
+
+/** Deleting nothing is success: the channel can be suggested either way. */
+export async function suggestChannelAgainFor(
+  creatorId: string,
+  broadcasterId: string,
+): Promise<RaidActionResult> {
+  await collections().raidExclusions.deleteOne({ creatorId, broadcasterId })
+  return OK
+}

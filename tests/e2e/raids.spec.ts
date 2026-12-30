@@ -214,6 +214,31 @@ test('a channel you do not want suggested stays away', async ({ page, context })
   await expect(page.getByText('Orbit', { exact: true })).toHaveCount(0)
 })
 
+for (const theme of THEMES) {
+  test(`puts a channel back with Undo, in the ${theme} theme`, async ({ page, context }) => {
+    await seedRaider(context)
+    await preferTheme(page, theme)
+    await page.goto('/raids')
+    await expect(novaSentence(page)).toBeVisible()
+    const channels = page.getByRole('listitem')
+
+    await page.getByRole('button', { name: "Don't suggest Orbit" }).click()
+    const undo = page.getByRole('button', { name: 'Undo: suggest Orbit again' })
+    await expect(undo).toBeVisible()
+    await expect(channels).toHaveCount(2)
+    await expectNoAxeViolations(page, theme)
+
+    await undo.click()
+    await expect(page.getByText('Orbit can be suggested again.')).toBeVisible()
+    await expect(channels).toHaveCount(3)
+    await expect(page.getByRole('button', { name: "Don't suggest Orbit" })).toBeFocused()
+
+    await page.reload()
+    await expect(channels).toHaveCount(3)
+    await expect(page.getByText('Orbit', { exact: true })).toBeVisible()
+  })
+}
+
 test('keeps the reasons and shows no error when Claude fails', async ({ page, context }) => {
   await seedRaider(context, { scenario: 'claudeFails' })
   await page.goto('/raids')

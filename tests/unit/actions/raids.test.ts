@@ -9,13 +9,19 @@ vi.mock('@/lib/raids/commands', () => ({
   startRaidFor: vi.fn(async () => ({ ok: true, startedAt: '2026-08-08T12:00:00.000Z' })),
   cancelRaidFor: vi.fn(async () => ({ ok: true })),
   excludeChannelFor: vi.fn(async () => ({ ok: true })),
+  suggestChannelAgainFor: vi.fn(async () => ({ ok: true })),
 }))
 
-import { cancelRaid, dontSuggestChannel, startRaid } from '@/lib/actions/raids'
-import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
+import { cancelRaid, dontSuggestChannel, startRaid, suggestChannelAgain } from '@/lib/actions/raids'
+import {
+  cancelRaidFor,
+  excludeChannelFor,
+  startRaidFor,
+  suggestChannelAgainFor,
+} from '@/lib/raids/commands'
 import { requireCreator, UnauthorizedError } from '@/lib/tenant'
 
-const commands = [startRaidFor, cancelRaidFor, excludeChannelFor]
+const commands = [startRaidFor, cancelRaidFor, excludeChannelFor, suggestChannelAgainFor]
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -28,6 +34,8 @@ describe('raid actions', () => {
     await expect(startRaid(input)).resolves.toMatchObject({ ok: true })
     await expect(dontSuggestChannel(input)).resolves.toEqual({ ok: true })
     await expect(cancelRaid()).resolves.toEqual({ ok: true })
+    await expect(suggestChannelAgain(input)).resolves.toEqual({ ok: true })
+    expect(suggestChannelAgainFor).toHaveBeenCalledExactlyOnceWith('session-creator', '501')
     expect(startRaidFor).toHaveBeenCalledExactlyOnceWith('session-creator', '501')
     expect(excludeChannelFor).toHaveBeenCalledExactlyOnceWith('session-creator', '501')
     expect(cancelRaidFor).toHaveBeenCalledExactlyOnceWith('session-creator')
@@ -45,6 +53,7 @@ describe('raid actions', () => {
   ])('reject %j before any command runs', async (input) => {
     await expect(startRaid(input as never)).rejects.toThrow()
     await expect(dontSuggestChannel(input as never)).rejects.toThrow()
+    await expect(suggestChannelAgain(input as never)).rejects.toThrow()
     for (const command of commands) expect(command).not.toHaveBeenCalled()
   })
 
@@ -54,6 +63,7 @@ describe('raid actions', () => {
     await expect(startRaid({ broadcasterId: '501' })).resolves.toEqual(signedOut)
     await expect(cancelRaid()).resolves.toEqual(signedOut)
     await expect(dontSuggestChannel({ broadcasterId: '501' })).resolves.toEqual(signedOut)
+    await expect(suggestChannelAgain({ broadcasterId: '501' })).resolves.toEqual(signedOut)
     for (const command of commands) expect(command).not.toHaveBeenCalled()
   })
 
@@ -62,6 +72,7 @@ describe('raid actions', () => {
     await expect(startRaid({ broadcasterId: '501' })).rejects.toThrow('Not authenticated')
     await expect(cancelRaid()).rejects.toThrow('Not authenticated')
     await expect(dontSuggestChannel({ broadcasterId: '501' })).rejects.toThrow('Not authenticated')
+    await expect(suggestChannelAgain({ broadcasterId: '501' })).rejects.toThrow('Not authenticated')
     for (const command of commands) expect(command).not.toHaveBeenCalled()
   })
 })

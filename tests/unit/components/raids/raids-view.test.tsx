@@ -35,6 +35,7 @@ const PENDING_WINDOW_MS = 120_000
 const startRaid = vi.fn<RaidsViewProps['startRaid']>()
 const cancelRaid = vi.fn<RaidsViewProps['cancelRaid']>()
 const dontSuggest = vi.fn<RaidsViewProps['dontSuggest']>()
+const suggestAgain = vi.fn<RaidsViewProps['suggestAgain']>()
 
 function props(overrides: Partial<RaidsViewProps> = {}): RaidsViewProps {
   return {
@@ -44,6 +45,7 @@ function props(overrides: Partial<RaidsViewProps> = {}): RaidsViewProps {
     startRaid,
     cancelRaid,
     dontSuggest,
+    suggestAgain,
     ...overrides,
   }
 }
@@ -98,6 +100,7 @@ beforeEach(() => {
   startRaid.mockReset().mockResolvedValue(QUEUED)
   cancelRaid.mockReset().mockResolvedValue(OK)
   dontSuggest.mockReset().mockResolvedValue(OK)
+  suggestAgain.mockReset().mockResolvedValue(OK)
 })
 
 afterEach(() => {
@@ -893,6 +896,200 @@ describe("RaidsView don't suggest", () => {
     await userEvent.click(button("Don't suggest Orbit"))
 
     expect(rowNames().map((name) => name.replace(/ \(.*/, ''))).toEqual(['Pixel'])
+  })
+})
+
+describe('RaidsView undo', () => {
+  const UNDO_ORBIT = 'Undo: suggest Orbit again'
+  const ALL = ['Nova', 'Orbit', 'Pixel']
+  const names = (): string[] => rowNames().map((name) => name.replace(/ \(.*/, ''))
+  const status = (): HTMLElement => screen.getByRole('status')
+  const noUndo = (): void => expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull()
+
+  async function hideOrbit(overrides: Partial<RaidsViewProps> = {}): Promise<Rendered> {
+    const rendered = await renderView(overrides)
+    await userEvent.click(button("Don't suggest Orbit"))
+    return rendered
+  }
+
+  it('is offered only once the server has agreed to hide the channel', async () => {
+    const answer = deferred<RaidActionResult>()
+    dontSuggest.mockReturnValue(answer.promise)
+    await hideOrbit()
+    noUndo()
+
+    await act(async () => answer.resolve(OK))
+
+    expect(button(UNDO_ORBIT)).toHaveTextContent(/^Undo$/)
+  })
+
+  it('brings the channel back to its place only once the server confirms', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    await hideOrbit()
+
+    await userEvent.click(button(UNDO_ORBIT))
+
+    expect(suggestAgain).toHaveBeenCalledExactlyOnceWith({ broadcasterId: '502' })
+    expect(status()).toHaveTextContent('Putting Orbit back…')
+    expect(names()).toEqual(['Nova', 'Pixel'])
+    expect(button(UNDO_ORBIT)).toHaveAttribute('aria-disabled', 'true')
+    expect(button(UNDO_ORBIT)).toHaveFocus()
+
+    await act(async () => answer.resolve(OK))
+
+    expect(status()).toHaveTextContent('Orbit can be suggested again.')
+    expect(names()).toEqual(ALL)
+    noUndo()
+    expect(button("Don't suggest Orbit")).toHaveFocus()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('asks once for a double click', async () => {
+    suggestAgain.mockReturnValue(new Promise(() => {}))
+    await hideOrbit()
+    const undo = button(UNDO_ORBIT)
+
+    act(() => {
+      undo.click()
+      undo.click()
+    })
+    await userEvent.click(button(UNDO_ORBIT))
+
+    expect(suggestAgain).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['refused', RAID_ERROR_MESSAGE.failed, async () => ({ ok: false, code: 'failed' }) as const],
+    ['lost', UNREACHABLE, async () => Promise.reject(new Error('offline'))],
+  ])('keeps the channel hidden and Undo ready when %s', async (_case, reason, action) => {
+    suggestAgain.mockImplementationOnce(action)
+    await hideOrbit()
+
+    await userEvent.click(button(UNDO_ORBIT))
+
+    expect(status()).toHaveTextContent(`Orbit could not be put back. ${reason}`)
+    expect(names()).toEqual(['Nova', 'Pixel'])
+    expect(button(UNDO_ORBIT)).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Continue with Twitch' })).toBeNull()
+
+    await userEvent.click(button(UNDO_ORBIT))
+
+    expect(names()).toEqual(ALL)
+  })
+
+  it('offers the way back in when the session has ended', async () => {
+    suggestAgain.mockResolvedValue({ ok: false, code: 'signed_out' })
+    await hideOrbit()
+
+    await userEvent.click(button(UNDO_ORBIT))
+
+    expect(status()).toHaveTextContent(RAID_ERROR_MESSAGE.signed_out)
+    expect(button('Continue with Twitch')).toBeInTheDocument()
+    expect(button(UNDO_ORBIT)).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('goes when another message takes its place', async () => {
+    dontSuggest.mockResolvedValueOnce(OK).mockReturnValue(new Promise(() => {}))
+    await hideOrbit()
+
+    await userEvent.click(button("Don't suggest Pixel"))
+
+    noUndo()
+  })
+
+  it('sends focus to Refresh when an older answer takes Undo away', async () => {
+    const raid = deferred<RaidStartResult>()
+    startRaid.mockReturnValue(raid.promise)
+    await renderView()
+    await confirmRaid('Nova')
+    await userEvent.click(button("Don't suggest Orbit"))
+    button(UNDO_ORBIT).focus()
+
+    await act(async () => raid.resolve({ ok: false, code: 'target_offline' }))
+
+    noUndo()
+    expect(button('Refresh')).toHaveFocus()
+  })
+
+  it('is not taken away by an older removal that fails late', async () => {
+    const first = deferred<RaidActionResult>()
+    dontSuggest.mockReturnValueOnce(first.promise)
+    await renderView()
+    await userEvent.click(button("Don't suggest Nova"))
+    await userEvent.click(button("Don't suggest Orbit"))
+
+    await act(async () => first.resolve({ ok: false, code: 'failed' }))
+
+    expect(status()).toHaveTextContent('Orbit will not be suggested again.')
+    expect(button(UNDO_ORBIT)).toBeInTheDocument()
+    expect(names()).toEqual(['Nova', 'Pixel'])
+  })
+
+  it('does not talk over a newer message, or move focus, when it answers late', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    dontSuggest.mockReturnValue(new Promise(() => {}))
+    await userEvent.click(button("Don't suggest Nova"))
+
+    await act(async () => answer.resolve(OK))
+
+    expect(status()).toHaveTextContent('Removing Nova from your suggestions…')
+    expect(names()).toEqual(['Orbit', 'Pixel'])
+    expect(button("Don't suggest Pixel")).toHaveFocus()
+  })
+
+  it('does not talk over a newer message when it fails late', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    await userEvent.click(button("Don't suggest Nova"))
+
+    await act(async () => answer.resolve({ ok: false, code: 'failed' }))
+
+    expect(status()).toHaveTextContent('Nova will not be suggested again.')
+    expect(names()).toEqual(['Pixel'])
+  })
+
+  it('still says it failed when a Refresh cleared the message meanwhile', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    await userEvent.click(button('Refresh'))
+
+    await act(async () => answer.resolve({ ok: false, code: 'failed' }))
+
+    expect(status()).toHaveTextContent('Orbit could not be put back.')
+    expect(button(UNDO_ORBIT)).toBeInTheDocument()
+  })
+
+  it('can be followed by hiding the same channel again', async () => {
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+
+    await userEvent.click(button("Don't suggest Orbit"))
+
+    expect(names()).toEqual(['Nova', 'Pixel'])
+    expect(status()).toHaveTextContent('Orbit will not be suggested again.')
+    expect(dontSuggest).toHaveBeenCalledTimes(2)
+    expect(button(UNDO_ORBIT)).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('reads the list again when a refresh in between left the channel out', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    const { update } = await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    await update({ finder: readyFinder({ candidates: [NOVA, PIXEL] }) })
+
+    await act(async () => answer.resolve(OK))
+
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(button('Refresh')).toHaveFocus()
   })
 })
 

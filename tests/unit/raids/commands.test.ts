@@ -8,7 +8,12 @@ vi.mock('@/lib/report-error', () => ({ reportError: vi.fn() }))
 import { collections, type PlatformAccountDoc, type RaidLogDoc } from '@/db'
 import { __setSleepForTesting } from '@/lib/connectors/twitch'
 import { loadRaidAccess } from '@/lib/raids/access'
-import { cancelRaidFor, excludeChannelFor, startRaidFor } from '@/lib/raids/commands'
+import {
+  cancelRaidFor,
+  excludeChannelFor,
+  suggestChannelAgainFor,
+  startRaidFor,
+} from '@/lib/raids/commands'
 import { RAID_ERROR_MESSAGE } from '@/lib/raids/messages'
 import { reportError } from '@/lib/report-error'
 import {
@@ -447,6 +452,29 @@ describe('excludeChannelFor', () => {
     )
     expect(results).toEqual(Array.from({ length: 8 }, () => OK))
     expect(await exclusions(creatorId)).toHaveLength(1)
+  })
+})
+
+describe('suggestChannelAgainFor', () => {
+  const excluded = async (creatorId: string): Promise<string[]> => {
+    const rows = await collections().raidExclusions.find({ creatorId }).toArray()
+    return rows.map((row) => row.broadcasterId).sort()
+  }
+
+  it("removes this creator's row for this channel and no other", async () => {
+    const [creatorId, otherId] = [randomUUID(), randomUUID()]
+    await excludeChannelFor(creatorId, TARGET)
+    await excludeChannelFor(creatorId, '999')
+    await excludeChannelFor(otherId, TARGET)
+
+    await expect(suggestChannelAgainFor(creatorId, TARGET)).resolves.toEqual(OK)
+
+    expect(await excluded(creatorId)).toEqual(['999'])
+    expect(await excluded(otherId)).toEqual([TARGET])
+  })
+
+  it('is done when the row is already gone', async () => {
+    await expect(suggestChannelAgainFor(randomUUID(), TARGET)).resolves.toEqual(OK)
   })
 })
 

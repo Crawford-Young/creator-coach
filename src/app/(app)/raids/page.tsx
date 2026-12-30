@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
-import { cancelRaid, dontSuggestChannel, startRaid } from '@/lib/actions/raids'
+import { cancelRaid, dontSuggestChannel, startRaid, suggestChannelAgain } from '@/lib/actions/raids'
 import { loadCollabTab, type CollabTab } from '@/lib/collab/finder'
 import { requireDashboardCreator } from '@/lib/dashboard-auth'
 import { loadRaidAccess } from '@/lib/raids/access'
@@ -50,6 +50,7 @@ async function RaidResults({
       startRaid={startRaid}
       cancelRaid={cancelRaid}
       dontSuggest={dontSuggestChannel}
+      suggestAgain={suggestChannelAgain}
     />
   )
 }

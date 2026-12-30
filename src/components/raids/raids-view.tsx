@@ -1,6 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Radio, RefreshCw, TriangleAlert } from 'lucide-react'
 import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
@@ -55,10 +56,18 @@ interface Failure {
   readonly code: RaidErrorCode | null
 }
 
+interface HiddenChannel {
+  readonly broadcasterId: string
+  readonly name: string
+}
+
 interface Message {
   readonly needsSignIn?: boolean
   readonly isError: boolean
   readonly text: string
+  /** The channel an Undo button beside this message puts back. */
+  readonly undo?: HiddenChannel
+  readonly isUndoing?: boolean
 }
 
 async function answerTo<Result>(action: Promise<Result>): Promise<Result | Failure> {
@@ -71,6 +80,10 @@ async function answerTo<Result>(action: Promise<Result>): Promise<Result | Failu
 
 function failureText({ code }: Failure): string {
   return code === null ? UNREACHABLE_MESSAGE : RAID_ERROR_MESSAGE[code]
+}
+
+function needsSignIn({ code }: Failure): boolean {
+  return code === 'reauth' || code === 'signed_out'
 }
 
 // The lint rule for pure renders takes Date.now() in a click handler for one in a render.
@@ -133,6 +146,7 @@ export interface RaidsViewProps {
   readonly startRaid: (input: ChannelInput) => Promise<RaidStartResult>
   readonly cancelRaid: () => Promise<RaidActionResult>
   readonly dontSuggest: (input: ChannelInput) => Promise<RaidActionResult>
+  readonly suggestAgain: (input: ChannelInput) => Promise<RaidActionResult>
 }
 
 /**
@@ -147,6 +161,7 @@ export function RaidsView({
   startRaid,
   cancelRaid,
   dontSuggest,
+  suggestAgain,
 }: RaidsViewProps): React.JSX.Element {
   const { isRefreshing, refresh } = useReachableRefresh()
   const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set())
@@ -156,6 +171,8 @@ export function RaidsView({
   const refreshButton = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
   const dontSuggestButtons = useRef(new Map<string, HTMLButtonElement>())
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const restoringIds = useRef(new Set<string>())
 
   // A ref, because a second click can land before the state renders.
   const isAsking = useRef(false)
@@ -172,15 +189,30 @@ export function RaidsView({
   const candidates = isReady ? finder.candidates : []
   const visible = candidates.filter((candidate) => !hiddenIds.has(candidate.broadcasterId))
   const isBlocked = !isReady || finder.ownViewers === null || asking !== null || hasRaid
+  const offeredUndo = message?.undo
+
+  // The list as it is when an answer arrives, not as it was when it was asked for.
+  const latestCandidates = useRef(candidates)
+  useLayoutEffect(() => {
+    latestCandidates.current = candidates
+  })
+
+  // Whatever takes Undo away, focus must not fall back to the document.
+  const undoRef = useCallback((button: HTMLButtonElement) => {
+    undoButton.current = button
+    return () => {
+      if (document.activeElement === button) refreshButton.current?.focus()
+    }
+  }, [])
 
   // Focus would fall back to the document when the button goes away.
   function leaveCancelButton(): void {
     if (document.activeElement === cancelButton.current) refreshButton.current?.focus()
   }
 
-  function showFailure({ code }: Failure, text: string): void {
-    const needsSignIn = code === 'reauth' || code === 'signed_out'
-    setMessage({ isError: true, text, needsSignIn })
+  function showFailure(failure: Failure, text: string): void {
+    const { code } = failure
+    setMessage({ isError: true, text, needsSignIn: needsSignIn(failure) })
     if (code && OUTDATED_PAGE_CODES.has(code)) refresh()
   }
 
@@ -239,14 +271,60 @@ export function RaidsView({
     setMessage(progress)
 
     const result = await answerTo(dontSuggest({ broadcasterId }))
+    const undo: HiddenChannel = { broadcasterId, name }
     if (result.ok) {
-      const done = { isError: false, text: `${name} will not be suggested again.` }
+      const done = { isError: false, text: `${name} will not be suggested again.`, undo }
       // Anything said since is newer than this answer, so it stays.
       setMessage((current) => (current === progress ? done : current))
       return
     }
+    unhide(broadcasterId)
+    const text = `${name} is back on the list. ${failureText(result)}`
+    // This answer is older than a message that offers Undo, so that one stays.
+    setMessage((current) =>
+      current?.undo ? current : { isError: true, text, needsSignIn: needsSignIn(result) },
+    )
+  }
+
+  function unhide(broadcasterId: string): void {
     setHiddenIds((ids) => new Set([...ids].filter((id) => id !== broadcasterId)))
-    showFailure(result, `${name} is back on the list. ${failureText(result)}`)
+  }
+
+  async function handleUndo(undo: HiddenChannel): Promise<void> {
+    const { broadcasterId, name } = undo
+    if (restoringIds.current.has(broadcasterId)) return
+    restoringIds.current.add(broadcasterId)
+    const text = `Putting ${name} back…`
+    const progress: Message = { isError: false, text, undo, isUndoing: true }
+    setMessage(progress)
+
+    const result = await answerTo(suggestAgain({ broadcasterId }))
+    restoringIds.current.delete(broadcasterId)
+    if (!result.ok) {
+      const failed: Message = {
+        isError: true,
+        text: `${name} could not be put back. ${failureText(result)}`,
+        needsSignIn: needsSignIn(result),
+        undo,
+      }
+      // A Refresh leaves no message, and the channel is still hidden: say so.
+      setMessage((current) => (current === progress || current === null ? failed : current))
+      return
+    }
+
+    const hadFocus = document.activeElement === undoButton.current
+    const done = { isError: false, text: `${name} can be suggested again.` }
+    // The row's button has to exist before it can take focus.
+    flushSync(() => {
+      unhide(broadcasterId)
+      setMessage((current) => (current === progress ? done : current))
+    })
+    if (hadFocus) {
+      const target = dontSuggestButtons.current.get(broadcasterId) ?? refreshButton.current
+      target?.focus()
+    }
+    // A list built while the channel was hidden does not have it.
+    if (!latestCandidates.current.some((row) => row.broadcasterId === broadcasterId)) refresh()
   }
 
   return (
@@ -294,6 +372,17 @@ export function RaidsView({
             </p>
           )}
         </div>
+        {offeredUndo && (
+          <BlockableButton
+            ref={undoRef}
+            variant="outline"
+            isBlocked={message.isUndoing ?? false}
+            aria-label={`Undo: suggest ${offeredUndo.name} again`}
+            onClick={() => handleUndo(offeredUndo)}
+          >
+            Undo
+          </BlockableButton>
+        )}
         {message?.needsSignIn && <RaidSigninButton />}
         {hasRaid && (
           <BlockableButton
