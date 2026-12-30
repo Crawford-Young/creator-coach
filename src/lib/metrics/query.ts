@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { Collection, Document } from 'mongodb'
 import { collections, type MetricSnapshotDoc, type Platform } from '@/db'
-import { MS_PER_DAY, rangeStart, type RangePreset } from '@/lib/metrics/range'
+import { rangeEndsYesterday } from '@/lib/metrics/deltas'
+import { MS_PER_DAY, rangeDayKeys, rangeStart, type RangePreset } from '@/lib/metrics/range'
 import { PLATFORMS } from '@/lib/vocab'
 
 export interface DayMetrics {
@@ -143,6 +144,13 @@ async function aggregateDaySeries(
   return z.array(dayMetricsSchema).parse(rows)
 }
 
+/** Drops the rows before the range's first day; see `rangeStart`. */
+function withinRange(rows: DayMetrics[], range: RangePreset, now: Date): DayMetrics[] {
+  if (range === 'all') return rows
+  const [firstDay] = rangeDayKeys(range, now, [], rangeEndsYesterday(rows, now))
+  return rows.filter((row) => row.day >= firstDay)
+}
+
 export async function queryChannelSeries(
   creatorId: string,
   options: ChannelSeriesOptions,
@@ -155,7 +163,7 @@ export async function queryChannelSeries(
     'meta.platform': { $in: options.platforms },
     ...(start !== null && { capturedAt: { $gte: start } }),
   }
-  return aggregateDaySeries(metricSnapshots, match)
+  return withinRange(await aggregateDaySeries(metricSnapshots, match), options.range, options.now)
 }
 
 /**
@@ -179,7 +187,7 @@ export async function queryItemSeries(
     'meta.itemExternalId': itemExternalId,
     ...(start !== null && { capturedAt: { $gte: start } }),
   }
-  return aggregateDaySeries(metricSnapshots, match)
+  return withinRange(await aggregateDaySeries(metricSnapshots, match), range, now)
 }
 
 export interface ItemLatestMetrics {
