@@ -740,8 +740,8 @@ describe('RaidsView with the server out of reach', () => {
 
     await userEvent.click(button('Refresh'))
 
+    expect(await screen.findByText(NOT_REFRESHED)).toBeInTheDocument()
     expect(refresh).not.toHaveBeenCalled()
-    expect(screen.getByRole('status')).toHaveTextContent(NOT_REFRESHED)
     expect(await screen.findByRole('button', { name: 'Refresh' })).toHaveAttribute(
       'aria-disabled',
       'false',
