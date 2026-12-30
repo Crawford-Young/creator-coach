@@ -109,6 +109,16 @@ describe('Raids surface accessibility', () => {
     expect(await violationIds(container)).toEqual([])
   })
 
+  it('raises no violations once the session has ended', async () => {
+    const container = await renderInShell(readyFinder(), {
+      dontSuggest: async () => ({ ok: false, code: 'signed_out' }),
+    })
+    await userEvent.click(screen.getByRole('button', { name: "Don't suggest Nova" }))
+
+    expect(screen.getByRole('button', { name: 'Continue with Twitch' })).toBeInTheDocument()
+    expect(await violationIds(container)).toEqual([])
+  })
+
   it('raises no violations with the confirm dialog open', async () => {
     await renderInShell(readyFinder())
     await userEvent.click(screen.getByRole('button', { name: 'Raid Nova' }))
