@@ -123,7 +123,7 @@ describe('DashboardOverview', () => {
       const day = `2026-08-${String(2 + index).padStart(2, '0')}`
       return [
         { day, platform: 'twitch', metrics: { followers: 100 + index } },
-        { day, platform: 'youtube', metrics: { watchTimeMinutes: 14 } },
+        { day, platform: 'youtube', metrics: { watchTimeMin: 14 } },
       ]
     }).flat()
     render(

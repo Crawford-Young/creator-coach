@@ -107,8 +107,9 @@ export interface ContentList {
 
 /**
  * One window of `CONTENT_LIST_LIMIT` items of the creator's filtered library,
- * counted from the newest, each with its latest metrics, sorted. Two creator-scoped reads merged in
- * memory rather than a $lookup: the items are a plain find that the
+ * counted from the newest, each with its latest metrics, sorted. Two
+ * creator-scoped reads merged in memory rather than a $lookup: the items are a
+ * plain find that the
  * `contentItems (creatorId, publishedAt, _id)` index can serve newest first
  * without a sort (under a selective platform filter the planner may pick the
  * `(platform, externalId)` index and sort instead), and the metrics side reads

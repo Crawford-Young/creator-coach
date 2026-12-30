@@ -218,11 +218,14 @@ export async function excludeChannelFor(
   return OK
 }
 
-/** Deleting nothing is success: the channel can be suggested either way. */
+/**
+ * Deleting nothing is success: the channel can be suggested either way. Many, because an
+ * older row under another _id can stand beside the new one.
+ */
 export async function suggestChannelAgainFor(
   creatorId: string,
   broadcasterId: string,
 ): Promise<RaidActionResult> {
-  await collections().raidExclusions.deleteOne({ creatorId, broadcasterId })
+  await collections().raidExclusions.deleteMany({ creatorId, broadcasterId })
   return OK
 }

@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Radio, RefreshCw, TriangleAlert } from 'lucide-react'
+import { toast } from 'sonner'
 import { EmptyState } from '@/lib/ui'
 import { BlockableButton } from '@/components/raids/blockable-button'
 import type { FitSentences } from '@/components/raids/fit-sentence'
@@ -191,11 +192,17 @@ export function RaidsView({
   const isBlocked = !isReady || finder.ownViewers === null || asking !== null || hasRaid
   const offeredUndo = message?.undo
 
-  // The list as it is when an answer arrives, not as it was when it was asked for.
-  const latestCandidates = useRef(candidates)
+  // The page as it is when an answer arrives, not as it was when it was asked for.
+  const latest = useRef({ candidates, isRefreshing })
   useLayoutEffect(() => {
-    latestCandidates.current = candidates
+    latest.current = { candidates, isRefreshing }
   })
+  const latestMessage = useRef<Message | null>(null)
+
+  function say(next: Message | null): void {
+    latestMessage.current = next
+    setMessage(next)
+  }
 
   // Whatever takes Undo away, focus must not fall back to the document.
   const undoRef = useCallback((button: HTMLButtonElement) => {
@@ -212,7 +219,7 @@ export function RaidsView({
 
   function showFailure(failure: Failure, text: string): void {
     const { code } = failure
-    setMessage({ isError: true, text, needsSignIn: needsSignIn(failure) })
+    say({ isError: true, text, needsSignIn: needsSignIn(failure) })
     if (code && OUTDATED_PAGE_CODES.has(code)) refresh()
   }
 
@@ -220,7 +227,7 @@ export function RaidsView({
     if (isAsking.current) return
     isAsking.current = true
     const { broadcasterId } = candidate
-    setMessage(null)
+    say(null)
     setAsking(candidate)
     const result = await answerTo(startRaid({ broadcasterId }))
     isAsking.current = false
@@ -244,7 +251,7 @@ export function RaidsView({
   }
 
   async function handleCancel(): Promise<void> {
-    setMessage(null)
+    say(null)
     setIsCanceling(true)
     const result = await answerTo(cancelRaid())
     setIsCanceling(false)
@@ -256,7 +263,7 @@ export function RaidsView({
     if (!result.ok) showFailure(result, failureText(result))
     else {
       const text = pending ? `Raid to ${pending.name} canceled.` : 'Raid canceled.'
-      setMessage({ isError: false, text })
+      say({ isError: false, text })
     }
   }
 
@@ -268,22 +275,21 @@ export function RaidsView({
     ;(nextButton ?? refreshButton.current)?.focus()
     setHiddenIds((ids) => new Set(ids).add(broadcasterId))
     const progress: Message = { isError: false, text: `Removing ${name} from your suggestions…` }
-    setMessage(progress)
+    say(progress)
 
     const result = await answerTo(dontSuggest({ broadcasterId }))
     const undo: HiddenChannel = { broadcasterId, name }
     if (result.ok) {
       const done = { isError: false, text: `${name} will not be suggested again.`, undo }
       // Anything said since is newer than this answer, so it stays.
-      setMessage((current) => (current === progress ? done : current))
+      if (latestMessage.current === progress) say(done)
       return
     }
     unhide(broadcasterId)
     const text = `${name} is back on the list. ${failureText(result)}`
     // This answer is older than a message that offers Undo, so that one stays.
-    setMessage((current) =>
-      current?.undo ? current : { isError: true, text, needsSignIn: needsSignIn(result) },
-    )
+    if (latestMessage.current?.undo) toast.error(text)
+    else say({ isError: true, text, needsSignIn: needsSignIn(result) })
   }
 
   function unhide(broadcasterId: string): void {
@@ -296,7 +302,7 @@ export function RaidsView({
     restoringIds.current.add(broadcasterId)
     const text = `Putting ${name} back…`
     const progress: Message = { isError: false, text, undo, isUndoing: true }
-    setMessage(progress)
+    say(progress)
 
     const result = await answerTo(suggestAgain({ broadcasterId }))
     restoringIds.current.delete(broadcasterId)
@@ -307,8 +313,11 @@ export function RaidsView({
         needsSignIn: needsSignIn(result),
         undo,
       }
-      // A Refresh leaves no message, and the channel is still hidden: say so.
-      setMessage((current) => (current === progress || current === null ? failed : current))
+      const current = latestMessage.current
+      // A Refresh leaves no message, so there is none to talk over.
+      if (current === progress || current === null) say(failed)
+      // The channel is still hidden, and nothing else on the page can bring it back.
+      else toast.error(failed.text, { action: { label: 'Undo', onClick: () => handleUndo(undo) } })
       return
     }
 
@@ -317,14 +326,15 @@ export function RaidsView({
     // The row's button has to exist before it can take focus.
     flushSync(() => {
       unhide(broadcasterId)
-      setMessage((current) => (current === progress ? done : current))
+      if (latestMessage.current === progress) say(done)
     })
     if (hadFocus) {
       const target = dontSuggestButtons.current.get(broadcasterId) ?? refreshButton.current
       target?.focus()
     }
-    // A list built while the channel was hidden does not have it.
-    if (!latestCandidates.current.some((row) => row.broadcasterId === broadcasterId)) refresh()
+    // A list built while the channel was hidden does not have it, and one on its way may not.
+    const isListed = latest.current.candidates.some((row) => row.broadcasterId === broadcasterId)
+    if (!isListed || latest.current.isRefreshing) refresh()
   }
 
   return (
@@ -336,11 +346,11 @@ export function RaidsView({
           variant="outline"
           isBlocked={isRefreshing}
           onClick={() => {
-            setMessage(null)
+            say(null)
             // Anything said since is newer than this Refresh, so it stays.
-            refresh(() =>
-              setMessage((current) => current ?? { isError: true, text: NOT_REFRESHED_MESSAGE }),
-            )
+            refresh(() => {
+              if (!latestMessage.current) say({ isError: true, text: NOT_REFRESHED_MESSAGE })
+            })
           }}
         >
           <RefreshCw size={ICON_SIZE} aria-hidden />

@@ -37,21 +37,26 @@ test('an edited persona is still there after a reload', async ({ page }) => {
   await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
 })
 
-test('on a phone a message leaves the bottom navigation in reach', async ({ page }) => {
-  await page.setViewportSize(PHONE)
-  await page.goto('/settings')
-  await page.getByLabel('Archetype').fill('The Mentor')
-  await page.getByRole('button', { name: 'Save profile' }).click()
+// The second is a phone on its side: too wide for sonner's phone layout, not for the navigation.
+for (const viewport of [PHONE, { width: 667, height: 375 }]) {
+  test(`a message leaves the bottom navigation in reach at ${viewport.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/settings')
+    await page.getByLabel('Archetype').fill('The Mentor')
+    await page.getByRole('button', { name: 'Save profile' }).click()
 
-  const message = page.locator('[data-sonner-toast]', { hasText: 'Persona profile saved' })
-  await expect(message).toBeVisible()
-  // It slides in from below, so its first position is not its last.
-  await expect(message).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
-  const nav = await page.getByRole('navigation', { name: 'Bottom navigation' }).boundingBox()
-  const box = await message.boundingBox()
-  if (!nav || !box) throw new Error('the message or the navigation is not on screen')
-  expect(box.y + box.height).toBeLessThanOrEqual(nav.y)
-})
+    const message = page.locator('[data-sonner-toast]', { hasText: 'Persona profile saved' })
+    await expect(message).toBeVisible()
+    // It slides in from below, so its first position is not its last.
+    await expect(message).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+    const nav = await page.getByRole('navigation', { name: 'Bottom navigation' }).boundingBox()
+    const box = await message.boundingBox()
+    if (!nav || !box) throw new Error('the message or the navigation is not on screen')
+    expect(box.y + box.height).toBeLessThanOrEqual(nav.y)
+  })
+}
 
 test('an older tab never overwrites what a newer one saved', async ({ page, context }) => {
   const older = await context.newPage()

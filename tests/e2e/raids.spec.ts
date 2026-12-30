@@ -397,6 +397,22 @@ for (const theme of THEMES) {
   })
 }
 
+test('the raid dialog fades and grows into place', async ({ page, context }) => {
+  await seedRaider(context)
+  await page.goto('/raids')
+  await expect(novaSentence(page)).toBeVisible()
+  // Held on its first frame, so the check does not depend on the machine's speed.
+  await page.addStyleTag({
+    content: '[role=alertdialog] { animation-play-state: paused !important }',
+  })
+
+  await raidButton(page, 'Nova').click()
+
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toHaveCSS('opacity', '0')
+  await expect(dialog).toHaveCSS('transform', /^matrix(3d)?\(0\.95,/)
+})
+
 for (const theme of THEMES) {
   test(`raids page has no axe violations in the ${theme} theme`, async ({ page, context }) => {
     await seedRaider(context)

@@ -34,8 +34,9 @@ const kebab = (property: string): string =>
 // Tailwind drops an animation, duration or easing class it has no value for, with no
 // error: the library's placeholders and pop-ups then just stand still.
 describe('ui library motion', () => {
-  it('loads the plugin behind animate-in and animate-out', () => {
-    expect(css).toContain("@plugin 'tailwindcss-animate';")
+  // tests/e2e/raids.spec.ts checks that a dialog really fades.
+  it('loads the classes behind animate-in and animate-out', () => {
+    expect(css).toContain("@import 'tw-animate-css';")
   })
 
   it('finds the animations the library defines', () => {

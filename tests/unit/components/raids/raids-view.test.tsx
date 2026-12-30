@@ -2,6 +2,7 @@ import { startTransition, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { RaidsView, type RaidsViewProps } from '@/components/raids/raids-view'
 import {
   RAID_ERROR_MESSAGE,
@@ -22,6 +23,7 @@ const refresh = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
 const isServerReachable = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
 vi.mock('@/lib/reachable', () => ({ isServerReachable }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
 const OK: RaidActionResult = { ok: true }
 const UNREACHABLE = 'Could not reach the server. Try again.'
@@ -95,6 +97,7 @@ async function confirmRaid(name: string): Promise<void> {
 }
 
 beforeEach(() => {
+  vi.mocked(toast.error).mockReset()
   refresh.mockReset()
   isServerReachable.mockReset().mockResolvedValue(true)
   startRaid.mockReset().mockResolvedValue(QUEUED)
@@ -1024,6 +1027,9 @@ describe('RaidsView undo', () => {
     expect(status()).toHaveTextContent('Orbit will not be suggested again.')
     expect(button(UNDO_ORBIT)).toBeInTheDocument()
     expect(names()).toEqual(['Nova', 'Pixel'])
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      `Nova is back on the list. ${RAID_ERROR_MESSAGE.failed}`,
+    )
   })
 
   it('does not talk over a newer message, or move focus, when it answers late', async () => {
@@ -1052,6 +1058,41 @@ describe('RaidsView undo', () => {
 
     expect(status()).toHaveTextContent('Nova will not be suggested again.')
     expect(names()).toEqual(['Pixel'])
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      `Orbit could not be put back. ${RAID_ERROR_MESSAGE.failed}`,
+      { action: { label: 'Undo', onClick: expect.any(Function) } },
+    )
+  })
+
+  it('can be tried again from the message of one that failed late', async () => {
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValueOnce(answer.promise)
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    await userEvent.click(button("Don't suggest Nova"))
+    await act(async () => answer.resolve({ ok: false, code: 'failed' }))
+    const options = vi.mocked(toast.error).mock.lastCall?.[1]
+
+    await act(async () => (options?.action as unknown as { onClick: () => void }).onClick())
+
+    expect(names()).toEqual(['Orbit', 'Pixel'])
+    expect(status()).toHaveTextContent('Orbit can be suggested again.')
+  })
+
+  it('reads the list again after a Refresh that was already on its way', async () => {
+    const reachable = deferred<boolean>()
+    isServerReachable.mockReturnValueOnce(reachable.promise)
+    const answer = deferred<RaidActionResult>()
+    suggestAgain.mockReturnValue(answer.promise)
+    await hideOrbit()
+    await userEvent.click(button(UNDO_ORBIT))
+    await userEvent.click(button('Refresh'))
+
+    await act(async () => answer.resolve(OK))
+    await act(async () => reachable.resolve(true))
+
+    expect(names()).toEqual(ALL)
+    expect(refresh).toHaveBeenCalledTimes(2)
   })
 
   it('still says it failed when a Refresh cleared the message meanwhile', async () => {
