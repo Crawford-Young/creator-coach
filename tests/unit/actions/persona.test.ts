@@ -51,7 +51,8 @@ const CHANGED = {
 }
 const ALREADY_SET_UP = {
   ok: false,
-  message: 'Your profile is already saved. To change it, open Settings.',
+  message:
+    'Your profile is already saved. Reload to go to your dashboard. You can change it in Settings.',
 }
 
 function withStatement(statement: string): typeof validProfile {

@@ -117,6 +117,30 @@ describe('DashboardOverview', () => {
     expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 2', 'Aug 9'])
   })
 
+  // Linking YouTube fills in its past watch time; its first nightly reading is still to come.
+  it('adds no empty day for a platform that only has its past daily values', () => {
+    const series = Array.from({ length: 8 }, (_, index): DayMetrics[] => {
+      const day = `2026-08-${String(2 + index).padStart(2, '0')}`
+      return [
+        { day, platform: 'twitch', metrics: { followers: 100 + index } },
+        { day, platform: 'youtube', metrics: { watchTimeMinutes: 14 } },
+      ]
+    }).flat()
+    render(
+      <DashboardOverview
+        range="7d"
+        accounts={[TWITCH_ACCOUNT, YOUTUBE_ACCOUNT]}
+        series={series}
+        live={OFFLINE}
+        now={OVERVIEW_NOW}
+      />,
+    )
+
+    const followers = screen.getByRole('table', { name: /followers & subscribers/i })
+    const days = within(followers).getAllByRole('rowheader')
+    expect([days[0].textContent, days.at(-1)?.textContent]).toEqual(['Aug 2', 'Aug 9'])
+  })
+
   it('surfaces the reauth banner above the cards', () => {
     render(
       <DashboardOverview

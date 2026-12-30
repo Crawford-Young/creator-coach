@@ -33,6 +33,11 @@ export type MetricKey = keyof typeof METRIC_KINDS
 // case the literal-keyed type above must NOT accept.
 const KIND_BY_KEY: Readonly<Partial<Record<string, MetricKind>>> = METRIC_KINDS
 
+/** Only the nightly reading writes these; linking YouTube fills in daily values alone. */
+function hasRunningTotal(point: DayMetrics): boolean {
+  return Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point')
+}
+
 /**
  * True while a bounded range should end yesterday: yesterday has a running
  * total and today has none yet, as before the nightly reading. With neither,
@@ -40,18 +45,14 @@ const KIND_BY_KEY: Readonly<Partial<Record<string, MetricKind>>> = METRIC_KINDS
  */
 export function rangeEndsYesterday(series: readonly DayMetrics[], now: Date): boolean {
   const measured = (day: string): boolean =>
-    series.some(
-      (point) =>
-        point.day === day &&
-        Object.keys(point.metrics).some((metric) => KIND_BY_KEY[metric] === 'point'),
-    )
+    series.some((point) => point.day === day && hasRunningTotal(point))
   return !measured(toDayKey(now.getTime())) && measured(toDayKey(now.getTime() - MS_PER_DAY))
 }
 
 /**
  * The day axis of one platform. Each has its own, because one platform's
  * nightly reading can be in while another's is still missing. A platform with no
- * readings yet follows the others, so it adds no empty day to a shared chart.
+ * nightly reading yet follows the others, so it adds no empty day to a shared chart.
  */
 export function platformDayKeys(
   range: RangePreset,
@@ -59,7 +60,7 @@ export function platformDayKeys(
   series: readonly DayMetrics[],
   platform: Platform,
 ): string[] {
-  const own = series.filter((point) => point.platform === platform)
+  const own = series.filter((point) => point.platform === platform && hasRunningTotal(point))
   const presentDays = series.map((point) => point.day)
   return rangeDayKeys(
     range,
