@@ -22,7 +22,10 @@ for (const { path, title, other } of PAGES) {
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
 
     const legal = page.getByRole('navigation', { name: 'Legal' })
-    await expect(legal.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/signin')
+    await expect(legal.getByRole('link', { name: 'Back to Creator Coach' })).toHaveAttribute(
+      'href',
+      '/',
+    )
     await legal.getByRole('link', { name: other }).click()
     await expect(page.getByRole('heading', { level: 1, name: other })).toBeVisible()
   })
