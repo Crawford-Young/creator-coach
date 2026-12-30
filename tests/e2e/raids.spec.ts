@@ -279,7 +279,12 @@ for (const theme of THEMES) {
 
     await expect(page.getByRole('main').getByRole('status')).toHaveText('Asking Twitch…')
     const before = await heading.boundingBox()
-    await expect(page.locator('main .animate-pulse').first()).toHaveCSS('animation-name', 'none')
+    // The library's placeholder shimmers in ::after, which reduced motion hides.
+    const shimmer = await page
+      .locator('main [aria-hidden] .bg-muted')
+      .first()
+      .evaluate((bar) => getComputedStyle(bar, '::after').display)
+    expect(shimmer).toBe('none')
     await expectNoAxeViolations(page, theme)
 
     await expect(page.getByText('Nova suits your regulars.')).toBeVisible({ timeout: 30_000 })
