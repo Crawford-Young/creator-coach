@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* animate-in and animate-out, which the library's pop-ups enter and leave with. */
+@plugin 'tailwindcss-animate';
+
 @source '../../node_modules/@crawfordyoung/ui/src/**/*.{js,ts,jsx,tsx}';
 
 @custom-variant dark (&:is(.dark *));
@@ -164,9 +167,127 @@
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
 
+  /* The library's motion, from its src/tailwind/preset.ts and styles/tokens.css. Its
+     preset can't be loaded whole: it reads each color as bare channels, ours are hex. */
+  --transition-duration-instant: 100ms;
+  --transition-duration-fast: 150ms;
   --transition-duration-base: 250ms;
+  --transition-duration-slow: 400ms;
+  --transition-duration-hero: 600ms;
   --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-exit: cubic-bezier(0.5, 0, 0.75, 0);
+
+  --animate-draw-check: draw-check 150ms var(--ease-out) forwards;
+  --animate-radio-dot: radio-dot 120ms var(--ease-out);
+  --animate-shimmer: shimmer 1500ms var(--ease-in-out) infinite;
+  --animate-switch-thumb: switch-thumb 200ms var(--ease-in-out);
+  --animate-progress-indeterminate: progress-indeterminate 1.4s var(--ease-in-out) infinite;
+  --animate-accordion-down: accordion-down 200ms var(--ease-out);
+  --animate-accordion-up: accordion-up 200ms var(--ease-out);
+  --animate-collapsible-down: collapsible-down 200ms var(--ease-out);
+  --animate-collapsible-up: collapsible-up 200ms var(--ease-out);
+  --animate-trace: trace 1.2s var(--ease-in-out) infinite;
+  --animate-trace-dot: trace-dot 1s ease-in-out infinite;
+  --animate-brand-enter: brand-enter 400ms var(--ease-out) both;
+
+  @keyframes draw-check {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes radio-dot {
+    from {
+      transform: scale(0);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes switch-thumb {
+    50% {
+      scale: 1.1;
+    }
+  }
+  @keyframes progress-indeterminate {
+    0% {
+      transform: translateX(-100%);
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.6;
+    }
+    100% {
+      transform: translateX(100%);
+      opacity: 1;
+    }
+  }
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--radix-accordion-content-height);
+    }
+  }
+  @keyframes accordion-up {
+    from {
+      height: var(--radix-accordion-content-height);
+    }
+    to {
+      height: 0;
+    }
+  }
+  @keyframes collapsible-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--radix-collapsible-content-height);
+    }
+  }
+  @keyframes collapsible-up {
+    from {
+      height: var(--radix-collapsible-content-height);
+    }
+    to {
+      height: 0;
+    }
+  }
+  @keyframes trace {
+    to {
+      stroke-dashoffset: -100;
+    }
+  }
+  @keyframes trace-dot {
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @keyframes brand-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
 }
 
 @layer base {
