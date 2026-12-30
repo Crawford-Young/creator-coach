@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import AppLayout from '@/app/(app)/layout'
 import { RaidAccessPrompt } from '@/components/raids/raid-access-prompt'
+import { RaidsSkeleton } from '@/components/raids/raids-skeleton'
 import { RaidsView } from '@/components/raids/raids-view'
 import type { RaidFinder } from '@/lib/raids/finder'
 import { LOADED_AT, offlineFinder, readyFinder } from '../../../fixtures/raids'
@@ -65,6 +66,16 @@ describe('Raids surface accessibility', () => {
     expect(await screen.findByText(/was not refreshed/)).toBeInTheDocument()
     expect(await violationIds(container)).toEqual([])
     vi.unstubAllGlobals()
+  })
+
+  it('raises no violations while the list loads', async () => {
+    const { container } = render(
+      <AppLayout>
+        <RaidsSkeleton />
+      </AppLayout>,
+    )
+
+    expect(await violationIds(container)).toEqual([])
   })
 
   it('raises no violations with the confirm dialog open', async () => {

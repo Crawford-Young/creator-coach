@@ -2,11 +2,13 @@
 // Twitch, Claude or Google. Everything on Twitch is derived from the signed-in channel's Twitch id, which the
 // seeded access token carries (`e2e-<id>`); its first digit picks the scenario:
 //   1 live   2 offline   3 live, Twitch refuses raids with 429   4 live, Claude fails
-//   5 live, no Twitch schedule of your own
+//   5 live, no Twitch schedule of your own   6 live, Twitch takes a few seconds
 const OFFLINE = '2'
 const RATE_LIMITED = '3'
 const CLAUDE_FAILS = '4'
 const NO_OWN_SCHEDULE = '5'
+const SLOW = '6'
+const SLOW_MS = 2000
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const HOUR_MS = 60 * 60 * 1000
@@ -109,8 +111,9 @@ function followedChannels(ownId) {
   }))
 }
 
-function helix(request, { pathname, searchParams }) {
+async function helix(request, { pathname, searchParams }) {
   const ownId = request.headers.get('authorization').replace('Bearer e2e-', '')
+  if (ownId.startsWith(SLOW)) await new Promise((resolve) => setTimeout(resolve, SLOW_MS))
   switch (`${request.method} ${pathname}`) {
     case 'GET /helix/streams':
       return Response.json({ data: streamsFor(searchParams, ownId), pagination: {} })
