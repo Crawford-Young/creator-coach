@@ -29,6 +29,7 @@ function Section({ id, heading, children }: SectionProps): React.JSX.Element {
 export interface SettingsProps {
   readonly accounts: readonly PlatformAccountSummary[]
   readonly profile: PersonaProfile
+  readonly updatedAt: Date
   readonly userId: string
   readonly youtubeLinkError: string | undefined
 }
@@ -36,6 +37,7 @@ export interface SettingsProps {
 export function Settings({
   accounts,
   profile,
+  updatedAt,
   userId,
   youtubeLinkError,
 }: SettingsProps): React.JSX.Element {
@@ -52,7 +54,7 @@ export function Settings({
         </div>
       </Section>
       <Section id="persona-heading" heading="Persona">
-        <PersonaForm key={userId} profile={profile} userId={userId} />
+        <PersonaForm key={userId} profile={profile} updatedAt={updatedAt} userId={userId} />
       </Section>
       <Section id="account-heading" heading="Account">
         <SignoutButton variant="outline" />

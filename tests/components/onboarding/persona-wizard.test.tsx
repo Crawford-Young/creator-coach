@@ -11,7 +11,7 @@ import { savePersonaProfile } from '@/lib/actions/persona'
 import { toast } from '@/lib/ui'
 
 vi.mock('@/lib/actions/persona', () => ({
-  savePersonaProfile: vi.fn().mockResolvedValue({ ok: true }),
+  savePersonaProfile: vi.fn(),
 }))
 
 function stubMachineTimezone(timeZone: string): void {
@@ -25,6 +25,7 @@ function stubMachineTimezone(timeZone: string): void {
 
 const USER = 'user-1'
 
+const SAVED = { ok: true, updatedAt: new Date() } as const
 const replace = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 
@@ -51,7 +52,7 @@ beforeEach(() => {
   sessionStorage.clear()
   replace.mockClear()
   savePersonaProfileMock.mockClear()
-  savePersonaProfileMock.mockResolvedValue({ ok: true })
+  savePersonaProfileMock.mockResolvedValue(SAVED)
   toastSuccess.mockClear()
   toastError.mockClear()
 })
@@ -215,6 +216,7 @@ describe('PersonaWizard', () => {
         },
       },
       USER,
+      null,
     )
     expect(toastSuccess).toHaveBeenCalledWith('Persona profile saved')
     expect(replace).toHaveBeenCalledWith('/')
@@ -468,7 +470,7 @@ describe('PersonaWizard draft', () => {
     let finish: () => void = () => undefined
     savePersonaProfileMock.mockReturnValueOnce(
       new Promise((resolve) => {
-        finish = () => resolve({ ok: true })
+        finish = () => resolve(SAVED)
       }),
     )
     const user = userEvent.setup()

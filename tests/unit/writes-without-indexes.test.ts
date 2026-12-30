@@ -121,7 +121,7 @@ describe('without the indexes', () => {
     const { personaInputSchema } = await import('@/lib/persona/schema')
     vi.spyOn(personaInputSchema, 'parse').mockReturnValue({} as never)
 
-    await expect(savePersonaProfile({}, 'user-1')).rejects.toMatchObject(REFUSED)
+    await expect(savePersonaProfile({}, 'user-1', null)).rejects.toMatchObject(REFUSED)
     expect(await collections().personaProfiles.countDocuments()).toBe(0)
   })
 

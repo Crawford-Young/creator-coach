@@ -37,6 +37,26 @@ test('an edited persona is still there after a reload', async ({ page }) => {
   await expect(page.getByLabel('Anchor name')).toHaveValue('CS2')
 })
 
+test('an older tab never overwrites what a newer one saved', async ({ page, context }) => {
+  const older = await context.newPage()
+  await older.goto('/settings')
+  await expect(older.getByRole('button', { name: 'Save profile' })).toBeEnabled()
+  await page.goto('/settings')
+
+  await page.getByLabel('Main draw').fill('saved first')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByText('Persona profile saved')).toBeVisible()
+
+  await older.getByLabel('Rest needs').fill('typed in the older tab')
+  await older.getByRole('button', { name: 'Save profile' }).click()
+  await expect(older.getByText('Your profile was changed in another tab or device.')).toBeVisible()
+  await expect(older.getByLabel('Rest needs')).toHaveValue('typed in the older tab')
+
+  await page.reload()
+  await expect(page.getByLabel('Main draw')).toHaveValue('saved first')
+  await expect(page.getByLabel('Rest needs')).not.toHaveValue('typed in the older tab')
+})
+
 test('an expired link says so without breaking the page', async ({ page }) => {
   // React reports markup the browser had to repair as an uncaught error.
   const errors: string[] = []

@@ -92,6 +92,8 @@ export function PersonaWizard({ userId }: PersonaWizardProps): React.JSX.Element
       const result = await savePersonaProfile(
         personaProfileSchema.parse(assembleProfile(state)),
         userId,
+        // No profile yet, as far as this form knows.
+        null,
       )
       if (!result.ok) {
         setSubmitting(false)
